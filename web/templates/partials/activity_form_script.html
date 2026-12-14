@@ -1,84 +1,161 @@
 <!-- Activity create/edit modal -->
 <div x-data="activityForm()"
-     x-show="open" x-transition.opacity
+     x-show="open"
+     x-transition.opacity.duration.200ms
      @open-activity-form.window="openWith($event.detail)"
      @keydown.escape.window="close()"
-     class="fixed inset-0 bg-black/40 z-40 flex items-end md:items-center justify-center p-0 md:p-4"
+     class="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 modal-backdrop"
      style="display:none">
   <div @click.outside="close()"
-       x-transition
-       class="bg-white dark:bg-slate-800 rounded-t-2xl md:rounded-2xl w-full md:max-w-lg p-5 max-h-[90vh] overflow-auto">
-    <h2 class="text-lg font-semibold mb-4" x-text="editing ? 'Sửa activity' : 'Tạo activity mới'"></h2>
-    <form @submit.prevent="submit()" class="space-y-3">
+       x-transition:enter="transition ease-out duration-250"
+       x-transition:enter-start="opacity-0 translate-y-4 md:scale-95"
+       x-transition:enter-end="opacity-100 translate-y-0 md:scale-100"
+       class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl md:rounded-2xl w-full md:max-w-lg max-h-[92vh] overflow-auto shadow-2xl">
+
+    <!-- Header -->
+    <div class="sticky top-0 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
       <div>
-        <label class="text-sm font-medium">Profile</label>
-        <select x-model.number="form.profile_id" required
-                class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
-          <template x-for="p in profiles" :key="p.id">
-            <option :value="p.id" x-text="p.name"></option>
-          </template>
-        </select>
+        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'EDITING ACTIVITY' : 'NEW ACTIVITY'"></div>
+        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa activity' : 'Tạo activity mới'"></h2>
       </div>
-      <div>
-        <label class="text-sm font-medium">Tên activity</label>
-        <input x-model="form.name" required
-               class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+      <button @click="close()" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
+        <i class="ph ph-x text-lg"></i>
+      </button>
+    </div>
+
+    <form @submit.prevent="submit()" class="p-5 space-y-5">
+
+      <!-- Profile + Name row -->
+      <div class="grid gap-4 sm:grid-cols-5">
+        <div class="sm:col-span-2">
+          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Profile</label>
+          <select x-model.number="form.profile_id" required
+                  class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2.5 text-sm
+                         focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+            <template x-for="p in profiles" :key="p.id">
+              <option :value="p.id" x-text="p.name" class="bg-white dark:bg-zinc-900"></option>
+            </template>
+          </select>
+        </div>
+        <div class="sm:col-span-3">
+          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tên activity</label>
+          <input x-model="form.name" required placeholder="VD: Tóm tắt email hàng ngày"
+                 class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm
+                        focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+        </div>
       </div>
+
+      <!-- Prompt -->
       <div>
-        <label class="text-sm font-medium">Prompt (LLM sẽ nhận câu này)</label>
-        <textarea x-model="form.prompt" required rows="4"
-                  class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600 font-mono"
-                  placeholder="VD: Đọc file notes.txt rồi ghi tóm tắt vào summary.txt"></textarea>
+        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Prompt gửi cho LLM</label>
+        <textarea x-model="form.prompt" required rows="5"
+                  placeholder="VD: Đọc inbox, tóm tắt các email quan trọng nhất, ghi vào ./storage/daily-summary.txt"
+                  class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm font-mono leading-relaxed
+                         focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors"></textarea>
       </div>
+
+      <!-- Tools -->
       <div>
-        <label class="text-sm font-medium">Tools (chọn tool cho activity dùng)</label>
-        <div class="mt-1 max-h-32 overflow-auto border rounded-lg p-2 space-y-1 dark:border-slate-600">
+        <div class="flex items-center justify-between">
+          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tools</label>
+          <span class="text-[11px] font-mono text-zinc-400" x-text="`${form.tools.length} đã chọn`"></span>
+        </div>
+        <div class="mt-1.5 max-h-40 overflow-auto border border-zinc-200 dark:border-zinc-800 rounded-xl p-2 space-y-0.5">
           <template x-for="t in availableTools" :key="t.name">
-            <label class="flex items-center gap-2 text-xs p-1 hover:bg-slate-50 dark:hover:bg-slate-700 rounded cursor-pointer">
-              <input type="checkbox" :value="t.name" x-model="form.tools" class="h-4 w-4">
-              <span class="font-mono" x-text="t.name"></span>
-              <span class="text-slate-500 truncate" x-text="t.description"></span>
+            <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors">
+              <input type="checkbox" :value="t.name" x-model="form.tools" class="mt-0.5 w-4 h-4 accent-accent-500">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono text-xs font-medium" x-text="t.name"></div>
+                <div class="text-[11px] text-zinc-500 line-clamp-2" x-text="t.description"></div>
+              </div>
             </label>
           </template>
         </div>
       </div>
+
+      <!-- Trigger type -->
       <div>
-        <label class="text-sm font-medium">Trigger</label>
-        <select x-model="form.trigger_type"
-                class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
-          <option value="manual">Manual (chạy tay)</option>
-          <option value="schedule">Schedule (theo lịch)</option>
-        </select>
+        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Trigger</label>
+        <div class="mt-1.5 grid grid-cols-2 gap-2">
+          <button type="button" @click="form.trigger_type = 'manual'"
+                  :class="form.trigger_type === 'manual'
+                    ? 'bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100'
+                    : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
+                  class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
+            <i class="ph ph-hand-pointing"></i>
+            Manual
+          </button>
+          <button type="button" @click="form.trigger_type = 'schedule'"
+                  :class="form.trigger_type === 'schedule'
+                    ? 'bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100'
+                    : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
+                  class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
+            <i class="ph ph-calendar"></i>
+            Schedule
+          </button>
+        </div>
+
+        <div x-show="form.trigger_type === 'schedule'" x-transition class="mt-3 space-y-3 p-4 border border-zinc-200 dark:border-zinc-800 rounded-xl">
+          <div class="flex gap-2">
+            <button type="button" @click="scheduleKind = 'cron'"
+                    :class="scheduleKind === 'cron' ? 'bg-zinc-100 dark:bg-zinc-800' : ''"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
+              Cron expression
+            </button>
+            <button type="button" @click="scheduleKind = 'interval'"
+                    :class="scheduleKind === 'interval' ? 'bg-zinc-100 dark:bg-zinc-800' : ''"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
+              Interval
+            </button>
+          </div>
+
+          <div x-show="scheduleKind === 'cron'">
+            <input x-model="cronStr" placeholder="0 9 * * 1-5"
+                   class="w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono
+                          focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+            <p class="text-[11px] text-zinc-500 mt-1.5 font-mono">
+              <span class="font-semibold">minute hour day month dow</span> · VD: <code class="text-zinc-700 dark:text-zinc-300">0 9 * * 1-5</code> = 9h sáng T2 đến T6
+            </p>
+          </div>
+          <div x-show="scheduleKind === 'interval'" class="flex gap-2">
+            <input type="number" x-model.number="intervalValue" min="1"
+                   class="flex-1 bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm num
+                          focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+            <select x-model="intervalUnit"
+                    class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm">
+              <option value="seconds" class="bg-white dark:bg-zinc-900">giây</option>
+              <option value="minutes" class="bg-white dark:bg-zinc-900">phút</option>
+              <option value="hours" class="bg-white dark:bg-zinc-900">giờ</option>
+            </select>
+          </div>
+        </div>
       </div>
-      <div x-show="form.trigger_type === 'schedule'" class="space-y-3 pl-6 border-l-2 border-indigo-100">
+
+      <!-- Enable -->
+      <label class="flex items-center justify-between gap-3 cursor-pointer">
         <div>
-          <label class="text-xs text-slate-500">Loại lịch</label>
-          <select x-model="scheduleKind" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
-            <option value="cron">Cron (giờ phút cụ thể)</option>
-            <option value="interval">Interval (mỗi N giây/phút)</option>
-          </select>
+          <div class="font-medium text-sm">Enable ngay</div>
+          <div class="text-xs text-zinc-500 mt-0.5">Scheduler sẽ bắt đầu trigger theo cấu hình.</div>
         </div>
-        <div x-show="scheduleKind === 'cron'">
-          <label class="text-xs text-slate-500">Cron (minute hour day month dow)</label>
-          <input x-model="cronStr" placeholder="0 9 * * 1-5" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-mono dark:bg-slate-900 dark:border-slate-600">
-          <p class="text-xs text-slate-500 mt-1">VD: <code>0 9 * * 1-5</code> = 9h sáng T2-T6</p>
-        </div>
-        <div x-show="scheduleKind === 'interval'" class="flex gap-2">
-          <input type="number" x-model.number="intervalValue" min="1" class="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
-          <select x-model="intervalUnit" class="border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
-            <option value="seconds">giây</option>
-            <option value="minutes">phút</option>
-            <option value="hours">giờ</option>
-          </select>
-        </div>
-      </div>
-      <div class="flex items-center gap-2 pt-2">
-        <input type="checkbox" x-model="form.enabled" id="act-enabled" class="h-4 w-4">
-        <label for="act-enabled" class="text-sm">Enable ngay</label>
-      </div>
-      <div class="flex gap-2 pt-3">
-        <button type="button" @click="close()" class="flex-1 px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg text-sm">Huỷ</button>
-        <button type="submit" class="flex-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium" x-text="editing ? 'Lưu' : 'Tạo'"></button>
+        <button type="button" @click="form.enabled = !form.enabled"
+                :class="form.enabled ? 'bg-accent-500' : 'bg-zinc-200 dark:bg-zinc-700'"
+                class="switch shrink-0">
+          <span :style="`transform: translateX(${form.enabled ? '1.125rem' : '0.1875rem'})`"></span>
+        </button>
+      </label>
+
+      <!-- Actions -->
+      <div class="flex gap-2 pt-2">
+        <button type="button" @click="close()"
+                class="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-medium
+                       hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+          Huỷ
+        </button>
+        <button type="submit"
+                class="press flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 text-sm font-medium
+                       hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo activity'"></span>
+        </button>
       </div>
     </form>
   </div>

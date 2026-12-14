@@ -1,59 +1,22 @@
 {% if activities %}
   {% for a in activities %}
-    <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm" id="activity-{{ a.id }}">
-      <div class="flex items-start justify-between gap-3">
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2 flex-wrap">
-            <h3 class="font-semibold truncate">{{ a.name }}</h3>
-            {% set trigger_badge = {'schedule':'bg-indigo-100 text-indigo-700', 'event':'bg-amber-100 text-amber-700', 'manual':'bg-slate-100 text-slate-600'}[a.trigger_type] %}
-            <span class="text-xs px-2 py-0.5 rounded-full {{ trigger_badge }}">{{ a.trigger_type }}</span>
-            {% if a.profile_name %}<span class="text-xs text-slate-500">· {{ a.profile_name }}</span>{% endif %}
-          </div>
-          {% if a.description %}<p class="text-xs text-slate-500 mt-1 line-clamp-2">{{ a.description }}</p>{% endif %}
-          <p class="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-3 italic">"{{ a.prompt[:200] }}{% if a.prompt|length > 200 %}...{% endif %}"</p>
-          {% if a.tools %}
-            <div class="mt-2 flex flex-wrap gap-1">
-              {% for t in a.tools %}
-                <span class="text-xs bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded font-mono">{{ t }}</span>
-              {% endfor %}
-            </div>
-          {% endif %}
-        </div>
-        <button hx-post="/activities/{{ a.id }}/toggle"
-                hx-target="#activity-{{ a.id }}" hx-swap="outerHTML"
-                class="relative inline-flex h-6 w-11 items-center rounded-full transition flex-shrink-0
-                       {% if a.enabled %}bg-emerald-500{% else %}bg-slate-300 dark:bg-slate-600{% endif %}">
-          <span class="inline-block h-5 w-5 transform rounded-full bg-white transition
-                       {% if a.enabled %}translate-x-5{% else %}translate-x-1{% endif %}"></span>
-        </button>
-      </div>
-
-      <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-700 flex gap-2 text-xs flex-wrap">
-        <button hx-post="/activities/{{ a.id }}/run"
-                hx-swap="none"
-                class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium">
-          ▶ Chạy ngay
-        </button>
-        <button @click="$dispatch('open-activity-form', {{ a | tojson }})"
-                class="px-2 py-1.5 bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200">
-          Sửa
-        </button>
-        <a href="/executions?activity={{ a.id }}"
-           class="px-2 py-1.5 bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200">
-          Logs
-        </a>
-        <button hx-delete="/activities/{{ a.id }}"
-                hx-confirm="Xoá activity '{{ a.name }}'?"
-                hx-target="#activity-{{ a.id }}" hx-swap="outerHTML swap:300ms"
-                class="px-2 py-1.5 bg-rose-50 text-rose-600 dark:bg-rose-900/30 dark:text-rose-300 rounded hover:bg-rose-100 ml-auto">
-          Xoá
-        </button>
-      </div>
-    </div>
+    {% with activity = a %}
+      {% include 'partials/activity_card.html' %}
+    {% endwith %}
   {% endfor %}
 {% else %}
-  <div class="text-center py-12 text-slate-500">
-    <p class="text-sm">Chưa có activity nào.</p>
-    <button @click="$dispatch('open-activity-form', {})" class="mt-3 text-indigo-600 font-medium">Tạo activity đầu tiên</button>
+  <div class="card p-10 text-center">
+    <i class="ph ph-lightning text-4xl text-zinc-400 dark:text-zinc-600"></i>
+    <h3 class="mt-4 font-semibold tracking-tight">Chưa có activity nào</h3>
+    <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+      Thêm activity đầu tiên để Tempo bắt đầu tự động hóa. Có thể là một task đơn giản chạy tay, hoặc một cron job.
+    </p>
+    <button @click="$dispatch('open-activity-form', {})"
+            class="mt-5 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                   px-4 py-2 rounded-xl text-sm font-medium
+                   hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+      <i class="ph-bold ph-plus text-sm"></i>
+      Tạo activity đầu tiên
+    </button>
   </div>
 {% endif %}

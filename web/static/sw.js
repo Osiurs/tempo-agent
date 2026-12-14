@@ -1,4 +1,4 @@
-// Service worker — minimal cache-first for static assets, network-first for pages
+// Service worker - minimal cache-first for static assets, network-first for pages
 const CACHE_NAME = 'tempo-v1';
 const STATIC_ASSETS = [
   '/static/app.css',

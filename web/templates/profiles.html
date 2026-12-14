@@ -2,15 +2,28 @@
 {% block title %}Profiles · Tempo{% endblock %}
 
 {% block content %}
-<div class="space-y-4">
-  <div class="flex items-center justify-between">
-    <h1 class="text-xl font-bold">Profiles</h1>
+<div class="space-y-6">
+
+  <!-- Page header -->
+  <section class="flex items-start justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+        <i class="ph ph-stack text-sm"></i>
+        <span>PROFILE MANAGEMENT</span>
+      </div>
+      <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Profiles</h1>
+      <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
+        Profile là nhóm activity bạn bật/tắt cùng lúc. Có thể đặt khung giờ nếu muốn, hoặc để chạy 24/7.
+      </p>
+    </div>
     <button @click="$dispatch('open-profile-form', {})"
-            class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm">
-      + Tạo profile
+            class="shrink-0 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                   px-4 py-2 rounded-xl text-sm font-medium
+                   hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+      <i class="ph-bold ph-plus text-sm"></i>
+      <span>Tạo profile</span>
     </button>
-  </div>
-  <p class="text-sm text-slate-500">Profile là <b>nhóm hoạt động</b> bạn bật/tắt cùng lúc. Có thể đặt khung giờ tuỳ chọn, hoặc để 24/7.</p>
+  </section>
 
   <div id="profile-list" class="grid gap-3 md:grid-cols-2">
     {% include 'partials/profile_cards.html' %}

@@ -1,46 +1,104 @@
 {% extends "base.html" %}
-{% block title %}Executions · Tempo{% endblock %}
+{% block title %}Logs · Tempo{% endblock %}
 
 {% block content %}
-<div class="space-y-4">
-  <h1 class="text-xl font-bold">Execution logs</h1>
+<div class="space-y-6">
+
+  <!-- Header -->
+  <section>
+    <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+      <i class="ph ph-list-magnifying-glass text-sm"></i>
+      <span>EXECUTION HISTORY</span>
+    </div>
+    <h1 class="text-2xl md:text-3xl font-semibold tracking-tight">Logs</h1>
+    <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
+      Lịch sử mỗi lần activity chạy, kèm output và lỗi (nếu có).
+    </p>
+  </section>
 
   {% if executions %}
-    <div class="space-y-2">
+    <div class="card divide-y divide-zinc-200 dark:divide-zinc-800">
       {% for e in executions %}
-        <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
-          <div class="flex items-center justify-between gap-3 flex-wrap">
-            <div class="min-w-0">
-              <div class="font-medium text-sm">{{ e.activity_name or ('Activity #' ~ e.activity_id) }}</div>
-              <div class="text-xs text-slate-500 font-mono mt-0.5">
-                {{ e.started_at }}
-                {% if e.finished_at %}→ {{ e.finished_at }}{% endif %}
+        {% set badge = {
+            'success': ('accent', 'ph-check-circle', 'thành công'),
+            'failed':  ('rose',   'ph-x-circle', 'lỗi'),
+            'running': ('amber',  'ph-circle-notch', 'đang chạy'),
+            'timeout': ('orange', 'ph-hourglass', 'quá giờ'),
+            'skipped': ('zinc',   'ph-minus-circle', 'bỏ qua'),
+        }.get(e.status, ('zinc', 'ph-circle', e.status)) %}
+
+        <details class="group" {% if e.error %}open{% endif %}>
+          <summary class="flex items-center gap-4 px-5 py-4 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+            <i class="ph-fill {{ badge[1] }} text-xl
+                      {% if badge[0] == 'accent' %}text-accent-500
+                      {% elif badge[0] == 'rose' %}text-rose-500
+                      {% elif badge[0] == 'amber' %}text-amber-500 animate-spin
+                      {% elif badge[0] == 'orange' %}text-orange-500
+                      {% else %}text-zinc-400{% endif %}"></i>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-medium truncate">{{ e.activity_name or ('Activity #' ~ e.activity_id) }}</span>
+                <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-full
+                             {% if badge[0] == 'accent' %}bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400
+                             {% elif badge[0] == 'rose' %}bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400
+                             {% elif badge[0] == 'amber' %}bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400
+                             {% elif badge[0] == 'orange' %}bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400
+                             {% else %}bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400{% endif %}">
+                  {{ badge[2] }}
+                </span>
+              </div>
+              <div class="mt-0.5 flex items-center gap-2 text-xs font-mono text-zinc-500 num">
+                <i class="ph ph-clock text-xs"></i>
+                <span>{{ e.started_at }}</span>
+                {% if e.finished_at %}
+                  <span class="text-zinc-300 dark:text-zinc-700">→</span>
+                  <span>{{ e.finished_at }}</span>
+                {% endif %}
               </div>
             </div>
-            <div class="flex items-center gap-2">
+
+            <div class="hidden sm:flex items-center gap-3 text-xs font-mono text-zinc-500 shrink-0">
               {% if e.tokens_used %}
-                <span class="text-xs text-slate-500">{{ e.tokens_used }} tokens</span>
+                <span class="num">{{ e.tokens_used }} tokens</span>
               {% endif %}
-              {% set badge = {'success':'bg-emerald-100 text-emerald-700', 'failed':'bg-rose-100 text-rose-700',
-                              'running':'bg-amber-100 text-amber-700', 'timeout':'bg-orange-100 text-orange-700',
-                              'skipped':'bg-slate-100 text-slate-600'}.get(e.status, 'bg-slate-100 text-slate-600') %}
-              <span class="px-2 py-0.5 text-xs rounded-full {{ badge }}">{{ e.status }}</span>
+              <i class="ph ph-caret-down text-zinc-400 group-open:rotate-180 transition-transform"></i>
             </div>
+          </summary>
+
+          <!-- Expanded content -->
+          <div class="px-5 pb-5 space-y-3 bg-zinc-50/50 dark:bg-zinc-900/30">
+            {% if e.error %}
+              <div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Error</div>
+                <pre class="text-xs font-mono bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 p-3 rounded-lg overflow-auto whitespace-pre-wrap">{{ e.error }}</pre>
+              </div>
+            {% endif %}
+            {% if e.output %}
+              <div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Output</div>
+                <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto max-h-64 whitespace-pre-wrap">{{ e.output | tojson(indent=2) if e.output is mapping else e.output }}</pre>
+              </div>
+            {% endif %}
+            {% if e.input %}
+              <div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Input</div>
+                <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto whitespace-pre-wrap">{{ e.input | tojson(indent=2) if e.input is mapping else e.input }}</pre>
+              </div>
+            {% endif %}
           </div>
-          {% if e.error %}
-            <pre class="mt-2 text-xs bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 p-2 rounded overflow-auto">{{ e.error }}</pre>
-          {% endif %}
-          {% if e.output %}
-            <details class="mt-2">
-              <summary class="text-xs text-slate-500 cursor-pointer">Xem output</summary>
-              <pre class="mt-2 text-xs bg-slate-50 dark:bg-slate-900 p-2 rounded overflow-auto max-h-64">{{ e.output | tojson(indent=2) if e.output is mapping else e.output }}</pre>
-            </details>
-          {% endif %}
-        </div>
+        </details>
       {% endfor %}
     </div>
   {% else %}
-    <div class="text-center py-12 text-slate-500 text-sm">Chưa có execution nào.</div>
+    <div class="card p-10 text-center">
+      <i class="ph ph-list-magnifying-glass text-4xl text-zinc-400 dark:text-zinc-600"></i>
+      <h3 class="mt-4 font-semibold tracking-tight">Chưa có log nào</h3>
+      <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto">
+        Khi activity chạy, log sẽ hiện ở đây với status, output và token count.
+      </p>
+    </div>
   {% endif %}
+
 </div>
 {% endblock %}

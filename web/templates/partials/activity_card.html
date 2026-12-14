@@ -1,44 +1,105 @@
 {% set a = activity %}
-<div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm" id="activity-{{ a.id }}">
-  <div class="flex items-start justify-between gap-3">
-    <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2 flex-wrap">
-        <h3 class="font-semibold truncate">{{ a.name }}</h3>
-        {% set trigger_badge = {'schedule':'bg-indigo-100 text-indigo-700', 'event':'bg-amber-100 text-amber-700', 'manual':'bg-slate-100 text-slate-600'}[a.trigger_type] %}
-        <span class="text-xs px-2 py-0.5 rounded-full {{ trigger_badge }}">{{ a.trigger_type }}</span>
-        {% if a.profile_name %}<span class="text-xs text-slate-500">· {{ a.profile_name }}</span>{% endif %}
-      </div>
-      {% if a.description %}<p class="text-xs text-slate-500 mt-1 line-clamp-2">{{ a.description }}</p>{% endif %}
-      <p class="text-xs text-slate-600 dark:text-slate-400 mt-2 line-clamp-3 italic">"{{ a.prompt[:200] }}{% if a.prompt|length > 200 %}...{% endif %}"</p>
-      {% if a.tools %}
-        <div class="mt-2 flex flex-wrap gap-1">
-          {% for t in a.tools %}
-            <span class="text-xs bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded font-mono">{{ t }}</span>
-          {% endfor %}
+<div id="activity-{{ a.id }}" class="card p-5 reveal">
+  <div class="flex items-start justify-between gap-4">
+    <div class="min-w-0 flex-1 space-y-3">
+
+      <!-- Title row -->
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          {% if a.enabled %}
+            <span class="inline-flex w-2 h-2 rounded-full bg-accent-500"></span>
+          {% else %}
+            <span class="inline-flex w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
+          {% endif %}
+          <h3 class="font-semibold tracking-tight">{{ a.name }}</h3>
+          <span class="text-xs text-zinc-500 font-mono">·</span>
+          <span class="text-xs text-zinc-500">{{ a.profile_name or '?' }}</span>
         </div>
-      {% endif %}
+        {% if a.description %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">{{ a.description }}</p>
+        {% endif %}
+      </div>
+
+      <!-- Prompt preview (blockquote style with left border accent) -->
+      <blockquote class="text-sm text-zinc-700 dark:text-zinc-300 border-l-2 border-zinc-200 dark:border-zinc-800 pl-3 line-clamp-3">
+        {{ a.prompt[:240] }}{% if a.prompt|length > 240 %}…{% endif %}
+      </blockquote>
+
+      <!-- Metadata row -->
+      <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+        {% set t = a.trigger_type %}
+        {% if t == 'schedule' %}
+          {% set cfg = a.trigger_config or {} %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+            <i class="ph ph-calendar text-xs"></i>
+            {% if cfg.type == 'cron' %}
+              <span class="num">{{ cfg.minute|default('*') }} {{ cfg.hour|default('*') }} {{ cfg.day|default('*') }} {{ cfg.month|default('*') }} {{ cfg.day_of_week|default('*') }}</span>
+            {% elif cfg.type == 'interval' %}
+              {% set unit = cfg.seconds and 'giây' or (cfg.minutes and 'phút' or (cfg.hours and 'giờ' or '?')) %}
+              {% set val = cfg.seconds or cfg.minutes or cfg.hours %}
+              <span class="num">mỗi {{ val }}{{ unit }}</span>
+            {% else %}
+              schedule
+            {% endif %}
+          </span>
+        {% elif t == 'event' %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400">
+            <i class="ph ph-webhooks-logo text-xs"></i>
+            <span>event</span>
+          </span>
+        {% else %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+            <i class="ph ph-hand-pointing text-xs"></i>
+            <span>manual</span>
+          </span>
+        {% endif %}
+        {% for tool in a.tools[:4] %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400">
+            {{ tool }}
+          </span>
+        {% endfor %}
+        {% if a.tools|length > 4 %}
+          <span class="text-zinc-400">+{{ a.tools|length - 4 }}</span>
+        {% endif %}
+      </div>
     </div>
+
+    <!-- Toggle -->
     <button hx-post="/activities/{{ a.id }}/toggle"
             hx-target="#activity-{{ a.id }}" hx-swap="outerHTML"
-            class="relative inline-flex h-6 w-11 items-center rounded-full transition flex-shrink-0
-                   {% if a.enabled %}bg-emerald-500{% else %}bg-slate-300 dark:bg-slate-600{% endif %}">
-      <span class="inline-block h-5 w-5 transform rounded-full bg-white transition
-                   {% if a.enabled %}translate-x-5{% else %}translate-x-1{% endif %}"></span>
+            aria-label="Toggle activity"
+            class="switch shrink-0 {% if a.enabled %}bg-accent-500{% else %}bg-zinc-200 dark:bg-zinc-700{% endif %}">
+      <span style="transform: translateX({% if a.enabled %}1.125rem{% else %}0.1875rem{% endif %});"></span>
     </button>
   </div>
 
-  <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-700 flex gap-2 text-xs flex-wrap">
+  <!-- Actions -->
+  <div class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center gap-1 flex-wrap">
     <button hx-post="/activities/{{ a.id }}/run" hx-swap="none"
-            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium">
-      ▶ Chạy ngay
+            class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                   bg-accent-500 hover:bg-accent-600 text-white transition-colors">
+      <i class="ph-bold ph-play text-sm"></i>
+      Chạy ngay
     </button>
     <button @click="$dispatch('open-activity-form', {{ a | tojson }})"
-            class="px-2 py-1.5 bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200">Sửa</button>
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
+                   hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+      <i class="ph ph-pencil-simple text-sm"></i>
+      Sửa
+    </button>
     <a href="/executions?activity={{ a.id }}"
-       class="px-2 py-1.5 bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200">Logs</a>
+       class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
+              hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+      <i class="ph ph-list-magnifying-glass text-sm"></i>
+      Logs
+    </a>
     <button hx-delete="/activities/{{ a.id }}"
             hx-confirm="Xoá activity '{{ a.name }}'?"
-            hx-target="#activity-{{ a.id }}" hx-swap="outerHTML swap:300ms"
-            class="px-2 py-1.5 bg-rose-50 text-rose-600 dark:bg-rose-900/30 dark:text-rose-300 rounded hover:bg-rose-100 ml-auto">Xoá</button>
+            hx-target="#activity-{{ a.id }}" hx-swap="outerHTML swap:250ms"
+            class="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400
+                   hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors">
+      <i class="ph ph-trash text-sm"></i>
+      Xoá
+    </button>
   </div>
 </div>

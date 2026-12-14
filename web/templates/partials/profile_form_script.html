@@ -1,60 +1,116 @@
-<!-- Profile create/edit modal (Alpine) -->
+<!-- Profile create/edit modal -->
 <div x-data="profileForm()"
-     x-show="open" x-transition.opacity
+     x-show="open"
+     x-transition.opacity.duration.200ms
      @open-profile-form.window="openWith($event.detail)"
      @keydown.escape.window="close()"
-     class="fixed inset-0 bg-black/40 z-40 flex items-end md:items-center justify-center p-0 md:p-4"
+     class="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 modal-backdrop"
      style="display:none">
   <div @click.outside="close()"
-       x-transition
-       class="bg-white dark:bg-slate-800 rounded-t-2xl md:rounded-2xl w-full md:max-w-md p-5 max-h-[90vh] overflow-auto">
-    <h2 class="text-lg font-semibold mb-4" x-text="editing ? 'Sửa profile' : 'Tạo profile mới'"></h2>
-    <form @submit.prevent="submit()" class="space-y-3">
+       x-transition:enter="transition ease-out duration-250"
+       x-transition:enter-start="opacity-0 translate-y-4 md:scale-95"
+       x-transition:enter-end="opacity-100 translate-y-0 md:scale-100"
+       class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl md:rounded-2xl w-full md:max-w-md max-h-[90vh] overflow-auto shadow-2xl">
+
+    <!-- Header -->
+    <div class="sticky top-0 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
       <div>
-        <label class="text-sm font-medium">Tên</label>
-        <input x-model="form.name" required
-               class="mt-1 w-full border border-slate-300 dark:border-slate-600 dark:bg-slate-900 rounded-lg px-3 py-2 text-sm">
+        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'EDITING PROFILE' : 'NEW PROFILE'"></div>
+        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa profile' : 'Tạo profile mới'"></h2>
       </div>
+      <button @click="close()" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
+        <i class="ph ph-x text-lg"></i>
+      </button>
+    </div>
+
+    <form @submit.prevent="submit()" class="p-5 space-y-5">
+
+      <!-- Name -->
       <div>
-        <label class="text-sm font-medium">Mô tả</label>
-        <input x-model="form.description"
-               class="mt-1 w-full border border-slate-300 dark:border-slate-600 dark:bg-slate-900 rounded-lg px-3 py-2 text-sm">
+        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tên</label>
+        <input x-model="form.name" required placeholder="VD: Work, Personal, Monitoring"
+               class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm
+                      focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
       </div>
-      <div class="flex items-center gap-2">
-        <input type="checkbox" x-model="hasWindow" id="has-window" class="h-4 w-4">
-        <label for="has-window" class="text-sm">Giới hạn theo khung giờ (mặc định: 24/7)</label>
+
+      <!-- Description -->
+      <div>
+        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Mô tả (tuỳ chọn)</label>
+        <input x-model="form.description" placeholder="Nhóm hoạt động trong giờ làm"
+               class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm
+                      focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
       </div>
-      <div x-show="hasWindow" class="space-y-3 pl-6 border-l-2 border-indigo-100">
-        <div class="flex gap-2">
-          <div class="flex-1">
-            <label class="text-xs text-slate-500">Bắt đầu</label>
-            <input type="time" x-model="form.time_window.start" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+
+      <!-- Time window toggle -->
+      <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
+        <label class="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" x-model="hasWindow" class="mt-1 w-4 h-4 accent-zinc-900 dark:accent-zinc-100">
+          <div>
+            <div class="font-medium text-sm">Giới hạn theo khung giờ</div>
+            <div class="text-xs text-zinc-500 mt-0.5">Mặc định profile chạy 24/7. Bật để chỉ chạy trong khung giờ cụ thể.</div>
           </div>
-          <div class="flex-1">
-            <label class="text-xs text-slate-500">Kết thúc</label>
-            <input type="time" x-model="form.time_window.end" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+        </label>
+
+        <div x-show="hasWindow" x-transition class="mt-4 pl-7 space-y-4">
+          <!-- Start/End -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Bắt đầu</label>
+              <input type="time" x-model="form.time_window.start"
+                     class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm num
+                            focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+            </div>
+            <div>
+              <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Kết thúc</label>
+              <input type="time" x-model="form.time_window.end"
+                     class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm num
+                            focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
+            </div>
+          </div>
+
+          <!-- Day picker -->
+          <div>
+            <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Các ngày trong tuần</label>
+            <div class="mt-1.5 grid grid-cols-7 gap-1.5">
+              <template x-for="(name, idx) in ['T2','T3','T4','T5','T6','T7','CN']" :key="idx">
+                <button type="button" @click="toggleDay(idx+1)"
+                        :class="form.time_window.days.includes(idx+1)
+                          ? 'bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100'
+                          : 'bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-400'"
+                        class="aspect-square flex items-center justify-center border rounded-lg text-xs font-medium transition-colors">
+                  <span x-text="name"></span>
+                </button>
+              </template>
+            </div>
           </div>
         </div>
+      </div>
+
+      <!-- Enable toggle -->
+      <label class="flex items-center justify-between gap-3 cursor-pointer">
         <div>
-          <label class="text-xs text-slate-500">Các ngày trong tuần</label>
-          <div class="mt-1 flex gap-1 flex-wrap">
-            <template x-for="(name, idx) in ['T2','T3','T4','T5','T6','T7','CN']" :key="idx">
-              <button type="button" @click="toggleDay(idx+1)"
-                      :class="form.time_window.days.includes(idx+1) ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-700'"
-                      class="px-3 py-1.5 rounded-lg text-xs font-medium">
-                <span x-text="name"></span>
-              </button>
-            </template>
-          </div>
+          <div class="font-medium text-sm">Enable ngay sau khi tạo</div>
+          <div class="text-xs text-zinc-500 mt-0.5">Nếu tắt, profile sẽ ở trạng thái inactive.</div>
         </div>
-      </div>
-      <div class="flex items-center gap-2 pt-2">
-        <input type="checkbox" x-model="form.enabled" id="enabled" class="h-4 w-4">
-        <label for="enabled" class="text-sm">Enable ngay sau khi tạo</label>
-      </div>
-      <div class="flex gap-2 pt-3">
-        <button type="button" @click="close()" class="flex-1 px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg text-sm">Huỷ</button>
-        <button type="submit" class="flex-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium" x-text="editing ? 'Lưu' : 'Tạo'"></button>
+        <button type="button" @click="form.enabled = !form.enabled"
+                :class="form.enabled ? 'bg-accent-500' : 'bg-zinc-200 dark:bg-zinc-700'"
+                class="switch shrink-0">
+          <span :style="`transform: translateX(${form.enabled ? '1.125rem' : '0.1875rem'})`"></span>
+        </button>
+      </label>
+
+      <!-- Actions -->
+      <div class="flex gap-2 pt-2">
+        <button type="button" @click="close()"
+                class="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-medium
+                       hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+          Huỷ
+        </button>
+        <button type="submit"
+                class="press flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 text-sm font-medium
+                       hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo profile'"></span>
+        </button>
       </div>
     </form>
   </div>
