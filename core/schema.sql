@@ -60,3 +60,11 @@ CREATE TABLE IF NOT EXISTS action_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_action_execution ON action_history(execution_id);
+
+-- Runtime-editable settings (LLM provider, API key, model, ...).
+-- Values stored as plain text; overrides .env on process start.
+CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

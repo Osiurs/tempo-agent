@@ -71,7 +71,7 @@
 
       <!-- Desktop nav -->
       <nav class="hidden md:flex items-center gap-1 text-sm">
-        {% set items = [('/', 'Dashboard'), ('/profiles', 'Profiles'), ('/activities', 'Activities'), ('/executions', 'Logs')] %}
+        {% set items = [('/', 'Dashboard'), ('/profiles', 'Profiles'), ('/activities', 'Activities'), ('/templates', 'Templates'), ('/executions', 'Logs')] %}
         {% for url, label in items %}
           <a href="{{ url }}"
              class="px-3 py-1.5 rounded-lg transition-colors
@@ -86,7 +86,14 @@
       </nav>
 
       <!-- System status indicator -->
-      <div class="hidden md:flex items-center gap-2 text-xs">
+      <div class="hidden md:flex items-center gap-3 text-xs">
+        <a href="/setup"
+           class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md
+                  text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100
+                  {% if request.url.path == '/setup' %}bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100{% endif %}"
+           title="Setup">
+          <i class="ph ph-gear"></i>
+        </a>
         <span class="inline-flex w-1.5 h-1.5 rounded-full bg-accent-500"></span>
         <span class="font-mono text-zinc-500">running</span>
       </div>
@@ -105,11 +112,12 @@
               bg-zinc-50/90 dark:bg-zinc-950/90 backdrop-blur-md
               border-t border-zinc-200 dark:border-zinc-800
               pb-[env(safe-area-inset-bottom)]">
-    <div class="grid grid-cols-4">
+    <div class="grid grid-cols-5">
       {% set mobile_items = [
           ('/', 'Dashboard', 'ph-squares-four'),
           ('/profiles', 'Profiles', 'ph-stack'),
-          ('/activities', 'Activities', 'ph-lightning'),
+          ('/templates', 'Mẫu', 'ph-books'),
+          ('/activities', 'Activity', 'ph-lightning'),
           ('/executions', 'Logs', 'ph-list-magnifying-glass')
       ] %}
       {% for url, label, icon in mobile_items %}

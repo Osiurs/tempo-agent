@@ -177,3 +177,35 @@ async def htmx_run_activity(activity_id: int):
     """Manual run — returns JSON so app.js can show a toast."""
     tool_registry.load_builtin_tools()
     return await run_activity(activity_id)
+
+
+# ========== Setup wizard ==========
+
+@router.get("/setup", response_class=HTMLResponse)
+def page_setup(request: Request):
+    overrides = db.get_settings()
+    current = {
+        "LLM_PROVIDER":    overrides.get("LLM_PROVIDER",    config.llm_provider),
+        "LLM_API_BASE":    overrides.get("LLM_API_BASE",    config.llm_api_base),
+        "LLM_API_KEY":     overrides.get("LLM_API_KEY",     config.llm_api_key),
+        "LLM_MODEL":       overrides.get("LLM_MODEL",       config.llm_model),
+        "LLM_MAX_TOKENS":  overrides.get("LLM_MAX_TOKENS",  str(config.llm_max_tokens)),
+        "LLM_TEMPERATURE": overrides.get("LLM_TEMPERATURE", str(config.llm_temperature)),
+        "TIMEZONE":        overrides.get("TIMEZONE",        config.timezone),
+    }
+    # Hide key except last 4 chars
+    key = current["LLM_API_KEY"] or ""
+    current["LLM_API_KEY_MASKED"] = ("•" * max(0, len(key) - 4) + key[-4:]) if key else ""
+    return templates.TemplateResponse("setup.html", {"request": request, "cfg": current})
+
+
+# ========== Template gallery ==========
+
+@router.get("/templates", response_class=HTMLResponse)
+def page_templates(request: Request):
+    from core.activity_templates import TEMPLATES
+    profiles = db.list_profiles()
+    return templates.TemplateResponse(
+        "templates.html",
+        {"request": request, "items": TEMPLATES, "profiles": profiles},
+    )

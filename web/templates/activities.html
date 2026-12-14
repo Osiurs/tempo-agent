@@ -16,13 +16,22 @@
         Mỗi activity là một đoạn tự động: trigger, prompt, và các tool được phép dùng.
       </p>
     </div>
-    <button @click="$dispatch('open-activity-form', {})"
-            class="shrink-0 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
-                   px-4 py-2 rounded-xl text-sm font-medium
-                   hover:bg-zinc-800 dark:hover:bg-white transition-colors">
-      <i class="ph-bold ph-plus text-sm"></i>
-      <span>Tạo activity</span>
-    </button>
+    <div class="shrink-0 flex items-center gap-2">
+      <a href="/templates"
+         class="press inline-flex items-center gap-2 border border-zinc-200 dark:border-zinc-800
+                px-4 py-2 rounded-xl text-sm font-medium
+                hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+        <i class="ph ph-books text-sm"></i>
+        <span>Dùng mẫu</span>
+      </a>
+      <button @click="$dispatch('open-activity-form', {})"
+              class="press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                     px-4 py-2 rounded-xl text-sm font-medium
+                     hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+        <i class="ph-bold ph-plus text-sm"></i>
+        <span>Tạo mới</span>
+      </button>
+    </div>
   </section>
 
   <!-- Profile filter -->

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}Templates · Tempo{% endblock %}
+
+{% block content %}
+<section x-data="{
+  profileId: {{ profiles[0].id if profiles else 'null' }},
+  profiles: {{ profiles | tojson }},
+  creating: null,
+  async use(id, name) {
+    if (!this.profileId) {
+      window.dispatchEvent(new CustomEvent('toast', {detail: 'Cần tạo ít nhất 1 profile trước'}))
+      return
+    }
+    this.creating = id
+    const r = await fetch('/api/activities/from-template', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({template_id: id, profile_id: this.profileId})
+    })
+    this.creating = null
+    if (r.ok) {
+      window.dispatchEvent(new CustomEvent('toast', {detail: `Đã thêm: ${name}`}))
+      setTimeout(() => location.href = '/activities', 400)
+    } else {
+      const err = await r.json()
+      window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + (err.detail || r.status)}))
+    }
+  }
+}">
+
+  <div class="mb-8">
+    <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+      <i class="ph ph-books"></i>
+      <span>TEMPLATE GALLERY</span>
+    </div>
+    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Mẫu activity có sẵn</h1>
+    <p class="mt-2 text-zinc-500 dark:text-zinc-400">
+      Chọn một mẫu, bấm "Dùng mẫu này" — Tempo tạo activity cho bạn, không cần tự viết prompt hay cron.
+    </p>
+  </div>
+
+  {% if profiles %}
+    <div class="mb-6 flex items-center gap-3 text-sm">
+      <label class="text-zinc-500">Thêm vào profile:</label>
+      <select x-model.number="profileId"
+              class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm">
+        {% for p in profiles %}
+          <option value="{{ p.id }}" class="bg-white dark:bg-zinc-900">{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  {% else %}
+    <div class="mb-6 p-4 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-500/5 text-sm">
+      <i class="ph ph-warning text-amber-600"></i>
+      Chưa có profile nào. <a href="/profiles" class="underline font-medium">Tạo một profile</a> trước đã.
+    </div>
+  {% endif %}
+
+  <!-- Group by category -->
+  {% set cats = [] %}
+  {% for t in items %}{% if t.category not in cats %}{% set _ = cats.append(t.category) %}{% endif %}{% endfor %}
+  {% for category in cats %}
+    <div class="mb-8">
+      <div class="text-[11px] uppercase tracking-wider font-mono text-zinc-400 mb-3">{{ category }}</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {% for t in items if t.category == category %}
+          <article class="card p-5 flex flex-col">
+            <div class="flex items-start gap-3 mb-3">
+              <div class="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
+                <i class="ph {{ t.icon }} text-lg"></i>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-semibold tracking-tight">{{ t.name }}</h3>
+                <p class="text-xs text-zinc-500 mt-0.5">{{ t.description }}</p>
+              </div>
+            </div>
+
+            <div class="mt-auto pt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+              {% for tool in t.tools %}
+                <span class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">{{ tool }}</span>
+              {% endfor %}
+            </div>
+
+            <button type="button" @click="use('{{ t.id }}', '{{ t.name }}')"
+                    :disabled="creating === '{{ t.id }}' || !profileId"
+                    class="press mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg
+                           bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium
+                           disabled:opacity-50">
+              <i class="ph ph-plus" x-show="creating !== '{{ t.id }}'"></i>
+              <i class="ph ph-circle-notch animate-spin" x-show="creating === '{{ t.id }}'"></i>
+              <span x-text="creating === '{{ t.id }}' ? 'Đang thêm...' : 'Dùng mẫu này'"></span>
+            </button>
+          </article>
+        {% endfor %}
+      </div>
+    </div>
+  {% endfor %}
+</section>
+{% endblock %}

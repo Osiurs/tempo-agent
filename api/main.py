@@ -131,3 +131,93 @@ def api_list_tools():
 @app.get("/api/healthz")
 def api_healthz():
     return {"ok": True}
+
+
+# ========== Settings (setup wizard) ==========
+
+from pydantic import BaseModel as _BM
+
+class _SettingsUpdate(_BM):
+    LLM_PROVIDER: str | None = None
+    LLM_API_BASE: str | None = None
+    LLM_API_KEY: str | None = None       # empty string → keep existing, None → keep
+    LLM_MODEL: str | None = None
+    LLM_MAX_TOKENS: str | None = None
+    LLM_TEMPERATURE: str | None = None
+    TIMEZONE: str | None = None
+
+
+@app.post("/api/settings")
+def api_save_settings(data: _SettingsUpdate):
+    payload = data.model_dump(exclude_none=True)
+    # Treat empty string for the API key as "keep what's already stored".
+    if payload.get("LLM_API_KEY", None) == "":
+        payload.pop("LLM_API_KEY")
+    if not payload:
+        return {"saved": 0}
+    db.set_settings(payload)
+    from core.config import load_db_overrides
+    load_db_overrides()
+    return {"saved": len(payload), "keys": list(payload.keys())}
+
+
+@app.post("/api/settings/test")
+async def api_settings_test(data: _SettingsUpdate):
+    """Ping the LLM endpoint with the proposed (or current) config."""
+    from agent.llm import LLMClient, _post_with_retry
+    from core.config import config as _cfg
+    payload = data.model_dump(exclude_none=True)
+    base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).rstrip("/")
+    key  = payload.get("LLM_API_KEY") or _cfg.llm_api_key
+    model = payload.get("LLM_MODEL") or _cfg.llm_model
+    provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).lower()
+    if not key:
+        return {"ok": False, "error": "Thiếu API key"}
+    try:
+        if provider == "anthropic":
+            url = f"{base}/v1/messages"
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
+                       "Content-Type": "application/json"}
+            body = {"model": model, "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "ping"}]}
+        else:
+            url = f"{base}/chat/completions"
+            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+            body = {"model": model, "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "ping"}]}
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post(url, headers=headers, json=body)
+        if r.status_code == 200:
+            return {"ok": True, "model": model, "status": 200}
+        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+# ========== Activity templates ==========
+
+class _FromTemplate(_BM):
+    template_id: str
+    profile_id: int
+    name: str | None = None
+    enabled: bool = True
+
+
+@app.post("/api/activities/from-template", response_model=ActivityRead)
+def api_activity_from_template(data: _FromTemplate):
+    from core.activity_templates import by_id
+    tpl = by_id(data.template_id)
+    if not tpl:
+        raise HTTPException(404, f"Template {data.template_id} không tồn tại")
+    aid = db.create_activity(
+        profile_id=data.profile_id,
+        name=data.name or tpl["name"],
+        prompt=tpl["prompt"],
+        description=tpl["description"],
+        trigger_type=tpl["trigger_type"],
+        trigger_config=tpl["trigger_config"],
+        tools=tpl["tools"],
+        enabled=data.enabled,
+    )
+    return db.get_activity(aid)

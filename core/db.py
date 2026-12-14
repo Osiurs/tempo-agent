@@ -226,3 +226,32 @@ def log_action(execution_id: int, tool_name: str, arguments: Any,
              json.dumps(result) if result is not None else None,
              duration_ms),
         )
+
+
+# ---- settings (runtime-editable KV) ----
+
+def get_setting(key: str) -> str | None:
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+
+def get_settings(prefix: str = "") -> dict[str, str]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key",
+            (f"{prefix}%",),
+        ).fetchall()
+        return {r["key"]: r["value"] for r in rows}
+
+
+def set_settings(values: dict[str, str]) -> None:
+    with connect() as conn:
+        for k, v in values.items():
+            conn.execute(
+                """INSERT INTO settings (key, value, updated_at)
+                   VALUES (?, ?, datetime('now'))
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                                                  updated_at = excluded.updated_at""",
+                (k, v),
+            )

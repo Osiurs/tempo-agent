@@ -30,6 +30,8 @@ def _setup_logging() -> None:
 
 async def _serve(run_api: bool, run_sched: bool) -> None:
     db.init_db()
+    from core.config import load_db_overrides
+    load_db_overrides()
     tool_registry.load_builtin_tools()
 
     scheduler: AgentScheduler | None = None
