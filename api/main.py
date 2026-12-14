@@ -221,3 +221,83 @@ def api_activity_from_template(data: _FromTemplate):
         enabled=data.enabled,
     )
     return db.get_activity(aid)
+
+
+# ========== Connectors ==========
+
+from core import connectors as conn_db
+from tools.connectors.base import all_types, get_type
+from tools.connectors.testing import test as _test_connector
+from tools.connectors import loader as conn_loader
+
+
+class _ConnectorIn(_BM):
+    type: str
+    name: str
+    credentials: dict
+    enabled: bool = True
+
+
+class _ConnectorPatch(_BM):
+    name: str | None = None
+    credentials: dict | None = None
+    enabled: bool | None = None
+
+
+@app.get("/api/connectors/types")
+def api_list_connector_types():
+    return [{
+        "type": t.type, "label": t.label, "icon": t.icon,
+        "description": t.description, "docs_url": t.docs_url,
+        "tool_names": t.tool_names,
+        "fields": [f.__dict__ for f in t.fields],
+    } for t in all_types()]
+
+
+@app.get("/api/connectors")
+def api_list_connectors():
+    return conn_db.list_connectors()
+
+
+@app.post("/api/connectors")
+def api_create_connector(data: _ConnectorIn):
+    t = get_type(data.type)
+    if not t:
+        raise HTTPException(400, f"Type '{data.type}' không hợp lệ")
+    cid = conn_db.create_connector(data.type, data.name, data.credentials, data.enabled)
+    conn_loader.register_all()
+    return conn_db.get_connector(cid)
+
+
+@app.patch("/api/connectors/{cid}")
+def api_update_connector(cid: int, data: _ConnectorPatch):
+    merged_creds = None
+    if data.credentials is not None:
+        existing = conn_db.get_credentials(cid)
+        # Only overwrite fields the client actually sent values for
+        merged_creds = {**existing, **{k: v for k, v in data.credentials.items() if v not in (None, "")}}
+    changed = conn_db.update_connector(
+        cid, name=data.name, credentials=merged_creds, enabled=data.enabled,
+    )
+    if not changed:
+        raise HTTPException(404, "Connector không tồn tại hoặc không có gì thay đổi")
+    conn_loader.register_all()
+    return conn_db.get_connector(cid)
+
+
+@app.delete("/api/connectors/{cid}")
+def api_delete_connector(cid: int):
+    ok = conn_db.delete_connector(cid)
+    if not ok: raise HTTPException(404, "Không tìm thấy")
+    conn_loader.register_all()
+    return {"ok": True}
+
+
+class _TestIn(_BM):
+    type: str
+    credentials: dict
+
+
+@app.post("/api/connectors/test")
+def api_test_connector(data: _TestIn):
+    return _test_connector(data.type, data.credentials)

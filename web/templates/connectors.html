@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Connectors · Tempo{% endblock %}
+
+{% block content %}
+<section x-data='connectorsPage()' x-init="init()">
+
+  <div class="mb-8 flex items-start justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+        <i class="ph ph-plugs"></i>
+        <span>CONNECTORS</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Dịch vụ đã kết nối</h1>
+      <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
+        Mỗi kết nối cho phép agent gọi dịch vụ đó. Credentials được mã hoá trong DB.
+      </p>
+    </div>
+    <button @click="openPicker()"
+            class="shrink-0 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                   px-4 py-2 rounded-xl text-sm font-medium">
+      <i class="ph-bold ph-plus text-sm"></i>
+      Thêm kết nối
+    </button>
+  </div>
+
+  <!-- Existing connectors -->
+  {% if connectors %}
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-10">
+      {% for c in connectors %}
+        {% set t = (types | selectattr("type", "equalto", c.type) | list | first) %}
+        <article class="card p-5">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
+              <i class="ph {{ t.icon if t else 'ph-plug' }} text-lg"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <h3 class="font-semibold tracking-tight truncate">{{ c.name }}</h3>
+                {% if c.enabled %}
+                  <span class="inline-flex w-1.5 h-1.5 rounded-full bg-accent-500"></span>
+                {% else %}
+                  <span class="inline-flex w-1.5 h-1.5 rounded-full bg-zinc-400"></span>
+                {% endif %}
+              </div>
+              <div class="text-[11px] font-mono text-zinc-500 mt-0.5">{{ t.label if t else c.type }}</div>
+            </div>
+          </div>
+
+          <div class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center gap-2 text-xs">
+            <button @click="edit({{ c.id }}, '{{ c.type }}', '{{ c.name|replace("'", "\\'") }}')"
+                    class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
+              <i class="ph ph-pencil-simple"></i> Sửa
+            </button>
+            <button @click="toggle({{ c.id }}, {{ 'false' if c.enabled else 'true' }})"
+                    class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
+              <i class="ph" :class="{{ 'true' if c.enabled else 'false' }} ? 'ph-pause' : 'ph-play'"></i>
+              {% if c.enabled %}Tắt{% else %}Bật{% endif %}
+            </button>
+            <button @click="remove({{ c.id }}, '{{ c.name|replace("'", "\\'") }}')"
+                    class="press ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10">
+              <i class="ph ph-trash"></i> Xoá
+            </button>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="mb-10 p-8 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 text-center">
+      <i class="ph ph-plugs text-3xl text-zinc-400 mb-2 inline-block"></i>
+      <p class="text-zinc-500">Chưa có kết nối nào. Bấm "Thêm kết nối" để bắt đầu.</p>
+    </div>
+  {% endif %}
+
+  <!-- ============ Picker modal (chọn type) ============ -->
+  <div x-show="pickerOpen" x-cloak
+       class="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+       @click.self="pickerOpen = false">
+    <div class="bg-white dark:bg-zinc-950 rounded-t-2xl sm:rounded-2xl w-full max-w-3xl max-h-[92dvh] overflow-y-auto"
+         x-transition>
+      <div class="sticky top-0 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 px-6 py-4 flex items-center justify-between">
+        <div>
+          <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">PICK A SERVICE</div>
+          <h2 class="font-semibold tracking-tight mt-0.5">Chọn dịch vụ muốn kết nối</h2>
+        </div>
+        <button @click="pickerOpen = false" class="p-1.5 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i class="ph ph-x"></i>
+        </button>
+      </div>
+
+      <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {% for t in types %}
+          <button type="button" @click="startAdd('{{ t.type }}')"
+                  class="press text-left p-4 rounded-xl border border-zinc-200 dark:border-zinc-800
+                         hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors">
+            <div class="flex items-start gap-3">
+              <div class="w-9 h-9 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
+                <i class="ph {{ t.icon }} text-base"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="font-medium text-sm">{{ t.label }}</div>
+                <div class="text-xs text-zinc-500 mt-0.5 line-clamp-2">{{ t.description }}</div>
+              </div>
+            </div>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Form modal (add/edit) ============ -->
+  <div x-show="formOpen" x-cloak
+       class="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+       @click.self="formOpen = false">
+    <div class="bg-white dark:bg-zinc-950 rounded-t-2xl sm:rounded-2xl w-full max-w-xl max-h-[92dvh] overflow-y-auto"
+         x-transition>
+      <div class="sticky top-0 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 px-6 py-4 flex items-center justify-between">
+        <div>
+          <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editingId ? 'EDIT CONNECTOR' : 'NEW CONNECTOR'"></div>
+          <h2 class="font-semibold tracking-tight mt-0.5" x-text="currentType?.label || ''"></h2>
+        </div>
+        <button @click="formOpen = false" class="p-1.5 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i class="ph ph-x"></i>
+        </button>
+      </div>
+
+      <form @submit.prevent="save()" class="p-6 space-y-4">
+        <p class="text-xs text-zinc-500" x-text="currentType?.description || ''"></p>
+        <template x-if="currentType?.docs_url">
+          <a :href="currentType.docs_url" target="_blank" rel="noopener"
+             class="inline-flex items-center gap-1 text-xs text-zinc-700 dark:text-zinc-300 underline">
+            <i class="ph ph-arrow-square-out"></i> Hướng dẫn lấy credentials
+          </a>
+        </template>
+
+        <div>
+          <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Tên hiển thị</label>
+          <input x-model="form.name" required placeholder="Ví dụ: Gmail cá nhân"
+                 class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 text-sm
+                        focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+        </div>
+
+        <template x-for="field in currentType?.fields || []" :key="field.name">
+          <div>
+            <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500" x-text="field.label"></label>
+            <input :type="field.kind === 'password' ? 'password' : (field.kind === 'number' ? 'number' : (field.kind === 'url' ? 'url' : (field.kind === 'email' ? 'email' : 'text')))"
+                   :required="field.required && !editingId"
+                   :placeholder="editingId && field.kind === 'password' ? '(để trống = giữ nguyên)' : field.placeholder"
+                   x-model="form.credentials[field.name]"
+                   class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                          bg-white dark:bg-zinc-900 text-sm font-mono
+                          focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+            <template x-if="field.help">
+              <p class="mt-1 text-[11px] text-zinc-500" x-text="field.help"></p>
+            </template>
+          </div>
+        </template>
+
+        <!-- Test result -->
+        <template x-if="testResult">
+          <div class="rounded-lg p-3 border text-sm"
+               :class="testResult.ok
+                 ? 'border-accent-500/40 bg-accent-50 dark:bg-accent-500/5'
+                 : 'border-red-300 bg-red-50 dark:bg-red-500/5'">
+            <div class="flex items-center gap-2 font-mono">
+              <i class="ph" :class="testResult.ok ? 'ph-check-circle text-accent-600' : 'ph-x-circle text-red-500'"></i>
+              <span x-text="testResult.ok ? ('OK · ' + (testResult.info||'')) : ('Fail · ' + (testResult.error||testResult.status||''))"></span>
+            </div>
+          </div>
+        </template>
+
+        <div class="flex gap-2 pt-2">
+          <button type="button" @click="test()" :disabled="testing"
+                  class="press flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-medium
+                         hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50">
+            <i class="ph ph-lightning" x-show="!testing"></i>
+            <i class="ph ph-circle-notch animate-spin" x-show="testing"></i>
+            <span x-text="testing ? 'Đang test...' : 'Test kết nối'"></span>
+          </button>
+          <button type="submit" :disabled="saving"
+                  class="press flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium
+                         disabled:opacity-50">
+            <i class="ph ph-floppy-disk" x-show="!saving"></i>
+            <i class="ph ph-circle-notch animate-spin" x-show="saving"></i>
+            <span x-text="saving ? 'Đang lưu...' : (editingId ? 'Lưu' : 'Thêm')"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<script>
+function connectorsPage() {
+  return {
+    types: {{ types | tojson }},
+    pickerOpen: false, formOpen: false,
+    currentType: null, editingId: null,
+    form: { name: '', credentials: {} },
+    saving: false, testing: false, testResult: null,
+
+    init() {},
+    openPicker() { this.pickerOpen = true },
+
+    startAdd(type) {
+      this.currentType = this.types.find(t => t.type === type)
+      this.editingId = null
+      this.form = { name: this.currentType.label, credentials: {} }
+      for (const f of this.currentType.fields) {
+        if (f.default != null) this.form.credentials[f.name] = f.default
+      }
+      this.testResult = null
+      this.pickerOpen = false
+      this.formOpen = true
+    },
+
+    edit(id, type, name) {
+      this.currentType = this.types.find(t => t.type === type)
+      this.editingId = id
+      this.form = { name, credentials: {} }
+      this.testResult = null
+      this.formOpen = true
+    },
+
+    async test() {
+      this.testing = true; this.testResult = null
+      const r = await fetch('/api/connectors/test', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({type: this.currentType.type, credentials: this.form.credentials})
+      })
+      this.testResult = await r.json()
+      this.testing = false
+    },
+
+    async save() {
+      this.saving = true
+      const body = this.editingId
+        ? { name: this.form.name, credentials: this.form.credentials }
+        : { type: this.currentType.type, name: this.form.name, credentials: this.form.credentials }
+      const url = this.editingId ? `/api/connectors/${this.editingId}` : '/api/connectors'
+      const method = this.editingId ? 'PATCH' : 'POST'
+      const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+      this.saving = false
+      if (r.ok) {
+        window.dispatchEvent(new CustomEvent('toast', {detail: this.editingId ? 'Đã lưu' : 'Đã thêm kết nối'}))
+        setTimeout(() => location.reload(), 300)
+      } else {
+        const err = await r.json().catch(() => ({}))
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + (err.detail || r.status)}))
+      }
+    },
+
+    async toggle(id, next) {
+      const r = await fetch(`/api/connectors/${id}`, {
+        method: 'PATCH', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({enabled: next})
+      })
+      if (r.ok) location.reload()
+    },
+
+    async remove(id, name) {
+      if (!confirm(`Xoá kết nối "${name}"?`)) return
+      const r = await fetch(`/api/connectors/${id}`, {method: 'DELETE'})
+      if (r.ok) location.reload()
+    },
+  }
+}
+</script>
+{% endblock %}

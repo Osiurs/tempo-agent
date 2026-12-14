@@ -68,3 +68,18 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Connectors: 1 row = 1 configured external service (IMAP, SMTP, Telegram, ...).
+-- credentials column holds Fernet-encrypted JSON of the type's field values.
+CREATE TABLE IF NOT EXISTS connectors (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    type        TEXT    NOT NULL,          -- e.g. 'imap', 'smtp', 'telegram'
+    name        TEXT    NOT NULL,          -- user-chosen label
+    credentials BLOB    NOT NULL,          -- Fernet-encrypted JSON
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_connectors_type ON connectors(type);
+CREATE INDEX IF NOT EXISTS idx_connectors_enabled ON connectors(enabled);

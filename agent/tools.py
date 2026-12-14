@@ -65,3 +65,8 @@ def load_builtin_tools() -> None:
     """Import built-in tools to trigger @tool decoration. Call once at startup."""
     # Lazy imports keep memory low until needed
     from tools import file_ops, notification, http_tools  # noqa: F401
+    # Pure tools that need no connector configuration:
+    from tools.connectors import rss  # noqa: F401
+    # Connector-backed tools — register wrappers for every configured instance:
+    from tools.connectors import loader
+    loader.register_all()

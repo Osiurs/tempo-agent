@@ -209,3 +209,22 @@ def page_templates(request: Request):
         "templates.html",
         {"request": request, "items": TEMPLATES, "profiles": profiles},
     )
+
+
+# ========== Connectors ==========
+
+@router.get("/connectors", response_class=HTMLResponse)
+def page_connectors(request: Request):
+    from tools.connectors.base import all_types
+    from core import connectors as conn_db
+    return templates.TemplateResponse(
+        "connectors.html",
+        {"request": request,
+         "connectors": conn_db.list_connectors(),
+         "types": [{
+             "type": t.type, "label": t.label, "icon": t.icon,
+             "description": t.description, "docs_url": t.docs_url,
+             "fields": [f.__dict__ for f in t.fields],
+             "tool_names": t.tool_names,
+         } for t in all_types()]},
+    )
