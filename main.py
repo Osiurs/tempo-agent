@@ -1,18 +1,18 @@
 """Entry point — runs API server + scheduler in one process.
 
 Usage:
-    python main.py              # run API + scheduler
-    python main.py --no-sched   # API only
-    python main.py --no-api     # scheduler only
+    python main.py                # run API + scheduler (default)
+    python main.py --no-api       # scheduler only
+    python main.py --no-sched     # API only
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import signal
 import sys
 
-import typer
 import uvicorn
 
 from agent import tools as tool_registry
@@ -46,7 +46,7 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
             "api.main:app",
             host=config.api_host, port=config.api_port,
             log_level=config.log_level.lower(),
-            access_log=False,          # save memory/cpu
+            access_log=False,
         )
         server = uvicorn.Server(cfg)
         tasks.append(asyncio.create_task(server.serve()))
@@ -61,7 +61,7 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, _handle_stop)
     except (NotImplementedError, RuntimeError):
-        pass  # Windows or no running loop
+        pass
 
     if not tasks:
         await stop.wait()
@@ -78,16 +78,23 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
         await asyncio.sleep(0.2)
 
 
-def main(
-    no_api: bool = typer.Option(False, "--no-api"),
-    no_sched: bool = typer.Option(False, "--no-sched"),
-) -> None:
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Tempo Agent — runs API + scheduler")
+    parser.add_argument("--no-api",   action="store_true", help="Don't run the FastAPI server")
+    parser.add_argument("--no-sched", action="store_true", help="Don't run the scheduler")
+    args = parser.parse_args()
+
+    if args.no_api and args.no_sched:
+        print("Nothing to run (both --no-api and --no-sched set)", file=sys.stderr)
+        return 1
+
     _setup_logging()
-    if no_api and no_sched:
-        typer.echo("Nothing to run (both --no-api and --no-sched set)", err=True)
-        raise typer.Exit(1)
-    asyncio.run(_serve(run_api=not no_api, run_sched=not no_sched))
+    try:
+        asyncio.run(_serve(run_api=not args.no_api, run_sched=not args.no_sched))
+    except KeyboardInterrupt:
+        pass
+    return 0
 
 
 if __name__ == "__main__":
-    typer.run(main)
+    sys.exit(main())
