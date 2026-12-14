@@ -1,0 +1,162 @@
+<!-- Activity create/edit modal -->
+<div x-data="activityForm()"
+     x-show="open" x-transition.opacity
+     @open-activity-form.window="openWith($event.detail)"
+     @keydown.escape.window="close()"
+     class="fixed inset-0 bg-black/40 z-40 flex items-end md:items-center justify-center p-0 md:p-4"
+     style="display:none">
+  <div @click.outside="close()"
+       x-transition
+       class="bg-white dark:bg-slate-800 rounded-t-2xl md:rounded-2xl w-full md:max-w-lg p-5 max-h-[90vh] overflow-auto">
+    <h2 class="text-lg font-semibold mb-4" x-text="editing ? 'Sửa activity' : 'Tạo activity mới'"></h2>
+    <form @submit.prevent="submit()" class="space-y-3">
+      <div>
+        <label class="text-sm font-medium">Profile</label>
+        <select x-model.number="form.profile_id" required
+                class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+          <template x-for="p in profiles" :key="p.id">
+            <option :value="p.id" x-text="p.name"></option>
+          </template>
+        </select>
+      </div>
+      <div>
+        <label class="text-sm font-medium">Tên activity</label>
+        <input x-model="form.name" required
+               class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+      </div>
+      <div>
+        <label class="text-sm font-medium">Prompt (LLM sẽ nhận câu này)</label>
+        <textarea x-model="form.prompt" required rows="4"
+                  class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600 font-mono"
+                  placeholder="VD: Đọc file notes.txt rồi ghi tóm tắt vào summary.txt"></textarea>
+      </div>
+      <div>
+        <label class="text-sm font-medium">Tools (chọn tool cho activity dùng)</label>
+        <div class="mt-1 max-h-32 overflow-auto border rounded-lg p-2 space-y-1 dark:border-slate-600">
+          <template x-for="t in availableTools" :key="t.name">
+            <label class="flex items-center gap-2 text-xs p-1 hover:bg-slate-50 dark:hover:bg-slate-700 rounded cursor-pointer">
+              <input type="checkbox" :value="t.name" x-model="form.tools" class="h-4 w-4">
+              <span class="font-mono" x-text="t.name"></span>
+              <span class="text-slate-500 truncate" x-text="t.description"></span>
+            </label>
+          </template>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm font-medium">Trigger</label>
+        <select x-model="form.trigger_type"
+                class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+          <option value="manual">Manual (chạy tay)</option>
+          <option value="schedule">Schedule (theo lịch)</option>
+        </select>
+      </div>
+      <div x-show="form.trigger_type === 'schedule'" class="space-y-3 pl-6 border-l-2 border-indigo-100">
+        <div>
+          <label class="text-xs text-slate-500">Loại lịch</label>
+          <select x-model="scheduleKind" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+            <option value="cron">Cron (giờ phút cụ thể)</option>
+            <option value="interval">Interval (mỗi N giây/phút)</option>
+          </select>
+        </div>
+        <div x-show="scheduleKind === 'cron'">
+          <label class="text-xs text-slate-500">Cron (minute hour day month dow)</label>
+          <input x-model="cronStr" placeholder="0 9 * * 1-5" class="mt-1 w-full border rounded-lg px-3 py-2 text-sm font-mono dark:bg-slate-900 dark:border-slate-600">
+          <p class="text-xs text-slate-500 mt-1">VD: <code>0 9 * * 1-5</code> = 9h sáng T2-T6</p>
+        </div>
+        <div x-show="scheduleKind === 'interval'" class="flex gap-2">
+          <input type="number" x-model.number="intervalValue" min="1" class="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+          <select x-model="intervalUnit" class="border rounded-lg px-3 py-2 text-sm dark:bg-slate-900 dark:border-slate-600">
+            <option value="seconds">giây</option>
+            <option value="minutes">phút</option>
+            <option value="hours">giờ</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 pt-2">
+        <input type="checkbox" x-model="form.enabled" id="act-enabled" class="h-4 w-4">
+        <label for="act-enabled" class="text-sm">Enable ngay</label>
+      </div>
+      <div class="flex gap-2 pt-3">
+        <button type="button" @click="close()" class="flex-1 px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg text-sm">Huỷ</button>
+        <button type="submit" class="flex-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium" x-text="editing ? 'Lưu' : 'Tạo'"></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function activityForm() {
+  return {
+    open: false, editing: null,
+    profiles: {{ profiles | tojson }},
+    availableTools: [],
+    scheduleKind: 'cron',
+    cronStr: '0 9 * * 1-5',
+    intervalValue: 15,
+    intervalUnit: 'minutes',
+    form: {
+      profile_id: {{ profiles[0].id if profiles else 'null' }},
+      name: '', prompt: '', tools: [], trigger_type: 'manual',
+      trigger_config: {}, enabled: true,
+    },
+    async loadTools() {
+      const r = await fetch('/api/tools')
+      if (r.ok) this.availableTools = await r.json()
+    },
+    openWith(data) {
+      if (!this.availableTools.length) this.loadTools()
+      this.editing = data && data.id ? data.id : null
+      if (this.editing) {
+        this.form = {
+          profile_id: data.profile_id,
+          name: data.name, prompt: data.prompt,
+          tools: data.tools || [],
+          trigger_type: data.trigger_type,
+          trigger_config: data.trigger_config || {},
+          enabled: data.enabled,
+        }
+        if (data.trigger_type === 'schedule') {
+          const cfg = data.trigger_config || {}
+          if (cfg.type === 'interval') {
+            this.scheduleKind = 'interval'
+            for (const u of ['seconds','minutes','hours']) if (cfg[u]) { this.intervalUnit=u; this.intervalValue=cfg[u]; break }
+          } else if (cfg.type === 'cron') {
+            this.scheduleKind = 'cron'
+            this.cronStr = `${cfg.minute||'*'} ${cfg.hour||'*'} ${cfg.day||'*'} ${cfg.month||'*'} ${cfg.day_of_week||'*'}`
+          }
+        }
+      } else {
+        this.form = { profile_id: this.profiles[0]?.id, name:'', prompt:'', tools:[], trigger_type:'manual', trigger_config:{}, enabled:true }
+      }
+      this.open = true
+    },
+    close() { this.open = false },
+    buildTriggerConfig() {
+      if (this.form.trigger_type !== 'schedule') return {}
+      if (this.scheduleKind === 'interval') return { type:'interval', [this.intervalUnit]: this.intervalValue }
+      const parts = this.cronStr.trim().split(/\s+/)
+      if (parts.length !== 5) throw new Error('Cron phải có 5 trường')
+      return { type:'cron', minute:parts[0], hour:parts[1], day:parts[2], month:parts[3], day_of_week:parts[4] }
+    },
+    async submit() {
+      let body
+      try {
+        body = { ...this.form, trigger_config: this.buildTriggerConfig() }
+      } catch (e) {
+        window.dispatchEvent(new CustomEvent('toast', {detail: e.message})); return
+      }
+      const url = this.editing ? `/api/activities/${this.editing}` : '/api/activities'
+      const method = this.editing ? 'PATCH' : 'POST'
+      const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+      if (r.ok) {
+        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu' : 'Đã tạo activity'}))
+        this.close()
+        setTimeout(() => location.reload(), 300)
+      } else {
+        const err = await r.text()
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + err.slice(0, 80)}))
+      }
+    }
+  }
+}
+</script>

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Executions · Tempo{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <h1 class="text-xl font-bold">Execution logs</h1>
+
+  {% if executions %}
+    <div class="space-y-2">
+      {% for e in executions %}
+        <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-3 flex-wrap">
+            <div class="min-w-0">
+              <div class="font-medium text-sm">{{ e.activity_name or ('Activity #' ~ e.activity_id) }}</div>
+              <div class="text-xs text-slate-500 font-mono mt-0.5">
+                {{ e.started_at }}
+                {% if e.finished_at %}→ {{ e.finished_at }}{% endif %}
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              {% if e.tokens_used %}
+                <span class="text-xs text-slate-500">{{ e.tokens_used }} tokens</span>
+              {% endif %}
+              {% set badge = {'success':'bg-emerald-100 text-emerald-700', 'failed':'bg-rose-100 text-rose-700',
+                              'running':'bg-amber-100 text-amber-700', 'timeout':'bg-orange-100 text-orange-700',
+                              'skipped':'bg-slate-100 text-slate-600'}.get(e.status, 'bg-slate-100 text-slate-600') %}
+              <span class="px-2 py-0.5 text-xs rounded-full {{ badge }}">{{ e.status }}</span>
+            </div>
+          </div>
+          {% if e.error %}
+            <pre class="mt-2 text-xs bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 p-2 rounded overflow-auto">{{ e.error }}</pre>
+          {% endif %}
+          {% if e.output %}
+            <details class="mt-2">
+              <summary class="text-xs text-slate-500 cursor-pointer">Xem output</summary>
+              <pre class="mt-2 text-xs bg-slate-50 dark:bg-slate-900 p-2 rounded overflow-auto max-h-64">{{ e.output | tojson(indent=2) if e.output is mapping else e.output }}</pre>
+            </details>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="text-center py-12 text-slate-500 text-sm">Chưa có execution nào.</div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Activities · Tempo{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex items-center justify-between gap-2 flex-wrap">
+    <h1 class="text-xl font-bold">Activities</h1>
+    <button @click="$dispatch('open-activity-form', {})"
+            class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm">
+      + Tạo activity
+    </button>
+  </div>
+
+  <!-- Profile filter -->
+  <div class="flex gap-2 flex-wrap text-sm">
+    <a href="/activities" class="px-3 py-1.5 rounded-lg {% if not current_profile %}bg-indigo-600 text-white{% else %}bg-slate-100 dark:bg-slate-700{% endif %}">Tất cả</a>
+    {% for p in profiles %}
+      <a href="/activities?profile={{ p.id }}"
+         class="px-3 py-1.5 rounded-lg {% if current_profile == p.id %}bg-indigo-600 text-white{% else %}bg-slate-100 dark:bg-slate-700{% endif %}">
+        {{ p.name }}
+      </a>
+    {% endfor %}
+  </div>
+
+  <div id="activity-list" class="space-y-3">
+    {% include 'partials/activity_cards.html' %}
+  </div>
+</div>
+
+{% include 'partials/activity_form_script.html' %}
+{% endblock %}

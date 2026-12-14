@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Profiles · Tempo{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex items-center justify-between">
+    <h1 class="text-xl font-bold">Profiles</h1>
+    <button @click="$dispatch('open-profile-form', {})"
+            class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm">
+      + Tạo profile
+    </button>
+  </div>
+  <p class="text-sm text-slate-500">Profile là <b>nhóm hoạt động</b> bạn bật/tắt cùng lúc. Có thể đặt khung giờ tuỳ chọn, hoặc để 24/7.</p>
+
+  <div id="profile-list" class="grid gap-3 md:grid-cols-2">
+    {% include 'partials/profile_cards.html' %}
+  </div>
+</div>
+
+{% include 'partials/profile_form_script.html' %}
+{% endblock %}

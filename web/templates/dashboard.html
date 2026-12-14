@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Tempo{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+  <!-- Hero -->
+  <div class="bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-2xl p-6 shadow-sm">
+    <h1 class="text-2xl font-bold">Chào mừng</h1>
+    <p class="text-indigo-100 mt-1 text-sm">Tempo Agent — tự động hoá các tác vụ lặp lại.</p>
+  </div>
+
+  <!-- Stats grid -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+    {% set stats = [
+        ('Profiles', profiles_total, 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'),
+        ('Đang bật', profiles_enabled, 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'),
+        ('Activities', activities_total, 'bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'),
+        ('Executions 24h', execs_today, 'bg-sky-50 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'),
+    ] %}
+    {% for label, value, cls in stats %}
+      <div class="rounded-xl p-4 {{ cls }}">
+        <div class="text-xs opacity-80">{{ label }}</div>
+        <div class="text-2xl font-bold mt-1">{{ value }}</div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- Active profiles -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold">Profiles đang active</h2>
+      <a href="/profiles" class="text-sm text-indigo-600 dark:text-indigo-400">Xem tất cả →</a>
+    </div>
+    {% if active_profiles %}
+      <div class="flex flex-wrap gap-2">
+        {% for p in active_profiles %}
+          <span class="inline-flex items-center gap-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-sm rounded-full">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            {{ p.name }}
+            {% if p.time_window %}<span class="text-xs opacity-70">· {{ p.time_window.start }}-{{ p.time_window.end }}</span>{% else %}<span class="text-xs opacity-70">· 24/7</span>{% endif %}
+          </span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-sm text-slate-500">Chưa có profile nào active. <a href="/profiles" class="text-indigo-600">Tạo profile mới</a>.</p>
+    {% endif %}
+  </div>
+
+  <!-- Next runs -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm">
+    <h2 class="font-semibold mb-3">Lịch chạy sắp tới</h2>
+    {% if next_runs %}
+      <ul class="divide-y divide-slate-100 dark:divide-slate-700">
+        {% for run in next_runs %}
+          <li class="py-3 flex items-center justify-between">
+            <div>
+              <div class="font-medium text-sm">{{ run.name }}</div>
+              <div class="text-xs text-slate-500">#{{ run.activity_id }}</div>
+            </div>
+            <time class="text-xs text-slate-500 font-mono">{{ run.next_run }}</time>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-slate-500">Không có lịch chạy nào.</p>
+    {% endif %}
+  </div>
+
+  <!-- Recent executions -->
+  <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold">Execution gần nhất</h2>
+      <a href="/executions" class="text-sm text-indigo-600 dark:text-indigo-400">Chi tiết →</a>
+    </div>
+    {% if recent_execs %}
+      <ul class="divide-y divide-slate-100 dark:divide-slate-700">
+        {% for e in recent_execs %}
+          <li class="py-3 flex items-center justify-between">
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-sm truncate">{{ e.activity_name or ('#' ~ e.activity_id) }}</div>
+              <div class="text-xs text-slate-500">{{ e.started_at }}</div>
+            </div>
+            {% set badge = {'success':'bg-emerald-100 text-emerald-700', 'failed':'bg-rose-100 text-rose-700',
+                             'running':'bg-amber-100 text-amber-700', 'timeout':'bg-orange-100 text-orange-700',
+                             'skipped':'bg-slate-100 text-slate-600'}.get(e.status, 'bg-slate-100 text-slate-600') %}
+            <span class="px-2 py-0.5 text-xs rounded-full {{ badge }}">{{ e.status }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-slate-500">Chưa có execution nào.</p>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

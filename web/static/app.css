@@ -1,0 +1,27 @@
+/* Minimal custom styles — most styling via Tailwind */
+
+/* Smooth HTMX transitions */
+.htmx-swapping { opacity: 0.4; transition: opacity 200ms ease; }
+.htmx-settling { opacity: 1; transition: opacity 200ms ease; }
+
+/* Hide scrollbar on day pickers but keep scroll */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* PWA safe area padding */
+body { padding-bottom: env(safe-area-inset-bottom); }
+
+/* Line clamp fallback */
+.line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.line-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Input focus ring */
+input:focus, select:focus, textarea:focus, button:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+/* Prevent zoom on iOS input focus */
+@media (max-width: 768px) {
+  input, select, textarea { font-size: 16px !important; }
+}
