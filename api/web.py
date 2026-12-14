@@ -4,8 +4,9 @@ Separate from /api/* JSON endpoints so both can coexist.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse
@@ -14,10 +15,34 @@ from fastapi.templating import Jinja2Templates
 from agent import tools as tool_registry
 from agent.runner import run_activity
 from core import db
+from core.config import config
 from scheduler.resolver import get_active_profiles
 
 ROOT = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(ROOT / "web" / "templates"))
+
+
+def _to_local(value, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    """Render a UTC timestamp string in the configured local timezone."""
+    if not value:
+        return ""
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return str(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        tz = ZoneInfo(config.timezone)
+    except Exception:
+        tz = timezone.utc
+    return dt.astimezone(tz).strftime(fmt)
+
+
+templates.env.filters["localtime"] = _to_local
 
 router = APIRouter(include_in_schema=False)
 

@@ -50,10 +50,10 @@
               </div>
               <div class="mt-0.5 flex items-center gap-2 text-xs font-mono text-zinc-500 num">
                 <i class="ph ph-clock text-xs"></i>
-                <span>{{ e.started_at }}</span>
+                <span>{{ e.started_at|localtime }}</span>
                 {% if e.finished_at %}
                   <span class="text-zinc-300 dark:text-zinc-700">→</span>
-                  <span>{{ e.finished_at }}</span>
+                  <span>{{ e.finished_at|localtime }}</span>
                 {% endif %}
               </div>
             </div>
