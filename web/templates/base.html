@@ -47,6 +47,12 @@
     }
   </script>
   <link rel="stylesheet" href="/static/app.css">
+
+  <!-- HTMX for server-rendered interactivity -->
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+
+  <!-- Alpine.js for lightweight client state (defer so it binds after HTMX swaps too) -->
+  <script defer src="https://unpkg.com/alpinejs@3.14.1/dist/cdn.min.js"></script>
 </head>
 <body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans flex flex-col"
       x-data="{ toast: null, showToast(msg){ this.toast=msg; setTimeout(()=>this.toast=null, 2400) } }"
