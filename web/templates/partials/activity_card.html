@@ -81,7 +81,7 @@
       <i class="ph-bold ph-play text-sm"></i>
       Chạy ngay
     </button>
-    <button @click="$dispatch('open-activity-form', {{ a | tojson }})"
+    <button @click='$dispatch("open-activity-form", {{ a | tojson }})'
             class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
                    hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
       <i class="ph ph-pencil-simple text-sm"></i>
