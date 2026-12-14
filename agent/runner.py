@@ -1,0 +1,111 @@
+"""Agent runner — executes one activity using LLM + tools in a loop."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime
+from typing import Any
+
+from agent.llm import get_llm
+from agent import tools as tool_registry
+from core import db
+from core.config import config
+
+logger = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = """You are an automation agent that executes tasks on behalf of the user.
+
+Rules:
+- Use the available tools to accomplish the task.
+- Be concise. Don't explain what you're going to do unless asked.
+- If a tool fails, retry once with adjusted args, otherwise report the error.
+- When you have finished the task, respond with a short summary and stop.
+"""
+
+
+async def run_activity(activity_id: int, extra_context: dict | None = None) -> dict:
+    """Execute a single activity end-to-end. Returns result dict."""
+    activity = db.get_activity(activity_id)
+    if activity is None:
+        raise ValueError(f"Activity {activity_id} not found")
+    if not activity["enabled"]:
+        return {"status": "skipped", "reason": "disabled"}
+
+    execution_id = db.create_execution(activity_id, input_data=extra_context)
+    logger.info("Running activity #%s '%s' (exec #%s)", activity_id, activity["name"], execution_id)
+
+    try:
+        result = await asyncio.wait_for(
+            _agent_loop(activity, execution_id, extra_context),
+            timeout=activity["timeout_seconds"] or config.default_timeout,
+        )
+        db.finish_execution(
+            execution_id, "success",
+            output=result["output"], tokens_used=result["tokens"],
+        )
+        return {"status": "success", "execution_id": execution_id, **result}
+    except asyncio.TimeoutError:
+        db.finish_execution(execution_id, "timeout", error="Execution timed out")
+        logger.warning("Activity #%s timed out", activity_id)
+        return {"status": "timeout", "execution_id": execution_id}
+    except Exception as exc:  # noqa: BLE001
+        db.finish_execution(execution_id, "failed", error=str(exc))
+        logger.exception("Activity #%s failed", activity_id)
+        return {"status": "failed", "execution_id": execution_id, "error": str(exc)}
+
+
+async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | None) -> dict:
+    tool_names = activity["tools"] or []
+    schemas = tool_registry.get_schemas(tool_names) if tool_names else None
+
+    user_prompt = activity["prompt"]
+    if extra_context:
+        user_prompt += f"\n\nContext:\n{json.dumps(extra_context, ensure_ascii=False, indent=2)}"
+
+    messages: list[dict] = [{"role": "user", "content": user_prompt}]
+    total_tokens = 0
+    llm = get_llm()
+
+    for step in range(config.max_iterations):
+        logger.debug("Agent step %s for exec #%s", step, execution_id)
+        response = await llm.chat(messages=messages, tools=schemas, system=SYSTEM_PROMPT)
+        total_tokens += response.total_tokens
+
+        # No tool calls → done
+        if not response.tool_calls:
+            return {"output": response.content, "tokens": total_tokens, "steps": step + 1}
+
+        # Append assistant message with tool calls
+        assistant_msg: dict[str, Any] = {"role": "assistant", "content": response.content or None}
+        assistant_msg["tool_calls"] = [
+            {
+                "id": tc["id"],
+                "type": "function",
+                "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"])},
+            }
+            for tc in response.tool_calls
+        ]
+        messages.append(assistant_msg)
+
+        # Execute each tool call
+        for tc in response.tool_calls:
+            start = time.monotonic()
+            try:
+                result = await tool_registry.execute(tc["name"], tc["arguments"])
+                error = None
+            except Exception as exc:  # noqa: BLE001
+                result = {"error": str(exc)}
+                error = str(exc)
+                logger.warning("Tool %s failed: %s", tc["name"], exc)
+            duration_ms = int((time.monotonic() - start) * 1000)
+
+            db.log_action(execution_id, tc["name"], tc["arguments"], result, duration_ms)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc["id"],
+                "content": json.dumps(result, ensure_ascii=False, default=str),
+            })
+
+    raise RuntimeError(f"Max iterations ({config.max_iterations}) exceeded")
