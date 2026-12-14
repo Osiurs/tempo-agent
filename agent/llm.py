@@ -1,13 +1,20 @@
 """Unified LLM client. Supports OpenAI-compatible endpoints and Anthropic native."""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from core.config import config
+
+log = logging.getLogger(__name__)
+
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_RETRIES = 3
 
 
 @dataclass
@@ -62,17 +69,12 @@ class LLMClient:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
             payload["tool_choice"] = "auto"
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+        url = f"{self.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        data = await _post_with_retry(url, headers, payload, self.timeout)
 
         choice = data["choices"][0]
         msg = choice["message"]
@@ -127,18 +129,13 @@ class LLMClient:
                 for t in tools
             ]
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(
-                f"{self.base_url}/v1/messages",
-                headers={
-                    "x-api-key": self.api_key,
-                    "anthropic-version": "2023-06-01",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+        url = f"{self.base_url}/v1/messages"
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+        data = await _post_with_retry(url, headers, payload, self.timeout)
 
         text_parts, tool_calls = [], []
         for block in data.get("content") or []:
@@ -159,6 +156,38 @@ class LLMClient:
             input_tokens=usage.get("input_tokens", 0),
             output_tokens=usage.get("output_tokens", 0),
         )
+
+
+async def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float) -> dict:
+    last_error: Exception | None = None
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in RETRY_STATUSES and attempt < MAX_RETRIES:
+                    delay = min(2 ** attempt, 8)
+                    log.warning("LLM %s returned %s, retrying in %ss (attempt %s/%s)",
+                                url, resp.status_code, delay, attempt + 1, MAX_RETRIES)
+                    await asyncio.sleep(delay)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code in RETRY_STATUSES and attempt < MAX_RETRIES:
+                    last_error = e
+                    await asyncio.sleep(min(2 ** attempt, 8))
+                    continue
+                body = e.response.text[:500] if e.response is not None else ""
+                raise RuntimeError(
+                    f"LLM HTTP {e.response.status_code} from {url}: {body}"
+                ) from e
+            except (httpx.TimeoutException, httpx.NetworkError) as e:
+                last_error = e
+                if attempt < MAX_RETRIES:
+                    await asyncio.sleep(min(2 ** attempt, 8))
+                    continue
+                raise RuntimeError(f"LLM network error after {MAX_RETRIES} retries: {e}") from e
+    raise RuntimeError(f"LLM exhausted retries: {last_error}")
 
 
 _client: LLMClient | None = None
