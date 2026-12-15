@@ -1,0 +1,17 @@
+{
+  "name": "tempo-agent-web",
+  "version": "0.2.0",
+  "private": true,
+  "scripts": {
+    "build": "tailwindcss -i ./src/input.css -o ./static/app.tailwind.css --minify && npm run vendor",
+    "vendor": "node scripts/vendor.js"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.14",
+    "htmx.org": "1.9.12",
+    "alpinejs": "3.14.1",
+    "@phosphor-icons/web": "2.1.1",
+    "@fontsource/geist-sans": "5.1.0",
+    "@fontsource/geist-mono": "5.1.0"
+  }
+}

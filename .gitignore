@@ -38,3 +38,6 @@ logs/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# web build
+web/node_modules/

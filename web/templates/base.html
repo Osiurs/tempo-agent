@@ -12,11 +12,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-
-  <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+  <!-- Phosphor icons (regular + fill), self-hosted -->
+  <link rel="stylesheet" href="/static/vendor/ph-regular.css">
+  <link rel="stylesheet" href="/static/vendor/ph-fill.css">
 
   <script>
     (function() {
@@ -28,33 +26,11 @@
     })();
   </script>
 
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Geist', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-            mono: ['"Geist Mono"', 'ui-monospace', 'monospace'],
-          },
-          colors: {
-            accent: {
-              50:  '#ecfdf5',
-              100: '#d1fae5',
-              400: '#34d399',
-              500: '#10b981',
-              600: '#059669',
-              700: '#047857',
-            },
-          },
-        },
-      },
-    }
-  </script>
+  <!-- Tailwind built from web/src/input.css + web/tailwind.config.js -->
+  <link rel="stylesheet" href="/static/app.tailwind.css">
   <link rel="stylesheet" href="/static/app.css">
-  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.14.1/dist/cdn.min.js"></script>
+  <script src="/static/vendor/htmx.min.js"></script>
+  <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans"
       x-data="{ toast: null, showToast(msg){ this.toast=msg; setTimeout(()=>this.toast=null, 2400) } }"
