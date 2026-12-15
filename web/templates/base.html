@@ -82,8 +82,8 @@
 
       <!-- Desktop nav -->
       <nav class="hidden md:flex items-center gap-1 text-sm">
-        {% set items = [('/', 'Dashboard'), ('/profiles', 'Profiles'), ('/activities', 'Activities'), ('/templates', 'Templates'), ('/connectors', 'Connectors'), ('/executions', 'Logs')] %}
-        {% for url, label in items %}
+        {% set nav_items = [('/', 'Dashboard'), ('/profiles', 'Profiles'), ('/activities', 'Activities'), ('/templates', 'Templates'), ('/connectors', 'Connectors'), ('/executions', 'Logs')] %}
+        {% for url, label in nav_items %}
           <a href="{{ url }}"
              class="px-3 py-1.5 rounded-lg transition-colors
                     {% if request.url.path == url %}
