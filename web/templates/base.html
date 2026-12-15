@@ -3,36 +3,31 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
   <title>{% block title %}Tempo{% endblock %}</title>
 
-  <!-- PWA -->
   <link rel="manifest" href="/static/manifest.json">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <!-- Geist Sans + Geist Mono (not Inter) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
-  <!-- Phosphor Icons (allowed library) -->
   <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 
-  <!-- Dark mode: resolve BEFORE Tailwind to avoid FOUC -->
   <script>
     (function() {
       try {
         var stored = localStorage.getItem('tempo-theme');
         var dark = stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
         if (dark) document.documentElement.classList.add('dark');
-      } catch (e) { /* ignore */ }
+      } catch (e) {}
     })();
   </script>
 
-  <!-- Tailwind -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -58,75 +53,102 @@
     }
   </script>
   <link rel="stylesheet" href="/static/app.css">
-
-  <!-- HTMX for server-rendered interactivity -->
   <script src="https://unpkg.com/htmx.org@1.9.12"></script>
-
-  <!-- Alpine.js for lightweight client state (defer so it binds after HTMX swaps too) -->
   <script defer src="https://unpkg.com/alpinejs@3.14.1/dist/cdn.min.js"></script>
 </head>
-<body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans flex flex-col"
+<body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans"
       x-data="{ toast: null, showToast(msg){ this.toast=msg; setTimeout(()=>this.toast=null, 2400) } }"
       @toast.window="showToast($event.detail)">
 
-  <!-- Top bar -->
-  <header class="sticky top-0 z-30 bg-zinc-50/80 dark:bg-zinc-950/80 backdrop-blur-md border-b border-zinc-200/70 dark:border-zinc-800/70">
-    <div class="max-w-6xl mx-auto px-5 h-14 flex items-center justify-between">
-      <a href="/" class="flex items-center gap-2.5">
-        <span class="inline-flex w-7 h-7 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-900 items-center justify-center">
-          <i class="ph-fill ph-waveform text-[14px]"></i>
+  <div class="md:flex md:min-h-screen">
+
+    <!-- Sidebar (desktop) -->
+    <aside class="hidden md:flex md:flex-col md:w-[248px] md:fixed md:inset-y-0 md:left-0
+                  bg-zinc-900 dark:bg-zinc-950 text-zinc-100
+                  border-r border-zinc-800 dark:border-zinc-900
+                  px-4 py-6 gap-7 overflow-y-auto">
+      <!-- Brand -->
+      <a href="/" class="flex items-center gap-2.5 px-2">
+        <span class="inline-flex w-7 h-7 rounded-lg bg-accent-700 items-center justify-center">
+          <i class="ph-fill ph-waveform text-[14px] text-white"></i>
         </span>
         <span class="font-semibold tracking-tight">Tempo</span>
-        <span class="hidden sm:inline-block text-[11px] font-mono text-zinc-500 border border-zinc-200 dark:border-zinc-800 rounded px-1.5 py-0.5">v0.2</span>
+        <span class="font-mono text-[11px] text-zinc-500 border border-zinc-700 rounded px-1.5 py-0.5">v0.2</span>
       </a>
 
-      <!-- Desktop nav -->
-      <nav class="hidden md:flex items-center gap-1 text-sm">
-        {% set nav_items = [('/', 'Dashboard'), ('/profiles', 'Profiles'), ('/activities', 'Activities'), ('/templates', 'Templates'), ('/connectors', 'Connectors'), ('/executions', 'Logs')] %}
-        {% for url, label in nav_items %}
+      <!-- Nav -->
+      <nav class="flex flex-col gap-0.5 text-sm">
+        {% set nav_list = [
+            ('/',            'Nhịp hôm nay',  'ph-waveform',    none),
+            ('/activities',  'Activities',    'ph-lightning',   (nav_counts.activities if nav_counts else none)),
+            ('/profiles',    'Profiles',      'ph-stack',       (nav_counts.profiles if nav_counts else none)),
+            ('/templates',   'Thư viện mẫu',  'ph-books',       none),
+            ('/connectors',  'Connectors',    'ph-plugs',       (nav_counts.connectors if nav_counts else none)),
+            ('/executions',  'Logs',          'ph-list-magnifying-glass', none),
+            ('/setup',       'Cài đặt',       'ph-gear',        none),
+        ] %}
+        {% for url, label, icon, counter in nav_list %}
           <a href="{{ url }}"
-             class="px-3 py-1.5 rounded-lg transition-colors
+             class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
                     {% if request.url.path == url %}
-                      text-zinc-900 dark:text-zinc-50 bg-zinc-100 dark:bg-zinc-900
+                      bg-zinc-800 text-white
                     {% else %}
-                      text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100
+                      text-zinc-400 hover:text-white hover:bg-zinc-800/60
                     {% endif %}">
-            {{ label }}
+            <i class="ph {{ icon }} text-[18px]"></i>
+            <span>{{ label }}</span>
+            {% if counter is not none %}
+              <span class="ml-auto font-mono text-[11px] text-zinc-500">{{ counter }}</span>
+            {% endif %}
           </a>
         {% endfor %}
       </nav>
 
-      <!-- Right cluster: theme toggle + setup + status -->
-      <div class="flex items-center gap-2 text-xs">
-        <button type="button" id="theme-toggle" aria-label="Đổi chủ đề sáng/tối"
-                class="inline-flex items-center justify-center w-8 h-8 rounded-lg
-                       text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100
-                       hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors">
-          <i class="ph ph-sun text-base dark:hidden"></i>
-          <i class="ph ph-moon text-base hidden dark:inline"></i>
+      <!-- System status card (bottom) -->
+      <div class="mt-auto border border-zinc-800 rounded-xl p-3.5 flex flex-col gap-2.5 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex w-2 h-2 rounded-full bg-accent-500"></span>
+          <span>Scheduler đang chạy</span>
+        </div>
+        <div class="font-mono text-[11px] text-zinc-500 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+          <span>Model</span><span class="text-right text-zinc-300 truncate">{{ (status.model if status else none) or '—' }}</span>
+          <span>Zone</span><span class="text-right text-zinc-300">{{ (status.timezone if status else none) or '—' }}</span>
+          <span>Uptime</span><span class="text-right text-zinc-300">{{ (status.uptime if status else none) or '—' }}</span>
+        </div>
+        <button type="button" id="theme-toggle" aria-label="Đổi chủ đề"
+                class="inline-flex items-center justify-center gap-1.5 mt-1 px-2.5 py-1.5 rounded-lg
+                       text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-[11px]">
+          <i class="ph ph-sun dark:hidden"></i>
+          <i class="ph ph-moon hidden dark:inline"></i>
+          <span>Đổi chủ đề</span>
         </button>
-        <a href="/setup"
-           class="hidden md:inline-flex items-center justify-center w-8 h-8 rounded-lg
-                  text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100
-                  hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors
-                  {% if request.url.path == '/setup' %}bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100{% endif %}"
-           title="Thiết lập">
-          <i class="ph ph-gear text-base"></i>
-        </a>
-        <span class="hidden md:inline-flex items-center gap-1.5 pl-1">
-          <span class="inline-flex w-1.5 h-1.5 rounded-full bg-accent-500"></span>
-          <span class="font-mono text-zinc-500">running</span>
-        </span>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <!-- Content -->
-  <main class="flex-1 pb-24 md:pb-10">
-    <div class="max-w-6xl mx-auto px-5 py-8">
-      {% block content %}{% endblock %}
-    </div>
-  </main>
+    <!-- Mobile topbar -->
+    <header class="md:hidden sticky top-0 z-30 bg-zinc-50/80 dark:bg-zinc-950/80 backdrop-blur-md border-b border-zinc-200/70 dark:border-zinc-800/70">
+      <div class="px-4 h-14 flex items-center justify-between">
+        <a href="/" class="flex items-center gap-2.5">
+          <span class="inline-flex w-7 h-7 rounded-lg bg-accent-700 items-center justify-center">
+            <i class="ph-fill ph-waveform text-[14px] text-white"></i>
+          </span>
+          <span class="font-semibold tracking-tight">Tempo</span>
+        </a>
+        <button type="button" id="theme-toggle-mobile" aria-label="Đổi chủ đề"
+                class="inline-flex items-center justify-center w-9 h-9 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors">
+          <i class="ph ph-sun dark:hidden"></i>
+          <i class="ph ph-moon hidden dark:inline"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main content area -->
+    <main class="flex-1 md:ml-[248px] pb-24 md:pb-10 min-w-0">
+      <div class="max-w-[1240px] mx-auto px-5 md:px-10 py-6 md:py-8">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
 
   <!-- Mobile bottom nav -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 z-20
@@ -134,14 +156,14 @@
               border-t border-zinc-200 dark:border-zinc-800
               pb-[env(safe-area-inset-bottom)]">
     <div class="grid grid-cols-5">
-      {% set mobile_items = [
-          ('/', 'Dashboard', 'ph-squares-four'),
-          ('/profiles', 'Profiles', 'ph-stack'),
-          ('/templates', 'Mẫu', 'ph-books'),
-          ('/activities', 'Activity', 'ph-lightning'),
-          ('/executions', 'Logs', 'ph-list-magnifying-glass')
+      {% set mobile_nav = [
+          ('/',            'Nhịp',    'ph-waveform'),
+          ('/activities',  'Activity','ph-lightning'),
+          ('/profiles',    'Profile', 'ph-stack'),
+          ('/templates',   'Mẫu',     'ph-books'),
+          ('/executions',  'Logs',    'ph-list-magnifying-glass'),
       ] %}
-      {% for url, label, icon in mobile_items %}
+      {% for url, label, icon in mobile_nav %}
         <a href="{{ url }}"
            class="flex flex-col items-center gap-1 py-2.5
                   {% if request.url.path == url %}text-zinc-900 dark:text-zinc-50{% else %}text-zinc-500{% endif %}">

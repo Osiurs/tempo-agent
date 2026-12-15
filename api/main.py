@@ -1,9 +1,12 @@
 """FastAPI app — JSON API under /api, web UI at /."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+
+START_TIME = datetime.utcnow()  # Process start — used by UI uptime
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 

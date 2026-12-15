@@ -89,11 +89,11 @@
       <i class="ph ph-pencil-simple text-sm"></i>
       Sửa
     </button>
-    <a href="/executions?activity={{ a.id }}"
+    <a href="/activities/{{ a.id }}"
        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
               hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
-      <i class="ph ph-list-magnifying-glass text-sm"></i>
-      Logs
+      <i class="ph ph-arrow-square-out text-sm"></i>
+      Chi tiết
     </a>
     <button hx-delete="/activities/{{ a.id }}"
             hx-confirm="Xoá activity '{{ a.name }}'?"
