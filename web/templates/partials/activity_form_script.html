@@ -248,7 +248,12 @@ function activityForm() {
         case 'every_hour': this.cronStr = `0 */${this.presetHours} * * *`; break
         case 'daily':      this.cronStr = `${m||0} ${h||0} * * *`; break
         case 'weekly': {
-          const dow = this.presetDays.length ? this.presetDays.map(d => d === 7 ? 0 : d).join(',') : '*'
+          // Unix cron: 0 or 7 = Sunday. The backend (_translate_dow) converts this
+          // to APScheduler's 0=Monday convention before scheduling.
+          const nums = [...this.presetDays].map(d => d === 7 ? 0 : d)
+          const unique = new Set(nums)
+          // All 7 days selected → emit '*' to keep the expression canonical.
+          const dow = unique.size >= 7 ? '*' : nums.sort((a, b) => a - b).join(',') || '*'
           this.cronStr = `${m||0} ${h||0} * * ${dow}`; break
         }
         // 'cron': leave cronStr as-is (user edits manually)

@@ -18,6 +18,55 @@ from scheduler.resolver import is_activity_active_now
 logger = logging.getLogger(__name__)
 
 
+def _translate_dow(dow: Any) -> Any:
+    """Translate numeric day-of-week from Unix cron convention to APScheduler's.
+
+    Unix cron: 0 or 7 = Sunday, 1 = Monday ... 6 = Saturday.
+    APScheduler: 0 = Monday ... 6 = Sunday.
+
+    The UI, activity_templates and user-facing cron strings all use the Unix
+    convention, so without this translation `day_of_week="1-5"` (Mon-Fri Unix)
+    would fire Tue-Sat, and `"0"` (Sunday) would fire Monday — an off-by-one.
+
+    Named values (mon, tue, …) and `*`/`?` pass through unchanged. Lists,
+    ranges and steps are translated component by component.
+    """
+    if dow is None:
+        return dow
+    s = str(dow).strip()
+    if not s or s in ("*", "?"):
+        return s
+    # Any non-digit character besides the separators/step/range means a named
+    # value is in play (e.g. "mon-fri") — leave it alone.
+    if any(c.isalpha() for c in s):
+        return s
+
+    def map_num(tok: str) -> str:
+        n = int(tok)
+        # Unix 0 and 7 → Sunday (APScheduler 6); 1..6 → 0..5
+        if n in (0, 7):
+            return "6"
+        return str(n - 1)
+
+    def map_range(tok: str) -> str:
+        if "-" in tok:
+            a, b = tok.split("-", 1)
+            return f"{map_num(a)}-{map_num(b)}"
+        return map_num(tok)
+
+    out_parts: list[str] = []
+    for comma_part in s.split(","):
+        if "/" in comma_part:
+            base, step = comma_part.split("/", 1)
+            if base in ("*", ""):
+                out_parts.append(f"*/{step}")
+            else:
+                out_parts.append(f"{map_range(base)}/{step}")
+        else:
+            out_parts.append(map_range(comma_part))
+    return ",".join(out_parts)
+
+
 def _build_trigger(config_: dict[str, Any]):
     """Build an APScheduler trigger from JSON config.
 
@@ -31,6 +80,8 @@ def _build_trigger(config_: dict[str, Any]):
     tz = config.timezone
 
     if t == "cron":
+        if "day_of_week" in rest:
+            rest["day_of_week"] = _translate_dow(rest["day_of_week"])
         return CronTrigger(timezone=tz, **rest)
     if t == "interval":
         return IntervalTrigger(timezone=tz, **rest)
