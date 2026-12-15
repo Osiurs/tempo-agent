@@ -1,6 +1,8 @@
 /* ============================================================
    Tempo - refined utility styles
-   One accent (emerald), zinc neutral, rounded-xl + rounded-full
+   One accent (emerald), zinc neutral.
+   Radius scale: 8px (inputs) · 12px (cards/pills) · 999px (toggles)
+   Dark mode: `html.dark` (matches Tailwind darkMode: 'class')
    ============================================================ */
 
 /* Reset body font - override Tailwind CDN default */
@@ -31,6 +33,12 @@ code, pre, .font-mono {
   border-radius: 4px;
 }
 
+/* Theme transition - smooth but brief */
+html.theme-transitioning,
+html.theme-transitioning * {
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease !important;
+}
+
 /* Scrollbar - subtle */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -46,37 +54,35 @@ code, pre, .font-mono {
 .htmx-swapping { opacity: 0.4; transition: opacity 180ms ease; }
 .htmx-settling { opacity: 1; transition: opacity 180ms ease; }
 
-/* Card - unified system */
+/* ----------------------------------------------------
+   Card - unified radius: 12px
+   ---------------------------------------------------- */
 .card {
   background: white;
   border: 1px solid rgb(228 228 231);
   border-radius: 12px;
-  transition: border-color 150ms ease, transform 150ms ease;
+  transition: border-color 150ms ease, transform 150ms ease, background-color 180ms ease;
 }
-@media (prefers-color-scheme: dark) {
-  .card {
-    background: rgb(24 24 27);
-    border-color: rgb(39 39 42);
-  }
+html.dark .card {
+  background: rgb(24 24 27);
+  border-color: rgb(39 39 42);
 }
 .card:hover {
   border-color: rgb(212 212 216);
 }
-@media (prefers-color-scheme: dark) {
-  .card:hover { border-color: rgb(63 63 70); }
-}
+html.dark .card:hover { border-color: rgb(63 63 70); }
 
 /* Tactile button press */
 .press:active {
   transform: translateY(1px) scale(0.98);
 }
 
-/* Toggle switch base */
+/* Toggle switch base - pill always */
 .switch {
   position: relative;
   display: inline-flex;
-  height: 1.375rem;      /* 22px */
-  width: 2.375rem;       /* 38px */
+  height: 1.375rem;
+  width: 2.375rem;
   align-items: center;
   border-radius: 999px;
   transition: background-color 180ms ease;
@@ -137,8 +143,8 @@ code, pre, .font-mono {
   background: linear-gradient(to right, transparent, rgb(228 228 231), transparent);
   height: 1px;
 }
-@media (prefers-color-scheme: dark) {
-  .hairline { background: linear-gradient(to right, transparent, rgb(39 39 42), transparent); }
+html.dark .hairline {
+  background: linear-gradient(to right, transparent, rgb(39 39 42), transparent);
 }
 
 /* Number display */
@@ -146,4 +152,26 @@ code, pre, .font-mono {
   font-family: 'Geist Mono', ui-monospace, monospace;
   font-feature-settings: 'tnum';
   font-variant-numeric: tabular-nums;
+}
+
+/* Skeleton loader - matches card shape */
+.skeleton {
+  background: linear-gradient(90deg,
+    rgb(244 244 245) 0%,
+    rgb(228 228 231) 50%,
+    rgb(244 244 245) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+  border-radius: 8px;
+}
+html.dark .skeleton {
+  background: linear-gradient(90deg,
+    rgb(24 24 27) 0%,
+    rgb(39 39 42) 50%,
+    rgb(24 24 27) 100%);
+  background-size: 200% 100%;
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }

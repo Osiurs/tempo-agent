@@ -171,9 +171,13 @@
             </p>
           </div>
 
-          <!-- Preview cron thực tế gửi lên backend -->
-          <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 text-[11px] font-mono text-zinc-500">
-            Cron: <code class="text-zinc-700 dark:text-zinc-300" x-text="cronStr || '—'"></code>
+          <!-- Preview cron thực tế gửi lên backend + dịch sang tiếng Việt -->
+          <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-0.5">
+            <div class="text-[11px] font-mono text-zinc-500">
+              Cron: <code class="text-zinc-700 dark:text-zinc-300" x-text="cronStr || '(chưa đặt)'"></code>
+            </div>
+            <div class="text-[11px] text-accent-700 dark:text-accent-400"
+                 x-text="cronStr ? (window.cronToVi ? window.cronToVi(cronStr) : '') : ''"></div>
           </div>
         </div>
       </div>

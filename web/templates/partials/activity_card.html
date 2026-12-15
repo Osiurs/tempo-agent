@@ -7,13 +7,14 @@
       <div>
         <div class="flex items-center gap-2 flex-wrap">
           {% if a.enabled %}
-            <span class="inline-flex w-2 h-2 rounded-full bg-accent-500"></span>
+            <span class="inline-flex w-2 h-2 rounded-full bg-accent-500" aria-label="đang bật"></span>
           {% else %}
-            <span class="inline-flex w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
+            <span class="inline-flex w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-label="đang tắt"></span>
           {% endif %}
           <h3 class="font-semibold tracking-tight">{{ a.name }}</h3>
-          <span class="text-xs text-zinc-500 font-mono">·</span>
-          <span class="text-xs text-zinc-500">{{ a.profile_name or '?' }}</span>
+          {% if a.profile_name %}
+            <span class="text-xs text-zinc-500 border-l border-zinc-200 dark:border-zinc-800 pl-2">{{ a.profile_name }}</span>
+          {% endif %}
         </div>
         {% if a.description %}
           <p class="text-sm text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">{{ a.description }}</p>
@@ -33,7 +34,8 @@
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
             <i class="ph ph-calendar text-xs"></i>
             {% if cfg.type == 'cron' %}
-              <span class="num">{{ cfg.minute|default('*') }} {{ cfg.hour|default('*') }} {{ cfg.day|default('*') }} {{ cfg.month|default('*') }} {{ cfg.day_of_week|default('*') }}</span>
+              {% set cron_str = (cfg.minute|default('*')) ~ ' ' ~ (cfg.hour|default('*')) ~ ' ' ~ (cfg.day|default('*')) ~ ' ' ~ (cfg.month|default('*')) ~ ' ' ~ (cfg.day_of_week|default('*')) %}
+              <span data-cron="{{ cron_str }}" class="num">{{ cron_str }}</span>
             {% elif cfg.type == 'interval' %}
               {% set unit = cfg.seconds and 'giây' or (cfg.minutes and 'phút' or (cfg.hours and 'giờ' or '?')) %}
               {% set val = cfg.seconds or cfg.minutes or cfg.hours %}
