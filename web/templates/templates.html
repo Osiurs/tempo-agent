@@ -3,31 +3,44 @@
 {% block title %}Templates · Tempo{% endblock %}
 
 {% block content %}
-<section x-data="{
-  profileId: {{ profiles[0].id if profiles else 'null' }},
-  profiles: {{ profiles | tojson }},
-  creating: null,
-  async use(id, name) {
-    if (!this.profileId) {
-      window.dispatchEvent(new CustomEvent('toast', {detail: 'Cần tạo ít nhất 1 profile trước'}))
-      return
-    }
-    this.creating = id
-    const r = await fetch('/api/activities/from-template', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({template_id: id, profile_id: this.profileId})
-    })
-    this.creating = null
-    if (r.ok) {
-      window.dispatchEvent(new CustomEvent('toast', {detail: `Đã thêm: ${name}`}))
-      setTimeout(() => location.href = '/activities', 400)
-    } else {
-      const err = await r.json()
-      window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + (err.detail || r.status)}))
-    }
-  }
-}">
+
+<!-- Initial data as JSON (script tags are not HTML-parsed, so quotes are safe) -->
+<script id="tmpl-init-profiles" type="application/json">{{ profiles | tojson | safe }}</script>
+<script>
+  window.tmplPicker = function () {
+    const profiles = JSON.parse(document.getElementById("tmpl-init-profiles").textContent || "[]");
+    return {
+      profiles: profiles,
+      profileId: profiles.length ? profiles[0].id : null,
+      creating: null,
+      async use(id, name) {
+        if (!this.profileId) {
+          window.dispatchEvent(new CustomEvent("toast", { detail: "Cần tạo ít nhất 1 profile trước" }));
+          return;
+        }
+        this.creating = id;
+        try {
+          const r = await fetch("/api/activities/from-template", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ template_id: id, profile_id: this.profileId })
+          });
+          if (r.ok) {
+            window.dispatchEvent(new CustomEvent("toast", { detail: "Đã thêm: " + name }));
+            setTimeout(() => { location.href = "/activities"; }, 400);
+          } else {
+            const err = await r.json().catch(() => ({}));
+            window.dispatchEvent(new CustomEvent("toast", { detail: "Lỗi: " + (err.detail || r.status) }));
+          }
+        } finally {
+          this.creating = null;
+        }
+      }
+    };
+  };
+</script>
+
+<section x-data="tmplPicker()">
 
   <div class="mb-8">
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
@@ -82,7 +95,7 @@
               {% endfor %}
             </div>
 
-            <button type="button" @click="use('{{ t.id }}', '{{ t.name }}')"
+            <button type="button" @click="use('{{ t.id }}', '{{ t.name|replace("'", "\\'") }}')"
                     :disabled="creating === '{{ t.id }}' || !profileId"
                     class="press mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg
                            bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium
