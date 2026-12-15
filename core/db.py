@@ -62,6 +62,15 @@ def get_profile(profile_id: int) -> dict | None:
         return _row_to_dict(row) if row else None
 
 
+def get_profile_by_name(name: str) -> dict | None:
+    """Return the oldest profile whose name matches, or None. Used by idempotent seeding."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM profiles WHERE name = ? ORDER BY id ASC LIMIT 1", (name,)
+        ).fetchone()
+        return _row_to_dict(row) if row else None
+
+
 def create_profile(name: str, time_window: dict | None = None,
                    description: str = "", enabled: bool = True) -> int:
     """Create a profile. time_window is optional — None means active 24/7 when enabled."""
@@ -126,6 +135,16 @@ def list_activities(profile_id: int | None = None, enabled_only: bool = False) -
 def get_activity(activity_id: int) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM activities WHERE id = ?", (activity_id,)).fetchone()
+        return _row_to_dict(row) if row else None
+
+
+def get_activity_by_name(profile_id: int, name: str) -> dict | None:
+    """Return the oldest activity with this name under this profile, or None."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM activities WHERE profile_id = ? AND name = ? ORDER BY id ASC LIMIT 1",
+            (profile_id, name),
+        ).fetchone()
         return _row_to_dict(row) if row else None
 
 

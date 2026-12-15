@@ -224,7 +224,14 @@ function activityForm() {
     presetHours: 1,
     presetTime: '09:00',
     presetDays: [1, 2, 3, 4, 5],   // Mon..Fri
-    cronStr: '0 9 * * 1-5',
+    // Must stay consistent with the initial schedulePreset above — 'daily' = every day,
+    // not weekdays. The watcher below also re-syncs when the preset changes.
+    cronStr: '0 9 * * *',
+    init() {
+      // Sync cronStr with the preset defaults at mount. openWith() and the per-input
+      // @change handlers keep it in sync afterwards.
+      if (this.schedulePreset !== 'cron') this.applyPreset()
+    },
     // Legacy state (kept so loading old activities still works)
     scheduleKind: 'cron',
     intervalValue: 15,
@@ -283,6 +290,13 @@ function activityForm() {
         }
       } else {
         this.form = { profile_id: this.profiles[0]?.id, name:'', prompt:'', tools:[], trigger_type:'manual', trigger_config:{}, enabled:true }
+        // Reset schedule state so a previous edit doesn't bleed into the new form
+        this.schedulePreset = 'daily'
+        this.presetTime = '09:00'
+        this.presetMinutes = 15
+        this.presetHours = 1
+        this.presetDays = [1, 2, 3, 4, 5]
+        this.applyPreset()
       }
       this.open = true
     },
