@@ -47,6 +47,16 @@ templates.env.filters["localtime"] = _to_local
 router = APIRouter(include_in_schema=False)
 
 
+def _tpl(request: Request, name: str, **ctx):
+    """Render a Jinja template.
+
+    Starlette >=0.35 changed TemplateResponse signature to (request, name, context),
+    while older versions expected (name, context_with_request). Pass arguments by
+    keyword so both work.
+    """
+    return templates.TemplateResponse(request=request, name=name, context=ctx)
+
+
 def _attach_profile_names(activities: list[dict], profiles: list[dict]) -> list[dict]:
     pmap = {p["id"]: p["name"] for p in profiles}
     for a in activities:
@@ -88,25 +98,21 @@ def page_dashboard(request: Request):
     except Exception:
         pass
 
-    return templates.TemplateResponse("dashboard.html", {
-        "request": request,
-        "profiles_total": len(all_profiles),
-        "profiles_enabled": sum(1 for p in all_profiles if p["enabled"]),
-        "activities_total": len(activities),
-        "execs_today": execs_today,
-        "active_profiles": active,
-        "next_runs": next_runs[:5],
-        "recent_execs": recent,
-    })
+    return _tpl(request, "dashboard.html",
+        profiles_total=len(all_profiles),
+        profiles_enabled=sum(1 for p in all_profiles if p["enabled"]),
+        activities_total=len(activities),
+        execs_today=execs_today,
+        active_profiles=active,
+        next_runs=next_runs[:5],
+        recent_execs=recent,
+    )
 
 
 @router.get("/profiles", response_class=HTMLResponse)
 def page_profiles(request: Request):
     profiles = _attach_activity_counts(db.list_profiles())
-    return templates.TemplateResponse("profiles.html", {
-        "request": request,
-        "profiles": profiles,
-    })
+    return _tpl(request, "profiles.html", profiles=profiles)
 
 
 @router.get("/activities", response_class=HTMLResponse)
@@ -114,12 +120,9 @@ def page_activities(request: Request, profile: int | None = None):
     profiles = db.list_profiles()
     activities = db.list_activities(profile_id=profile)
     _attach_profile_names(activities, profiles)
-    return templates.TemplateResponse("activities.html", {
-        "request": request,
-        "profiles": profiles,
-        "activities": activities,
-        "current_profile": profile,
-    })
+    return _tpl(request, "activities.html",
+        profiles=profiles, activities=activities, current_profile=profile,
+    )
 
 
 @router.get("/executions", response_class=HTMLResponse)
@@ -129,10 +132,7 @@ def page_executions(request: Request, activity: int | None = None):
     executions = db.list_executions(activity_id=activity, limit=100)
     for e in executions:
         e["activity_name"] = amap.get(e["activity_id"])
-    return templates.TemplateResponse("executions.html", {
-        "request": request,
-        "executions": executions,
-    })
+    return _tpl(request, "executions.html", executions=executions)
 
 
 # ========== HTMX partials ==========
@@ -145,7 +145,7 @@ def htmx_toggle_profile(request: Request, profile_id: int):
     db.update_profile(profile_id, enabled=not p["enabled"])
     p = db.get_profile(profile_id)
     p["activity_count"] = len(db.list_activities(profile_id=profile_id))
-    return templates.TemplateResponse("partials/profile_card.html", {"request": request, "profile": p})
+    return _tpl(request, "partials/profile_card.html", profile=p)
 
 
 @router.delete("/profiles/{profile_id}", response_class=HTMLResponse)
@@ -163,7 +163,7 @@ def htmx_toggle_activity(request: Request, activity_id: int):
     a = db.get_activity(activity_id)
     p = db.get_profile(a["profile_id"])
     a["profile_name"] = p["name"] if p else "?"
-    return templates.TemplateResponse("partials/activity_card.html", {"request": request, "activity": a})
+    return _tpl(request, "partials/activity_card.html", activity=a)
 
 
 @router.delete("/activities/{activity_id}", response_class=HTMLResponse)
@@ -196,7 +196,7 @@ def page_setup(request: Request):
     # Hide key except last 4 chars
     key = current["LLM_API_KEY"] or ""
     current["LLM_API_KEY_MASKED"] = ("•" * max(0, len(key) - 4) + key[-4:]) if key else ""
-    return templates.TemplateResponse("setup.html", {"request": request, "cfg": current})
+    return _tpl(request, "setup.html", cfg=current)
 
 
 # ========== Template gallery ==========
@@ -205,10 +205,7 @@ def page_setup(request: Request):
 def page_templates(request: Request):
     from core.activity_templates import TEMPLATES
     profiles = db.list_profiles()
-    return templates.TemplateResponse(
-        "templates.html",
-        {"request": request, "items": TEMPLATES, "profiles": profiles},
-    )
+    return _tpl(request, "templates.html", items=TEMPLATES, profiles=profiles)
 
 
 # ========== Connectors ==========
@@ -217,14 +214,12 @@ def page_templates(request: Request):
 def page_connectors(request: Request):
     from tools.connectors.base import all_types
     from core import connectors as conn_db
-    return templates.TemplateResponse(
-        "connectors.html",
-        {"request": request,
-         "connectors": conn_db.list_connectors(),
-         "types": [{
-             "type": t.type, "label": t.label, "icon": t.icon,
-             "description": t.description, "docs_url": t.docs_url,
-             "fields": [f.__dict__ for f in t.fields],
-             "tool_names": t.tool_names,
-         } for t in all_types()]},
+    return _tpl(request, "connectors.html",
+        connectors=conn_db.list_connectors(),
+        types=[{
+            "type": t.type, "label": t.label, "icon": t.icon,
+            "description": t.description, "docs_url": t.docs_url,
+            "fields": [f.__dict__ for f in t.fields],
+            "tool_names": t.tool_names,
+        } for t in all_types()],
     )
