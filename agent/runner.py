@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from typing import Any
 
+from agent.errors import translate_llm_error
 from agent.llm import get_llm
 from agent import tools as tool_registry
 from core import db
@@ -47,13 +48,26 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         )
         return {"status": "success", "execution_id": execution_id, **result}
     except asyncio.TimeoutError:
-        db.finish_execution(execution_id, "timeout", error="Execution timed out")
+        err = json.dumps(
+            {
+                "user": "Activity bị dừng vì quá thời gian cho phép.",
+                "raw": f"asyncio.TimeoutError after {activity['timeout_seconds'] or config.default_timeout}s",
+            },
+            ensure_ascii=False,
+        )
+        db.finish_execution(execution_id, "timeout", error=err)
         logger.warning("Activity #%s timed out", activity_id)
         return {"status": "timeout", "execution_id": execution_id}
     except Exception as exc:  # noqa: BLE001
-        db.finish_execution(execution_id, "failed", error=str(exc))
-        logger.exception("Activity #%s failed", activity_id)
-        return {"status": "failed", "execution_id": execution_id, "error": str(exc)}
+        translated = translate_llm_error(exc)
+        err = json.dumps(translated.to_dict(), ensure_ascii=False)
+        db.finish_execution(execution_id, "failed", error=err)
+        logger.exception("Activity #%s failed: %s", activity_id, translated.raw)
+        return {
+            "status": "failed",
+            "execution_id": execution_id,
+            "error": translated.user_message,
+        }
 
 
 async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | None) -> dict:

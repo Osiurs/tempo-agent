@@ -69,9 +69,21 @@
           <!-- Expanded content -->
           <div class="px-5 pb-5 space-y-3 bg-zinc-50/50 dark:bg-zinc-900/30">
             {% if e.error %}
+              {% set err_user = e.error|error_user %}
+              {% set err_raw = e.error|error_raw %}
               <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Error</div>
-                <pre class="text-xs font-mono bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 p-3 rounded-lg overflow-auto whitespace-pre-wrap">{{ e.error }}</pre>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Lỗi</div>
+                <div class="bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200 p-3 rounded-lg text-sm leading-relaxed">
+                  {{ err_user }}
+                </div>
+                {% if err_raw and err_raw != err_user %}
+                  <details class="mt-1.5">
+                    <summary class="text-[11px] font-mono text-rose-600/80 dark:text-rose-400/80 cursor-pointer hover:text-rose-700 dark:hover:text-rose-300 select-none">
+                      Chi tiết kỹ thuật
+                    </summary>
+                    <pre class="mt-1.5 text-[11px] font-mono bg-rose-50/60 dark:bg-rose-500/5 text-rose-700/90 dark:text-rose-300/80 p-2.5 rounded-lg overflow-auto whitespace-pre-wrap">{{ err_raw }}</pre>
+                  </details>
+                {% endif %}
               </div>
             {% endif %}
             {% if e.output %}

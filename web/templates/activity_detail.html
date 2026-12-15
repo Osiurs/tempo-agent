@@ -167,7 +167,7 @@
                   <div class="font-mono text-xs text-zinc-500">{{ e.started_at|localtime("%H:%M:%S · %d/%m") }}</div>
                   <div class="font-mono text-[11px] text-zinc-400 mt-0.5 truncate">{{ e.tools_str }}</div>
                   {% if e.error %}
-                    <code class="font-mono text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 rounded px-2 py-1 mt-1.5 block truncate">{{ e.error.split('\n')[0] }}</code>
+                    <div class="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 rounded px-2 py-1 mt-1.5 block truncate" title="{{ e.error|error_raw }}">{{ e.error|error_user }}</div>
                   {% endif %}
                 </div>
                 <div class="text-right shrink-0 font-mono text-[11px] text-zinc-500">

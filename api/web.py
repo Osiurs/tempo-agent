@@ -114,9 +114,43 @@ def _cron_to_vi(cron) -> str:
     return cron
 
 
+def _parse_error(err) -> dict:
+    """Return {'user': str, 'raw': str, 'status': int|None} from a stored error.
+
+    Newer executions store a JSON object with user/raw/status; older ones store a
+    plain string. The plain string is shown as both user and raw to stay readable.
+    """
+    if not err:
+        return {"user": "", "raw": "", "status": None}
+    s = str(err)
+    if s and s[0] == "{":
+        import json as _json
+        try:
+            data = _json.loads(s)
+            if isinstance(data, dict) and "user" in data:
+                return {
+                    "user": str(data.get("user", "")),
+                    "raw": str(data.get("raw", "")),
+                    "status": data.get("status"),
+                }
+        except (_json.JSONDecodeError, TypeError):
+            pass
+    return {"user": s, "raw": s, "status": None}
+
+
+def _error_user(err) -> str:
+    return _parse_error(err)["user"]
+
+
+def _error_raw(err) -> str:
+    return _parse_error(err)["raw"]
+
+
 templates.env.filters["localtime"] = _to_local
 templates.env.filters["duration_vi"] = _format_duration_vi
 templates.env.filters["cron_vi"] = _cron_to_vi
+templates.env.filters["error_user"] = _error_user
+templates.env.filters["error_raw"] = _error_raw
 
 router = APIRouter(include_in_schema=False)
 

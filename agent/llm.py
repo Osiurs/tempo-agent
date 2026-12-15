@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from agent.errors import LLMError, translate_llm_error
 from core.config import config
 
 log = logging.getLogger(__name__)
@@ -177,17 +178,18 @@ async def _post_with_retry(url: str, headers: dict, payload: dict, timeout: floa
                     last_error = e
                     await asyncio.sleep(min(2 ** attempt, 8))
                     continue
-                body = e.response.text[:500] if e.response is not None else ""
-                raise RuntimeError(
-                    f"LLM HTTP {e.response.status_code} from {url}: {body}"
-                ) from e
+                raise translate_llm_error(e) from e
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 last_error = e
                 if attempt < MAX_RETRIES:
                     await asyncio.sleep(min(2 ** attempt, 8))
                     continue
-                raise RuntimeError(f"LLM network error after {MAX_RETRIES} retries: {e}") from e
-    raise RuntimeError(f"LLM exhausted retries: {last_error}")
+                raise translate_llm_error(e) from e
+    # Should be unreachable — the loop above either returns or raises on the last attempt.
+    raise LLMError(
+        "Dịch vụ AI không phản hồi sau nhiều lần thử.",
+        f"Exhausted retries: {last_error}",
+    )
 
 
 _client: LLMClient | None = None
