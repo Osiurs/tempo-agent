@@ -57,6 +57,17 @@ def test_csp_connect_src_restricted_to_self_only(client):
     assert "connect-src 'self' ws" not in csp  # no dangling ws:/wss: hosts
 
 
+def test_csp_script_src_allows_alpine_eval_and_inline():
+    """Alpine.js standard build needs 'unsafe-eval' + 'unsafe-inline' to run.
+    Regression for v0.2.1/v0.2.2 bug where CSP broke every button/modal/tab."""
+    from fastapi.testclient import TestClient
+    from api.main import app
+    with TestClient(app) as c:
+        csp = c.get("/api/healthz").headers["content-security-policy"]
+    assert "'unsafe-eval'" in csp, "Alpine x-data/@click/x-show fails without unsafe-eval"
+    assert "'unsafe-inline'" in csp, "Inline @click/x-show attributes fail without unsafe-inline"
+
+
 def test_login_rate_limit_locks_after_repeated_wrong_passwords(tmp_path, monkeypatch):
     from api import auth
     from api.main import app

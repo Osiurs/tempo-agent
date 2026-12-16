@@ -23,13 +23,14 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.2.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.2.3", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
-# CSP is permissive (self + inline) because templates ship inline Alpine/HTMX handlers.
-# connect-src is 'self' only — the MCP WebSocket is same-origin (/ws/mcp), no need
-# to allow arbitrary ws:/wss: hosts.
+# CSP is permissive (self + inline + eval) because:
+#   - Alpine.js standard build compiles expressions with `new Function()` → needs 'unsafe-eval'
+#   - Templates ship inline Alpine/HTMX handlers (@click, x-data) → needs 'unsafe-inline'
+# connect-src is 'self' only — the MCP WebSocket is same-origin (/ws/mcp).
 _SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
@@ -39,7 +40,7 @@ _SECURITY_HEADERS = {
         "default-src 'self'; "
         "img-src 'self' data: blob:; "
         "style-src 'self' 'unsafe-inline'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
         "font-src 'self' data:; "
         "connect-src 'self'; "
         "frame-ancestors 'none'; "
