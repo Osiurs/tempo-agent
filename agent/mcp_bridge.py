@@ -151,83 +151,133 @@ def list_online_machines() -> list[int]:
 
 # -------- integration with Tempo's tool registry --------
 
-def _machine_tool_name(machine_id: int, tool_name: str) -> str:
-    # Mirror the connectors' __<id> suffix pattern so UI/log parsing stays consistent.
-    return f"local_{tool_name}__m{machine_id}"
+# One tool per capability, shared by every paired machine. The agent picks a
+# target by passing `machine_id` (optional; if exactly one machine is online
+# or paired, it's chosen automatically).
+
+TOOL_PREFIX = "local_"
+
+
+def _reg_name(remote_tool: str) -> str:
+    return f"{TOOL_PREFIX}{remote_tool}"
+
+
+def _inject_machine_id_prop(schema: dict) -> dict:
+    """Return a copy of the tool's inputSchema with an optional `machine_id` property."""
+    out = dict(schema or {"type": "object", "properties": {}})
+    props = dict(out.get("properties") or {})
+    if "machine_id" not in props:
+        props["machine_id"] = {
+            "type": "integer",
+            "description": "ID của máy local cần chạy (xem trong UI 'Máy của tôi'). "
+                           "Bỏ qua nếu chỉ có 1 máy Online — hệ thống tự chọn.",
+        }
+    out["properties"] = props
+    return out
 
 
 def refresh_machine_tools(machine_id: int, tools: list[dict]) -> None:
-    """Register (or refresh) tools for one machine in the agent registry.
+    """Cache this machine's tool list in the DB and re-aggregate the universal
+    tool registry so the LLM sees one tool per capability across every machine."""
+    from core import db as _db
+    _db.update_machine_tools(machine_id, tools)
+    _rebuild_universal_tools()
 
-    Called by api/mcp.py after a successful tools/list exchange.
-    """
+
+def forget_machine(machine_id: int) -> None:
+    """Called when a machine is deleted or its session ends — re-aggregates so
+    tools offered only by that machine disappear from the registry."""
+    _rebuild_universal_tools()
+
+
+def _rebuild_universal_tools() -> None:
+    """Take the union of (name, inputSchema, description) across every enabled
+    machine in the DB and register one ToolSpec per unique remote tool name."""
     from agent.tools import _registry, ToolSpec
     from core import db as _db
 
-    _db.update_machine_tools(machine_id, tools)
-    machine = _db.get_machine(machine_id) or {}
-    label = machine.get("name") or f"máy #{machine_id}"
+    # Drop every current local_* tool so stale ones are gone.
+    for name in list(_registry.keys()):
+        if name.startswith(TOOL_PREFIX):
+            _registry.pop(name, None)
 
-    # Remove any stale entries for this machine first.
-    _clear_machine_tools(machine_id)
+    aggregate: dict[str, dict] = {}   # remote_tool_name → {description, inputSchema, machine_ids}
+    try:
+        machines = _db.list_machines()
+    except Exception:
+        return
 
-    for t in tools:
-        remote_name = t.get("name")
-        if not remote_name or not isinstance(remote_name, str):
+    for m in machines:
+        if not m.get("enabled"):
             continue
-        reg_name = _machine_tool_name(machine_id, remote_name)
-        params = t.get("inputSchema") or t.get("parameters") or {"type": "object", "properties": {}}
-        description = t.get("description") or f"{remote_name} trên máy local"
-        _registry[reg_name] = ToolSpec(
-            name=reg_name,
-            description=f"[{label}] {description}",
-            parameters=params,
-            handler=_make_handler(machine_id, remote_name),
+        for t in m.get("tools") or []:
+            rname = t.get("name")
+            if not rname:
+                continue
+            entry = aggregate.setdefault(rname, {
+                "description": t.get("description") or rname,
+                "inputSchema": t.get("inputSchema") or t.get("parameters") or {"type": "object", "properties": {}},
+                "machine_ids": [],
+            })
+            entry["machine_ids"].append(m["id"])
+
+    for rname, entry in aggregate.items():
+        reg = _reg_name(rname)
+        desc = entry["description"]
+        # Make it clear the tool runs on the user's machine and how to target one.
+        if len(entry["machine_ids"]) > 1:
+            desc = f"[máy local] {desc} — nhiều máy đã ghép, dùng `machine_id` để chọn."
+        else:
+            desc = f"[máy local] {desc}"
+        _registry[reg] = ToolSpec(
+            name=reg,
+            description=desc,
+            parameters=_inject_machine_id_prop(entry["inputSchema"]),
+            handler=_make_universal_handler(rname),
             is_async=True,
         )
 
 
-def _clear_machine_tools(machine_id: int) -> None:
-    from agent.tools import _registry
-    suffix = f"__m{machine_id}"
-    for name in list(_registry.keys()):
-        if name.endswith(suffix) and name.startswith("local_"):
-            _registry.pop(name, None)
-
-
-def forget_machine(machine_id: int) -> None:
-    """Called when a machine is deleted or its session ends and we want tools gone."""
-    _clear_machine_tools(machine_id)
-
-
-def _make_handler(machine_id: int, remote_tool: str):
+def _make_universal_handler(remote_tool: str):
     async def handler(**kwargs):
+        machine_id = kwargs.pop("machine_id", None)
+
+        # Target selection — if none given, auto-pick when there's no ambiguity.
+        if machine_id is None:
+            online = list_online_machines()
+            if len(online) == 1:
+                machine_id = online[0]
+            elif len(online) == 0:
+                return {"ok": False,
+                        "error": "Không có máy local nào đang Online. Mở companion (tempo-local run) rồi thử lại."}
+            else:
+                return {"ok": False,
+                        "error": f"Có {len(online)} máy Online. Thêm `machine_id` vào tham số để chọn (các id: {online})."}
+
         session = _sessions.get(machine_id)
         if session is None:
-            return {"ok": False, "error": "Máy chưa online — mở companion app trên máy đó rồi thử lại."}
+            return {"ok": False,
+                    "error": f"Máy #{machine_id} chưa Online — mở tempo-local trên máy đó rồi thử lại."}
+
         try:
             result = await session.call_tool(remote_tool, kwargs)
         except MCPRemoteError as e:
             return {"ok": False, "error": e.message, "code": e.code}
-        # Companion returns {"ok": True/False, ...} by convention; pass it through unchanged
-        # so the LLM sees the same shape as native connectors.
         if isinstance(result, dict):
             return result
         return {"ok": True, "result": result}
+
     return handler
 
 
 # -------- restore cached tools on startup (so UI shows them while machine is offline) --------
 
 def register_cached_tools_from_db() -> None:
-    """At process start, re-register tool stubs for every known machine so the LLM
-    can plan with them. The handler will say "máy chưa online" until the machine
-    actually connects and refresh_machine_tools gets called with fresh data."""
-    from core import db as _db
+    """At process start, aggregate the universal tool set from every paired
+    machine's cached tool list. Offline machines' handlers will say so until
+    their companion reconnects."""
     try:
-        for m in _db.list_machines():
-            if m.get("enabled") and m.get("tools"):
-                refresh_machine_tools(m["id"], m["tools"])
+        _rebuild_universal_tools()
     except Exception:
         log.exception("could not restore cached machine tools")
 

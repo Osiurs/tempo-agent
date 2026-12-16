@@ -70,8 +70,29 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         }
 
 
+def _migrate_legacy_mcp_names(names: list[str]) -> list[str]:
+    """Strip `__mN` from legacy per-machine MCP tool names.
+
+    Earlier versions registered `local_shell_run__m2` etc; v2 uses a single
+    `local_shell_run` and routes by `machine_id` arg. Translate on the fly so
+    activities created on the old scheme still find their tool.
+    """
+    out = []
+    for n in names:
+        if n.startswith("local_") and "__m" in n:
+            n = n.split("__m", 1)[0]
+        out.append(n)
+    # dedup while preserving order
+    seen, result = set(), []
+    for n in out:
+        if n not in seen:
+            seen.add(n)
+            result.append(n)
+    return result
+
+
 async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | None) -> dict:
-    tool_names = activity["tools"] or []
+    tool_names = _migrate_legacy_mcp_names(activity["tools"] or [])
     schemas = tool_registry.get_schemas(tool_names) if tool_names else None
 
     user_prompt = activity["prompt"]
