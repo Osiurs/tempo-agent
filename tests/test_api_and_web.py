@@ -166,6 +166,20 @@ def test_all_web_pages_and_pwa_endpoints_render_200(client):
     assert sw.headers.get("service-worker-allowed") == "/"
 
 
+def test_setup_page_exposes_custom_endpoint_preset(client):
+    """Users can pick a 'Custom endpoint (OpenAI-compatible)' preset on /setup
+    so they do not have to open the Advanced accordion to type an API base URL."""
+    r = client.get("/setup")
+    assert r.status_code == 200
+    body = r.text
+    assert "Custom endpoint (OpenAI-compatible)" in body, \
+        "Setup page must expose a 'Custom endpoint' chip in step 1"
+    assert "customActive" in body, \
+        "Alpine state 'customActive' must be wired so the inline URL input shows up"
+    assert "OpenAI Chat Completions" in body, \
+        "Hint must tell users the endpoint has to follow OpenAI Chat Completions API"
+
+
 def test_action_history_tools_render_on_dashboard_detail_and_executions(client):
     """Regression for Bug B1: action_history (not action_logs) must render on all 3 pages."""
     pid = db.create_profile("Work")

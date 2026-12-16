@@ -30,14 +30,42 @@
         { id: 'groq',       label: 'Groq (Nhanh / Có gói free)', base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile',   hint: 'Phản hồi cực nhanh, đăng ký miễn phí tại console.groq.com.' },
         { id: 'openrouter', label: 'OpenRouter',            base: 'https://openrouter.ai/api/v1',   provider: 'openai',    model: 'openai/gpt-4o-mini',        hint: 'Dùng chung 1 tài khoản cho hàng trăm model AI khác nhau.' },
         { id: 'anthropic',  label: 'Anthropic (Claude)',    base: 'https://api.anthropic.com',      provider: 'anthropic', model: 'claude-sonnet-4-5',         hint: 'Phù hợp cho tác vụ viết lách và phân tích sâu.' },
-        { id: 'ollama',     label: 'Ollama (Chạy trên máy)', base: 'http://localhost:11434/v1',     provider: 'openai',    model: 'llama3.2',                  hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' }
+        { id: 'ollama',     label: 'Ollama (Chạy trên máy)', base: 'http://localhost:11434/v1',     provider: 'openai',    model: 'llama3.2',                  hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' },
+        { id: 'custom',     label: 'Custom endpoint (OpenAI-compatible)', base: '__custom__', provider: 'openai', model: '', hint: 'Dùng cho máy chủ AI bạn tự dựng (vLLM, LM Studio, LiteLLM, Text Generation WebUI, Mistral, DeepSeek, Together, Fireworks...) hoặc dịch vụ không có sẵn trong danh sách — chỉ cần endpoint tuân theo chuẩn OpenAI Chat Completions.' }
       ],
       selectedHint: '',
+      customActive: false,
+      isPresetBase(b) {
+        if (!b) return false;
+        return this.presets.some(p => p.id !== 'custom' && p.base === b);
+      },
+      isActive(p) {
+        if (p.id === 'custom') return this.customActive;
+        return !this.customActive && this.form.LLM_API_BASE === p.base;
+      },
       preset(p) {
-        this.form.LLM_API_BASE = p.base;
-        this.form.LLM_PROVIDER = p.provider;
-        this.form.LLM_MODEL = p.model;
-        this.selectedHint = p.hint;
+        if (p.id === 'custom') {
+          this.customActive = true;
+          this.form.LLM_PROVIDER = 'openai';
+          if (this.isPresetBase(this.form.LLM_API_BASE)) {
+            this.form.LLM_API_BASE = '';
+            this.form.LLM_MODEL = '';
+          }
+          this.selectedHint = p.hint;
+          this.$nextTick(() => { this.$refs.customBase && this.$refs.customBase.focus(); });
+        } else {
+          this.customActive = false;
+          this.form.LLM_API_BASE = p.base;
+          this.form.LLM_PROVIDER = p.provider;
+          this.form.LLM_MODEL = p.model;
+          this.selectedHint = p.hint;
+        }
+      },
+      initPresetState() {
+        // If loaded base URL isn't in any built-in preset, treat as custom.
+        if (this.form.LLM_API_BASE && !this.isPresetBase(this.form.LLM_API_BASE)) {
+          this.customActive = true;
+        }
       },
       isLocal() {
         const b = (this.form.LLM_API_BASE || '').toLowerCase();
@@ -82,7 +110,7 @@
   };
 </script>
 
-<section class="max-w-3xl mx-auto" x-data="setupPage()">
+<section class="max-w-3xl mx-auto" x-data="setupPage()" x-init="initPresetState()">
 
   <div class="mb-8">
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
@@ -102,12 +130,39 @@
       <div class="mt-2.5 flex flex-wrap gap-2">
         <template x-for="p in presets" :key="p.id">
           <button type="button" @click="preset(p)"
-                  :class="form.LLM_API_BASE === p.base ? 'border-accent-600 bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400 font-medium' : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
+                  :class="isActive(p) ? 'border-accent-600 bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400 font-medium' : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
                   class="press px-3.5 py-1.5 rounded-full border text-xs transition-colors"
                   x-text="p.label"></button>
         </template>
       </div>
       <p x-show="selectedHint" x-text="selectedHint" class="mt-2 text-xs text-accent-700 dark:text-accent-400"></p>
+
+      <!-- Custom endpoint inline input (shown only when 'Custom endpoint' chip is active) -->
+      <div x-show="customActive" x-transition
+           class="mt-3 rounded-xl border border-accent-500/40 bg-accent-50/50 dark:bg-accent-500/5 p-3.5 space-y-2.5">
+        <div>
+          <label class="text-[11px] font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-400">Địa chỉ máy chủ AI (API Base URL)</label>
+          <input type="text" x-model.trim="form.LLM_API_BASE" x-ref="customBase"
+                 placeholder="https://your-server.example.com/v1"
+                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm
+                        focus:outline-none focus:border-accent-600 dark:focus:border-accent-500">
+          <p class="mt-1 text-[11px] text-zinc-500">Dán URL endpoint của máy chủ AI riêng. Bao gồm cả <code class="font-mono">/v1</code> ở cuối nếu dịch vụ yêu cầu.</p>
+        </div>
+        <div>
+          <label class="text-[11px] font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-400">Tên mô hình trên máy chủ đó (Model)</label>
+          <input type="text" x-model.trim="form.LLM_MODEL"
+                 placeholder="VD: deepseek-chat, mistralai/Mistral-7B-Instruct, local-model..."
+                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm
+                        focus:outline-none focus:border-accent-600 dark:focus:border-accent-500">
+          <p class="mt-1 text-[11px] text-zinc-500">Nhập chính xác tên model mà máy chủ của bạn đang phục vụ.</p>
+        </div>
+        <p class="text-[11px] text-zinc-500 pt-0.5">
+          <i class="ph ph-info"></i>
+          Hệ thống sẽ gọi endpoint này theo chuẩn <strong>OpenAI Chat Completions</strong>. Nếu máy chủ của bạn không cần khoá, có thể bỏ trống ô API Key bên dưới.
+        </p>
+      </div>
     </div>
 
     <hr class="border-zinc-200 dark:border-zinc-800">
@@ -116,7 +171,7 @@
     <div>
       <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">2. Mã khoá kết nối (API Key)</label>
       <input type="password" x-model="form.LLM_API_KEY"
-             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : (maskedKey || 'Dán mã bắt đầu bằng sk-... hoặc gsk_...')"
+             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : (customActive ? 'Dán khoá máy chủ (có thể bỏ trống nếu máy chủ không cần)' : (maskedKey || 'Dán mã bắt đầu bằng sk-... hoặc gsk_...'))"
              class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
                     bg-white dark:bg-zinc-900 font-mono text-sm
                     focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
@@ -131,7 +186,7 @@
 
     <!-- Timezone + Model -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <div>
+      <div x-show="!customActive">
         <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">3. Tên mô hình AI (Model)</label>
         <input type="text" x-model="form.LLM_MODEL"
                placeholder="gpt-4o-mini"
@@ -141,7 +196,7 @@
         <p class="mt-1 text-[11px] text-zinc-500">Đã tự động điền khi bạn bấm chọn dịch vụ ở bước 1.</p>
       </div>
 
-      <div>
+      <div :class="customActive ? 'md:col-span-2' : ''">
         <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">4. Múi giờ hẹn lịch</label>
         <select x-model="form.TIMEZONE"
                 class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
