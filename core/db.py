@@ -274,3 +274,117 @@ def set_settings(values: dict[str, str]) -> None:
                                                   updated_at = excluded.updated_at""",
                 (k, v),
             )
+
+
+# ---- machines (paired local MCP servers) ----
+
+def _row_to_machine(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    if d.get("tools_json"):
+        try:
+            d["tools"] = json.loads(d["tools_json"])
+        except json.JSONDecodeError:
+            d["tools"] = []
+    else:
+        d["tools"] = []
+    d["enabled"] = bool(d.get("enabled", 0))
+    return d
+
+
+def list_machines() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM machines ORDER BY id ASC"
+        ).fetchall()
+        return [_row_to_machine(r) for r in rows]
+
+
+def get_machine(machine_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM machines WHERE id = ?", (machine_id,)
+        ).fetchone()
+        return _row_to_machine(row) if row else None
+
+
+def get_machine_by_token(token: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM machines WHERE token = ?", (token,)
+        ).fetchone()
+        return _row_to_machine(row) if row else None
+
+
+def get_machine_by_pair_code(code: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM machines WHERE pair_code = ?", (code,)
+        ).fetchone()
+        return _row_to_machine(row) if row else None
+
+
+def create_machine_pairing(name: str, token: str, pair_code: str,
+                           pair_expires_at: str) -> int:
+    """Create a machines row with a one-time pair_code. The companion will
+    exchange this code for the token at first connect."""
+    with connect() as conn:
+        cur = conn.execute(
+            """INSERT INTO machines (name, token, pair_code, pair_expires_at)
+               VALUES (?, ?, ?, ?)""",
+            (name, token, pair_code, pair_expires_at),
+        )
+        return cur.lastrowid
+
+
+def consume_pair_code(machine_id: int, platform: str, hostname: str) -> None:
+    """After a successful pair, wipe the one-time code and record machine info."""
+    with connect() as conn:
+        conn.execute(
+            """UPDATE machines
+               SET pair_code = NULL, pair_expires_at = NULL,
+                   platform = ?, hostname = ?, last_seen_at = datetime('now')
+               WHERE id = ?""",
+            (platform, hostname, machine_id),
+        )
+
+
+def update_machine_tools(machine_id: int, tools: list[dict]) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE machines SET tools_json = ?, last_seen_at = datetime('now') WHERE id = ?",
+            (json.dumps(tools), machine_id),
+        )
+
+
+def touch_machine(machine_id: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE machines SET last_seen_at = datetime('now') WHERE id = ?",
+            (machine_id,),
+        )
+
+
+def update_machine(machine_id: int, **fields: Any) -> bool:
+    allowed = {"name", "enabled"}
+    sets, values = [], []
+    for k, v in fields.items():
+        if k not in allowed:
+            continue
+        if k == "enabled":
+            v = int(bool(v))
+        sets.append(f"{k} = ?")
+        values.append(v)
+    if not sets:
+        return False
+    values.append(machine_id)
+    with connect() as conn:
+        cur = conn.execute(
+            f"UPDATE machines SET {', '.join(sets)} WHERE id = ?", values
+        )
+        return cur.rowcount > 0
+
+
+def delete_machine(machine_id: int) -> bool:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
+        return cur.rowcount > 0

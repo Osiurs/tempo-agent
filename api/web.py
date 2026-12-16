@@ -164,6 +164,7 @@ def _nav_counts():
             "activities": len(db.list_activities()),
             "profiles": len(db.list_profiles()),
             "connectors": len(conn_db.list_connectors()),
+            "machines": len(db.list_machines()),
         }
     except Exception:
         return None
@@ -639,3 +640,23 @@ def page_connectors(request: Request):
             "tool_names": t.tool_names,
         } for t in all_types()],
     )
+
+
+# ==================== Machines (paired MCP companions) ====================
+
+@router.get("/machines", response_class=HTMLResponse)
+def page_machines(request: Request):
+    from agent import mcp_bridge
+    machines = []
+    for m in db.list_machines():
+        machines.append({
+            **m,
+            "online": mcp_bridge.get_session(m["id"]) is not None,
+            "last_seen_local": _to_local(m.get("last_seen_at")) if m.get("last_seen_at") else "",
+        })
+    # Public base URL for ws:// hint — fall back to the request's own host.
+    ws_host = request.url.netloc
+    ws_scheme = "wss" if request.url.scheme == "https" else "ws"
+    ws_base = f"{ws_scheme}://{ws_host}"
+    return _tpl(request, "machines.html",
+                machines=machines, ws_base=ws_base)

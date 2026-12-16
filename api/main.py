@@ -35,6 +35,10 @@ app.mount("/static", StaticFiles(directory=str(ROOT / "web" / "static")), name="
 from api.web import router as web_router  # noqa: E402
 app.include_router(web_router)
 
+# MCP bridge — WebSocket for paired local machines + REST pairing endpoints.
+from api.mcp import router as mcp_router  # noqa: E402
+app.include_router(mcp_router)
+
 
 # ========== JSON API — /api/* ==========
 

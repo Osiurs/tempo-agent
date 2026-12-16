@@ -34,6 +34,11 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
     load_db_overrides()
     tool_registry.load_builtin_tools()
 
+    # Re-register cached tool stubs for every paired machine so the LLM can
+    # plan with them even before each machine's companion reconnects.
+    from agent import mcp_bridge
+    mcp_bridge.register_cached_tools_from_db()
+
     scheduler: AgentScheduler | None = None
     server: uvicorn.Server | None = None
     tasks: list[asyncio.Task] = []

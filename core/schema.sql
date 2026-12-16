@@ -83,3 +83,23 @@ CREATE TABLE IF NOT EXISTS connectors (
 
 CREATE INDEX IF NOT EXISTS idx_connectors_type ON connectors(type);
 CREATE INDEX IF NOT EXISTS idx_connectors_enabled ON connectors(enabled);
+
+-- Machines: user's own computers paired as MCP servers.
+-- Each paired machine runs the `tempo-local` companion, which connects out
+-- via WebSocket. Only paired-and-online machines can serve tool calls.
+CREATE TABLE IF NOT EXISTS machines (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,          -- user-chosen label ("Home MacBook")
+    token           TEXT    NOT NULL UNIQUE,   -- long-lived bearer token stored on the machine
+    pair_code       TEXT    UNIQUE,            -- one-time code; NULL once consumed
+    pair_expires_at TEXT,                      -- when pair_code stops working
+    platform        TEXT    DEFAULT '',        -- 'darwin' | 'linux' | 'win32' (reported by companion)
+    hostname        TEXT    DEFAULT '',        -- machine hostname (reported by companion)
+    tools_json      TEXT    DEFAULT '[]',      -- cached tool list from last connection
+    last_seen_at    TEXT,                      -- last time we received a message
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_machines_token ON machines(token);
+CREATE INDEX IF NOT EXISTS idx_machines_pair_code ON machines(pair_code);
