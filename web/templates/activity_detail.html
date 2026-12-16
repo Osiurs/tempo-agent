@@ -8,7 +8,7 @@
   <!-- Breadcrumb + header -->
   <div>
     <a href="/activities" class="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors">
-      <i class="ph ph-caret-left"></i> Về Activities
+      <i class="ph ph-caret-left"></i> Về danh sách công việc
     </a>
   </div>
 
@@ -46,7 +46,7 @@
         <i class="ph ph-pencil-simple"></i> Sửa
       </button>
       <button hx-delete="/activities/{{ a.id }}"
-              hx-confirm="Xoá activity '{{ a.name }}'?"
+              hx-confirm="Xoá công việc '{{ a.name }}'?"
               hx-on::after-request="if(event.detail.successful) location.href='/activities'"
               class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-sm font-medium transition-colors">
         <i class="ph ph-trash"></i>
@@ -85,7 +85,7 @@
       <!-- Prompt -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="font-semibold">Prompt</h2>
+          <h2 class="font-semibold">Yêu cầu cho AI</h2>
           <span class="font-mono text-xs text-zinc-500">{{ a.prompt|length }} ký tự</span>
         </div>
         <pre class="whitespace-pre-wrap text-sm leading-relaxed font-mono bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 max-h-96 overflow-auto">{{ a.prompt }}</pre>
@@ -93,18 +93,18 @@
 
       <!-- Trigger -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
-        <h2 class="font-semibold mb-3">Trigger</h2>
+        <h2 class="font-semibold mb-3">Thời điểm chạy & Nối chuỗi</h2>
         <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 text-sm">
-          <dt class="text-zinc-500">Kiểu</dt>
+          <dt class="text-zinc-500">Kiểu kích hoạt</dt>
           <dd>
-            {% if a.trigger_type == 'schedule' %}Lịch cố định
-            {% elif a.trigger_type == 'event' %}Sự kiện (webhook)
-            {% else %}Chạy tay{% endif %}
+            {% if a.trigger_type == 'schedule' %}Tự động theo lịch
+            {% elif a.trigger_type == 'event' %}Theo sự kiện
+            {% else %}Khi bấm nút{% endif %}
           </dd>
           {% if cron %}
-            <dt class="text-zinc-500">Cron</dt>
+            <dt class="text-zinc-500">Mã lịch (Cron)</dt>
             <dd class="font-mono text-xs break-all">{{ cron }}</dd>
-            <dt class="text-zinc-500">Nghĩa là</dt>
+            <dt class="text-zinc-500">Lịch dễ hiểu</dt>
             <dd class="text-accent-700 dark:text-accent-400 font-medium">{{ schedule_vi }}</dd>
           {% elif a.trigger_config and a.trigger_config.type == 'interval' %}
             <dt class="text-zinc-500">Chu kỳ</dt>
@@ -119,22 +119,33 @@
             <dt class="text-zinc-500">Lần chạy kế</dt>
             <dd class="font-mono">{{ next_run }}</dd>
           {% endif %}
+          {% if a.chain_target_name %}
+            <dt class="text-zinc-500">Khi hoàn thành</dt>
+            <dd>
+              <a href="/activities/{{ a.chain_target_id }}" class="inline-flex items-center gap-1 text-accent-700 dark:text-accent-400 font-medium hover:underline">
+                <i class="ph ph-arrow-bend-down-right"></i> Tự chạy tiếp: {{ a.chain_target_name }}
+              </a>
+            </dd>
+          {% endif %}
         </dl>
       </section>
 
       <!-- Tools -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
-        <h2 class="font-semibold mb-3">Tools được phép dùng</h2>
+        <h2 class="font-semibold mb-3">Công cụ AI được phép dùng</h2>
         {% if a.tools %}
           <div class="flex flex-wrap gap-1.5">
             {% for tool in a.tools %}
-              <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 font-mono text-xs">
-                <i class="ph ph-wrench text-[11px]"></i>{{ tool }}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs"
+                    title="Mã công cụ: {{ tool }}">
+                <i class="ph ph-wrench text-accent-600 text-[11px]"></i>
+                <span class="font-medium">{{ tool | tool_label }}</span>
+                <span class="font-mono text-[10.5px] text-zinc-400">({{ tool }})</span>
               </span>
             {% endfor %}
           </div>
         {% else %}
-          <p class="text-sm text-zinc-500">Chưa cấp quyền tool nào. Activity sẽ chỉ gọi LLM, không tương tác được với file/connector.</p>
+          <p class="text-sm text-zinc-500">Chưa bật công cụ nào. AI sẽ chỉ trả lời nội dung văn bản mà không thao tác với file hay ứng dụng ngoài.</p>
         {% endif %}
       </section>
     </div>
@@ -165,7 +176,7 @@
                 </div>
                 <div class="flex-1 min-w-0">
                   <div class="font-mono text-xs text-zinc-500">{{ e.started_at|localtime("%H:%M:%S · %d/%m") }}</div>
-                  <div class="font-mono text-[11px] text-zinc-400 mt-0.5 truncate">{{ e.tools_str }}</div>
+                  <div class="text-[11px] text-zinc-500 mt-0.5 truncate" title="{{ e.tools_str }}">{{ e.tools_friendly }}</div>
                   {% if e.error %}
                     <div class="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 rounded px-2 py-1 mt-1.5 block truncate" title="{{ e.error|error_raw }}">{{ e.error|error_user }}</div>
                   {% endif %}

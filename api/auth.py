@@ -12,12 +12,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
+import ipaddress
 import time
 from collections import deque
 from threading import Lock
 from urllib.parse import quote
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -28,20 +30,55 @@ COOKIE_NAME = "tempo_session"
 _PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
 _PUBLIC_EXACT = {"/login", "/logout", "/api/healthz", "/sw.js", "/manifest.json", "/favicon.ico"}
 
-# --- In-memory login rate limiter (per client IP, sliding window) ---------
+# --- In-memory login rate limiter (per client IP, sliding window, bounded RAM) ---
 # Protects /login from brute-force without pulling in slowapi or redis.
 _LOGIN_RATE_LIMIT = 5          # max failed attempts
 _LOGIN_RATE_WINDOW = 60.0      # within this many seconds
+_MAX_TRACKED_IPS = 1024        # hard cap so spoofed/distributed floods never bloat RAM
 _login_attempts: dict[str, deque[float]] = {}
 _login_attempts_lock = Lock()
 
 
+_TRUSTED_LOCAL_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7")
+)
+
+
+def _is_trusted_proxy_peer(host: str) -> bool:
+    """Only trust X-Forwarded-For when the direct socket peer is loopback/RFC1918
+    (local nginx/Caddy/ngrok/Docker bridge) or TRUST_PROXY_HEADERS=true."""
+    if config.trust_proxy_headers:
+        return True
+    if not host or host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        return any(addr in net for net in _TRUSTED_LOCAL_NETS)
+    except ValueError:
+        return False
+
+
 def _client_ip(request: Request) -> str:
-    # Trust first X-Forwarded-For hop when behind ngrok / nginx / caddy.
-    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    if xff:
-        return xff
-    return request.client.host if request.client else "unknown"
+    peer = request.client.host if request.client else ""
+    if _is_trusted_proxy_peer(peer):
+        xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if xff:
+            return xff[:64]
+    return (peer or "unknown")[:64]
+
+
+def _prune_stale_locked(now: float) -> None:
+    """Evict expired IP buckets and enforce _MAX_TRACKED_IPS under lock."""
+    expired_keys = [
+        k for k, dq in _login_attempts.items()
+        if not dq or (now - dq[-1]) > _LOGIN_RATE_WINDOW
+    ]
+    for k in expired_keys:
+        _login_attempts.pop(k, None)
+    while len(_login_attempts) >= _MAX_TRACKED_IPS:
+        oldest_key = next(iter(_login_attempts))
+        _login_attempts.pop(oldest_key, None)
 
 
 def _login_check_rate_limit(ip: str) -> tuple[bool, float]:
@@ -53,6 +90,9 @@ def _login_check_rate_limit(ip: str) -> tuple[bool, float]:
             return True, 0.0
         while hits and (now - hits[0]) > _LOGIN_RATE_WINDOW:
             hits.popleft()
+        if not hits:
+            _login_attempts.pop(ip, None)
+            return True, 0.0
         if len(hits) >= _LOGIN_RATE_LIMIT:
             retry_in = _LOGIN_RATE_WINDOW - (now - hits[0])
             return False, max(1.0, retry_in)
@@ -60,13 +100,28 @@ def _login_check_rate_limit(ip: str) -> tuple[bool, float]:
 
 
 def _login_record_failure(ip: str) -> None:
+    now = time.monotonic()
     with _login_attempts_lock:
-        _login_attempts.setdefault(ip, deque()).append(time.monotonic())
+        if len(_login_attempts) >= _MAX_TRACKED_IPS or len(_login_attempts) % 64 == 0:
+            _prune_stale_locked(now)
+        dq = _login_attempts.setdefault(ip, deque())
+        while dq and (now - dq[0]) > _LOGIN_RATE_WINDOW:
+            dq.popleft()
+        dq.append(now)
 
 
 def _login_reset(ip: str) -> None:
     with _login_attempts_lock:
         _login_attempts.pop(ip, None)
+
+
+def _sanitize_next_url(raw: str | None) -> str:
+    candidate = (raw or "/").strip()
+    if not candidate.startswith("/") or candidate.startswith("//"):
+        return "/"
+    if any(ch in candidate for ch in ("\r", "\n", "\x00", "\\")):
+        return "/"
+    return candidate
 
 
 def make_session_token(password: str) -> str:
@@ -135,10 +190,12 @@ router = APIRouter(include_in_schema=False)
 
 
 def _render_login_html(error: str = "", next_url: str = "/") -> str:
+    safe_error = html.escape(error or "", quote=True)
+    safe_next_attr = html.escape(_sanitize_next_url(next_url), quote=True)
     err_block = (
         f'<div class="mb-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 '
-        f'dark:border-rose-500/20 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">{error}</div>'
-        if error
+        f'dark:border-rose-500/20 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">{safe_error}</div>'
+        if safe_error
         else ""
     )
     return f"""<!DOCTYPE html>
@@ -172,7 +229,7 @@ def _render_login_html(error: str = "", next_url: str = "/") -> str:
     </div>
     {err_block}
     <form method="post" action="/login" class="space-y-4">
-      <input type="hidden" name="next" value="{next_url}">
+      <input type="hidden" name="next" value="{safe_next_attr}">
       <div>
         <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu truy cập</label>
         <input type="password" name="password" required autofocus placeholder="Nhập mật khẩu..."
@@ -193,7 +250,7 @@ def _render_login_html(error: str = "", next_url: str = "/") -> str:
 def login_page(request: Request, next: str = "/"):
     if not (config.app_password or "").strip() or is_request_authenticated(request):
         return RedirectResponse(url="/", status_code=303)
-    safe_next = next if next.startswith("/") and not next.startswith("//") else "/"
+    safe_next = _sanitize_next_url(next)
     return HTMLResponse(_render_login_html(next_url=safe_next))
 
 
@@ -204,8 +261,7 @@ async def login_submit(request: Request):
     raw = (await request.body()).decode("utf-8", errors="replace")
     parsed = parse_qs(raw, keep_blank_values=True)
     password = (parsed.get("password", [""])[0] or "").strip()
-    next_raw = parsed.get("next", ["/"])[0] or "/"
-    safe_next = next_raw if next_raw.startswith("/") and not next_raw.startswith("//") else "/"
+    safe_next = _sanitize_next_url(parsed.get("next", ["/"])[0])
 
     ip = _client_ip(request)
     allowed, retry_in = _login_check_rate_limit(ip)

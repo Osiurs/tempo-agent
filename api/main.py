@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.3.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.4.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -49,12 +49,24 @@ _SECURITY_HEADERS = {
     ),
 }
 
+# FastAPI's built-in Swagger UI at /api/docs loads its static bundle from jsdelivr CDN.
+_DOCS_CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data: https://fastapi.tiangolo.com; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'"
+)
+
 
 @app.middleware("http")
 async def _add_security_headers(request, call_next):
     response = await call_next(request)
     for k, v in _SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
+    if request.url.path in ("/api/docs", "/api/docs/oauth2-redirect"):
+        response.headers["Content-Security-Policy"] = _DOCS_CSP
     # HSTS only when the request actually arrived over HTTPS (behind ngrok / reverse proxy).
     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
     if proto == "https":
@@ -157,6 +169,24 @@ def api_list_activities(profile_id: int | None = None, enabled_only: bool = Fals
     return db.list_activities(profile_id=profile_id, enabled_only=enabled_only)
 
 
+def _validate_chain_conditions(conditions: dict | None, self_id: int | None = None) -> None:
+    if not isinstance(conditions, dict):
+        return
+    raw_target = conditions.get("on_success_activity_id")
+    if raw_target in (None, "", 0, "0"):
+        conditions.pop("on_success_activity_id", None)
+        return
+    try:
+        tid = int(raw_target)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ID công việc chạy nối tiếp không hợp lệ.")
+    if self_id is not None and tid == self_id:
+        raise HTTPException(400, "Một công việc không thể tự nối tiếp chính nó.")
+    if not db.get_activity(tid):
+        raise HTTPException(404, "Công việc được chọn để chạy nối tiếp không tồn tại.")
+    conditions["on_success_activity_id"] = tid
+
+
 @app.post("/api/activities", response_model=ActivityRead)
 def api_create_activity(data: ActivityCreate):
     payload = data.model_dump()
@@ -176,9 +206,32 @@ def api_create_activity(data: ActivityCreate):
             )
         payload["profile_id"] = pid
     _validate_schedule_trigger(payload.get("trigger_type"), payload.get("trigger_config"))
+    _validate_chain_conditions(payload.get("conditions"), self_id=None)
     aid = db.create_activity(**payload)
     notify_scheduler_reload()
     return db.get_activity(aid)
+
+
+from pydantic import BaseModel as _BM, Field as _Field
+
+
+class _DryRunIn(_BM):
+    prompt: str
+    tools: list[str] = _Field(default_factory=list)
+    name: str = "Chạy thử xem trước"
+    timeout_seconds: int = 60
+
+
+@app.post("/api/activities/dry-run")
+async def api_dry_run_activity(data: _DryRunIn):
+    from agent.runner import dry_run_activity
+    tool_registry.load_builtin_tools()
+    return await dry_run_activity(
+        prompt=data.prompt,
+        tools=data.tools,
+        name=data.name,
+        timeout_seconds=data.timeout_seconds,
+    )
 
 
 @app.get("/api/activities/{activity_id}", response_model=ActivityRead)
@@ -198,6 +251,8 @@ def api_update_activity(activity_id: int, data: ActivityUpdate):
     if "profile_id" in payload and payload["profile_id"] is not None:
         if not db.get_profile(payload["profile_id"]):
             raise HTTPException(404, "Nhóm công việc (Profile) đã chọn không tồn tại.")
+    if "conditions" in payload and payload["conditions"] is not None:
+        _validate_chain_conditions(payload["conditions"], self_id=activity_id)
     eff_type = payload.get("trigger_type", existing["trigger_type"])
     eff_cfg = payload.get("trigger_config", existing["trigger_config"])
     _validate_schedule_trigger(eff_type, eff_cfg)
@@ -232,9 +287,52 @@ def api_list_executions(activity_id: int | None = None, limit: int = 50):
 def api_list_tools():
     tool_registry.load_builtin_tools()
     return [
-        {"name": t.name, "description": t.description, "parameters": t.parameters}
+        {
+            "name": t.name,
+            "label": t.label,
+            "category": t.category,
+            "description": t.description,
+            "parameters": t.parameters,
+        }
         for t in tool_registry.list_tools()
     ]
+
+
+class _SuggestToolsIn(_BM):
+    prompt: str
+    use_llm: bool = True
+
+
+@app.post("/api/tools/suggest")
+async def api_suggest_tools(data: _SuggestToolsIn):
+    from agent.suggest import suggest_tools
+    tool_registry.load_builtin_tools()
+    return await suggest_tools(
+        prompt=data.prompt,
+        available_tools=tool_registry.list_tools(),
+        use_llm=data.use_llm,
+    )
+
+
+class _NaturalCronIn(_BM):
+    text: str
+
+
+@app.post("/api/cron/parse")
+def api_parse_natural_cron(data: _NaturalCronIn):
+    from api.web import _cron_to_vi
+    from core.natural_cron import parse_natural_cron
+    res = parse_natural_cron(data.text)
+    if not res.get("ok"):
+        return res
+    try:
+        trig = _build_trigger(res["trigger_config"])
+        if trig is None:
+            return {"ok": False, "error": "Biểu thức lịch sinh ra không hợp lệ."}
+    except Exception as exc:
+        return {"ok": False, "error": f"Lịch không hợp lệ: {exc}"}
+    res["human_vi"] = _cron_to_vi(res["cron"])
+    return res
 
 
 @app.get("/api/healthz")
@@ -243,8 +341,6 @@ def api_healthz():
 
 
 # ========== Settings (setup wizard) ==========
-
-from pydantic import BaseModel as _BM
 
 class _SettingsUpdate(_BM):
     LLM_PROVIDER: str | None = None
@@ -256,6 +352,8 @@ class _SettingsUpdate(_BM):
     TIMEZONE: str | None = None
     APP_PASSWORD: str | None = None      # empty string → keep existing unless CLEAR_APP_PASSWORD=True
     CLEAR_APP_PASSWORD: bool | None = None
+    FAILURE_ALERT_CHANNEL: str | None = None
+    FAILURE_ALERT_TO: str | None = None
 
 
 @app.post("/api/settings")
@@ -276,6 +374,11 @@ def api_save_settings(data: _SettingsUpdate):
             payload["APP_PASSWORD"] = payload["APP_PASSWORD"].strip()
             new_pwd = payload["APP_PASSWORD"]
 
+    if "FAILURE_ALERT_CHANNEL" in payload:
+        payload["FAILURE_ALERT_CHANNEL"] = (payload["FAILURE_ALERT_CHANNEL"] or "off").strip().lower()
+    if "FAILURE_ALERT_TO" in payload:
+        payload["FAILURE_ALERT_TO"] = (payload["FAILURE_ALERT_TO"] or "").strip()
+
     if not payload:
         return {"saved": 0}
     db.set_settings(payload)
@@ -294,6 +397,28 @@ def api_save_settings(data: _SettingsUpdate):
             max_age=30 * 86400,
         )
     return resp
+
+
+class _TestAlertIn(_BM):
+    FAILURE_ALERT_CHANNEL: str = "auto"
+    FAILURE_ALERT_TO: str = ""
+
+
+@app.post("/api/settings/test-alert")
+async def api_settings_test_alert(data: _TestAlertIn):
+    from agent.alerts import send_failure_alert
+    ch = (data.FAILURE_ALERT_CHANNEL or "off").strip().lower()
+    if ch in ("", "off"):
+        return {"ok": False, "error": "Hãy chọn một kênh nhận thông báo lỗi trước khi bấm gửi thử."}
+    return await send_failure_alert(
+        activity_id=0,
+        activity_name="Kiểm tra thông báo Tempo",
+        status="failed",
+        user_error="Đây là tin nhắn thử nghiệm từ mục Cài đặt — kênh báo lỗi của bạn đã hoạt động tốt!",
+        force=True,
+        channel_override=ch,
+        alert_to_override=data.FAILURE_ALERT_TO,
+    )
 
 
 @app.post("/api/settings/test")

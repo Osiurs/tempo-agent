@@ -1,27 +1,62 @@
-"""Built-in activity templates. Pure data — the UI picks one and prefills
-the activity form, user clicks save."""
+"""Built-in activity templates. Pure data — 1-click ready for non-technical users.
+
+Includes ready-made templates for:
+- Built-in local/web tasks (reminders, daily notes, health checks)
+- RSS News & digests
+- Telegram notifications & alerts
+- Email (IMAP inbox summaries & SMTP reports)
+- Notion daily journals & article clippers
+- Discord / Slack team reminders
+"""
 from __future__ import annotations
 
 TEMPLATES: list[dict] = [
+    # ==================== Sẵn dùng ngay (không cần kết nối ngoài) ====================
     {
         "id": "reminder-water",
         "icon": "ph-drop",
-        "category": "Sức khoẻ",
+        "category": "Sức khoẻ & Cá nhân",
         "name": "Nhắc uống nước",
-        "description": "Mỗi 2 giờ trong giờ làm việc, gửi lời nhắc uống nước.",
+        "description": "Mỗi 2 giờ trong giờ làm việc (8h–18h, T2–T6), hiện thông báo nhắc uống nước.",
         "trigger_type": "schedule",
         "trigger_config": {"type": "cron", "minute": "0", "hour": "8-18/2",
                            "day": "*", "month": "*", "day_of_week": "1-5"},
-        "prompt": "Viết một lời nhắc ngắn (1 câu) khuyến khích tôi uống nước. "
-                  "Giọng thân thiện, có thể kèm emoji. Rồi log lại bằng tool log_message.",
+        "prompt": "Viết một lời nhắc ngắn (1 câu) khuyến khích tôi uống nước, giọng thân thiện. "
+                  "Hiện lên màn hình bằng desktop_notify và ghi lại bằng log_message.",
+        "tools": ["desktop_notify", "log_message"],
+    },
+    {
+        "id": "lunch-reminder",
+        "icon": "ph-fork-knife",
+        "category": "Sức khoẻ & Cá nhân",
+        "name": "Nhắc nghỉ trưa",
+        "description": "Mỗi 12h trưa (T2–T6), nhắc nghỉ ăn trưa và rời mắt khỏi màn hình.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "12",
+                           "day": "*", "month": "*", "day_of_week": "1-5"},
+        "prompt": "Viết một lời nhắc ngắn (1-2 câu) về việc nghỉ trưa, ăn uống và thư giãn mắt 30 phút. "
+                  "Hiện bằng desktop_notify và ghi lại bằng log_message.",
+        "tools": ["desktop_notify", "log_message"],
+    },
+    {
+        "id": "morning-briefing",
+        "icon": "ph-sun",
+        "category": "Sức khoẻ & Cá nhân",
+        "name": "Lời chào buổi sáng",
+        "description": "Mỗi 7h sáng, gửi lời chào ngày mới và nhắc lên kế hoạch trong ngày.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "7",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Viết một lời chào buổi sáng ngắn gọn (2-3 câu) kèm gợi ý nhẹ nhàng "
+                  "về việc chọn 3 việc quan trọng nhất trong ngày. Ghi lại bằng log_message.",
         "tools": ["log_message"],
     },
     {
         "id": "daily-note",
         "icon": "ph-notepad",
-        "category": "Công việc",
+        "category": "Ghi chú & Công việc",
         "name": "Ghi chú hằng ngày",
-        "description": "Mỗi 8h sáng, tạo file notes-YYYY-MM-DD.txt với tiêu đề ngày hôm nay.",
+        "description": "Mỗi 8h sáng, tự tạo file notes-YYYY-MM-DD.txt với khung việc cần làm trong ngày.",
         "trigger_type": "schedule",
         "trigger_config": {"type": "cron", "minute": "0", "hour": "8",
                            "day": "*", "month": "*", "day_of_week": "*"},
@@ -31,37 +66,11 @@ TEMPLATES: list[dict] = [
         "tools": ["write_file", "log_message"],
     },
     {
-        "id": "backup-notes",
-        "icon": "ph-cloud-arrow-up",
-        "category": "Dữ liệu",
-        "name": "Backup thư mục notes",
-        "description": "Mỗi giờ liệt kê và log số lượng file trong ./storage/notes/.",
-        "trigger_type": "schedule",
-        "trigger_config": {"type": "cron", "minute": "0", "hour": "*",
-                           "day": "*", "month": "*", "day_of_week": "*"},
-        "prompt": "Liệt kê tất cả file trong ./storage/notes/ bằng list_directory, "
-                  "rồi log số lượng file tìm được bằng log_message.",
-        "tools": ["list_directory", "log_message"],
-    },
-    {
-        "id": "health-check",
-        "icon": "ph-heartbeat",
-        "category": "Giám sát",
-        "name": "Health check API",
-        "description": "Mỗi 15 phút gọi endpoint và log status code.",
-        "trigger_type": "schedule",
-        "trigger_config": {"type": "cron", "minute": "*/15", "hour": "*",
-                           "day": "*", "month": "*", "day_of_week": "*"},
-        "prompt": "Gọi GET https://httpbin.org/status/200 bằng http_get, "
-                  "rồi log kết quả (status code) bằng log_message.",
-        "tools": ["http_get", "log_message"],
-    },
-    {
         "id": "weekly-review",
         "icon": "ph-chart-line-up",
-        "category": "Công việc",
-        "name": "Review cuối tuần",
-        "description": "Mỗi Chủ nhật 20h, tạo file review-YYYY-WW.md với template review tuần.",
+        "category": "Ghi chú & Công việc",
+        "name": "Tổng kết cuối tuần",
+        "description": "Mỗi Chủ nhật 20h, tạo file review-YYYY-WW.md để nhìn lại tuần qua.",
         "trigger_type": "schedule",
         "trigger_config": {"type": "cron", "minute": "0", "hour": "20",
                            "day": "*", "month": "*", "day_of_week": "0"},
@@ -71,43 +80,217 @@ TEMPLATES: list[dict] = [
         "tools": ["write_file", "log_message"],
     },
     {
-        "id": "morning-briefing",
-        "icon": "ph-sun",
-        "category": "Cá nhân",
-        "name": "Lời chào buổi sáng",
-        "description": "Mỗi 7h sáng, log một câu chào + nhắc lịch trong ngày.",
+        "id": "backup-notes",
+        "icon": "ph-cloud-arrow-up",
+        "category": "Ghi chú & Công việc",
+        "name": "Kiểm kê thư mục ghi chú",
+        "description": "Mỗi giờ kiểm tra danh sách và số lượng file trong ./storage/notes/.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "*",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Liệt kê tất cả file trong ./storage/notes/ bằng list_directory, "
+                  "rồi ghi nhận tổng số file tìm được bằng log_message.",
+        "tools": ["list_directory", "log_message"],
+    },
+
+    # ==================== Tin tức & RSS ====================
+    {
+        "id": "rss-morning-news",
+        "icon": "ph-newspaper",
+        "category": "Tin tức & RSS",
+        "name": "Điểm tin sáng tiếng Việt (RSS)",
+        "description": "Mỗi 7h30 sáng đọc RSS tin mới VnExpress, chọn 5 tin đáng chú ý nhất và lưu tóm tắt.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "30", "hour": "7",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Đọc 10 bài mới nhất từ RSS https://vnexpress.net/rss/tin-moi-nhat.rss bằng rss_fetch. "
+                  "Chọn 5 tin quan trọng nhất, tóm tắt mỗi tin 1-2 câu tiếng Việt dễ đọc kèm đường link, "
+                  "rồi lưu vào file ./storage/news/diem-tin-YYYY-MM-DD.md bằng write_file.",
+        "tools": ["rss_fetch", "write_file"],
+    },
+    {
+        "id": "rss-tech-digest",
+        "icon": "ph-cpu",
+        "category": "Tin tức & RSS",
+        "name": "Tóm tắt tin Công nghệ quốc tế",
+        "description": "Mỗi 8h00 sáng đọc RSS Hacker News, dịch & tóm tắt 5 chủ đề nổi bật sang tiếng Việt.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "8",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Lấy 8 bài mới từ https://hnrss.org/frontpage bằng rss_fetch. "
+                  "Dịch tiêu đề và viết 1 câu giải thích dễ hiểu bằng tiếng Việt cho 5 bài hay nhất, "
+                  "lưu vào ./storage/news/tech-YYYY-MM-DD.md bằng write_file.",
+        "tools": ["rss_fetch", "write_file"],
+    },
+
+    # ==================== Telegram ====================
+    {
+        "id": "telegram-rss-digest",
+        "icon": "ph-paper-plane-tilt",
+        "category": "Telegram",
+        "requires_connector": "Telegram",
+        "name": "Bắn điểm tin RSS sáng qua Telegram",
+        "description": "Mỗi 7h30 sáng lấy 5 tin mới nhất từ RSS rồi gửi bản tóm tắt gọn gàng vào Telegram.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "30", "hour": "7",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Dùng rss_fetch lấy 8 tin mới từ https://vnexpress.net/rss/tin-moi-nhat.rss. "
+                  "Chọn 5 tin nổi bật nhất, trình bày gạch đầu dòng ngắn gọn dễ đọc trên điện thoại "
+                  "kèm link bài gốc, rồi gửi cho tôi qua telegram_send_message.",
+        "tools": ["rss_fetch", "telegram_send_message"],
+    },
+    {
+        "id": "telegram-website-alert",
+        "icon": "ph-siren",
+        "category": "Telegram",
+        "requires_connector": "Telegram",
+        "name": "Canh website lỗi báo ngay qua Telegram",
+        "description": "Mỗi 10 phút kiểm tra website của bạn; chỉ nhắn Telegram khi web bị sập hoặc lỗi.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "*/10", "hour": "*",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Dùng http_get kiểm tra địa chỉ https://example.com (hãy đổi thành website của bạn). "
+                  "Nếu mã phản hồi là 200 thì chỉ cần kết thúc ngắn gọn, KHÔNG gửi tin nhắn. "
+                  "Nếu khác 200 hoặc lỗi kết nối, hãy gửi cảnh báo khẩn qua telegram_send_message.",
+        "tools": ["http_get", "telegram_send_message"],
+    },
+    {
+        "id": "telegram-daily-todo",
+        "icon": "ph-check-square-offset",
+        "category": "Telegram",
+        "requires_connector": "Telegram",
+        "name": "Nhắc danh sách việc cần làm qua Telegram",
+        "description": "Mỗi 8h15 sáng (T2–T6) đọc file ghi chú hôm nay và gửi lời nhắc qua Telegram.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "15", "hour": "8",
+                           "day": "*", "month": "*", "day_of_week": "1-5"},
+        "prompt": "Thử đọc file ./storage/notes/notes-YYYY-MM-DD.txt (ngày hôm nay) bằng read_file. "
+                  "Nếu có nội dung, tóm tắt các mục cần làm và gửi qua telegram_send_message. "
+                  "Nếu chưa có file, hãy gửi một tin nhắn chúc ngày làm việc hiệu quả kèm gợi ý viết 3 mục tiêu.",
+        "tools": ["read_file", "telegram_send_message"],
+    },
+
+    # ==================== Email (IMAP / SMTP) ====================
+    {
+        "id": "email-morning-digest",
+        "icon": "ph-envelope-open",
+        "category": "Email",
+        "requires_connector": "Email (IMAP)",
+        "name": "Tóm tắt Email chưa đọc buổi sáng",
+        "description": "Mỗi 8h30 sáng (T2–T6) kiểm tra hộp thư đến, lọc email quan trọng và tóm tắt tiếng Việt.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "30", "hour": "8",
+                           "day": "*", "month": "*", "day_of_week": "1-5"},
+        "prompt": "Dùng imap_list_inbox (unread_only=true, limit=10) để xem các email chưa đọc. "
+                  "Với tối đa 3 email có vẻ quan trọng nhất (không phải quảng cáo), dùng imap_read_message đọc nội dung "
+                  "rồi viết bản tóm tắt tiếng Việt ngắn gọn lưu vào ./storage/notes/email-YYYY-MM-DD.md bằng write_file "
+                  "(nếu đã kết nối Telegram bạn có thể bật thêm công cụ Gửi tin nhắn Telegram).",
+        "tools": ["imap_list_inbox", "imap_read_message", "write_file"],
+    },
+    {
+        "id": "email-urgent-watch",
+        "icon": "ph-bell-ringing",
+        "category": "Email",
+        "requires_connector": "Email (IMAP)",
+        "name": "Canh Email khẩn theo từ khoá",
+        "description": "Mỗi 30 phút trong giờ làm việc tìm email có chữ 'URGENT' hoặc 'KHẨN' và báo màn hình.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "*/30", "hour": "8-18",
+                           "day": "*", "month": "*", "day_of_week": "1-5"},
+        "prompt": "Dùng imap_search với query 'UNSEEN SUBJECT \"URGENT\"' để kiểm tra thư khẩn chưa đọc. "
+                  "Nếu có thư mới, dùng desktop_notify hiện thông báo tiêu đề và người gửi lên màn hình. "
+                  "Nếu không có, chỉ kết thúc ngắn gọn.",
+        "tools": ["imap_search", "desktop_notify"],
+    },
+    {
+        "id": "email-weekly-report",
+        "icon": "ph-paper-plane-right",
+        "category": "Email",
+        "requires_connector": "Email (SMTP)",
+        "name": "Gửi Email báo cáo tổng kết chiều Thứ Sáu",
+        "description": "Mỗi 17h00 Thứ Sáu tổng hợp các file ghi chú trong tuần và gửi Email báo cáo.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "17",
+                           "day": "*", "month": "*", "day_of_week": "5"},
+        "prompt": "Dùng list_directory xem các file trong ./storage/notes/, đọc 3 file gần nhất bằng read_file, "
+                  "tổng hợp thành bản tóm tắt công việc tuần gọn gàng bằng tiếng Việt rồi gửi qua smtp_send_mail "
+                  "tới địa chỉ you@example.com (hãy sửa lại địa chỉ email người nhận của bạn trong câu lệnh này).",
+        "tools": ["list_directory", "read_file", "smtp_send_mail"],
+    },
+
+    # ==================== Notion & Nhóm chat (Discord / Slack) ====================
+    {
+        "id": "notion-daily-journal",
+        "icon": "ph-notebook",
+        "category": "Notion & Nhóm chat",
+        "requires_connector": "Notion",
+        "name": "Tạo trang Nhật ký ngày mới trên Notion",
+        "description": "Mỗi 7h00 sáng tự tạo một trang Notion mới dưới trang gốc của bạn.",
         "trigger_type": "schedule",
         "trigger_config": {"type": "cron", "minute": "0", "hour": "7",
                            "day": "*", "month": "*", "day_of_week": "*"},
-        "prompt": "Viết một lời chào buổi sáng ngắn gọn (2-3 câu) kèm một câu nhắc "
-                  "nhẹ nhàng về việc lên kế hoạch ngày mới. Log bằng log_message.",
-        "tools": ["log_message"],
+        "prompt": "Dùng notion_create_page tạo một trang mới có tiêu đề 'Nhật ký DD/MM/YYYY' "
+                  "(hãy điền parent_page_id của trang Notion gốc đã chia sẻ quyền cho Integration) "
+                  "với nội dung khung gồm: Mục tiêu hôm nay, Việc ưu tiên và Ghi chú nhanh.",
+        "tools": ["notion_create_page"],
     },
     {
-        "id": "lunch-reminder",
-        "icon": "ph-fork-knife",
-        "category": "Sức khoẻ",
-        "name": "Nhắc nghỉ trưa",
-        "description": "Mỗi 12h trưa (T2–T6), nhắc nghỉ ăn trưa và tránh màn hình.",
+        "id": "notion-rss-clipper",
+        "icon": "ph-bookmarks",
+        "category": "Notion & Nhóm chat",
+        "requires_connector": "Notion",
+        "name": "Lưu bản tin RSS cuối ngày vào Notion",
+        "description": "Mỗi 21h00 tối gom 5 tin hay nhất từ RSS, tóm tắt và lưu thành trang Notion đọc sau.",
         "trigger_type": "schedule",
-        "trigger_config": {"type": "cron", "minute": "0", "hour": "12",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "21",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Dùng rss_fetch lấy 6 tin mới từ https://vnexpress.net/rss/khoa-hoc.rss, "
+                  "tóm tắt ngắn gọn từng bài kèm đường dẫn, rồi lưu thành một trang mới 'Điểm tin Khoa học DD/MM/YYYY' "
+                  "bằng notion_create_page (nhớ điền parent_page_id của bạn vào câu lệnh).",
+        "tools": ["rss_fetch", "notion_create_page"],
+    },
+    {
+        "id": "chat-standup-reminder",
+        "icon": "ph-chats-circle",
+        "category": "Notion & Nhóm chat",
+        "requires_connector": "Discord hoặc Slack",
+        "name": "Nhắc họp Standup sáng trên Discord / Slack",
+        "description": "Mỗi 9h00 sáng (T2–T6) gửi tin nhắc cả nhóm cập nhật 3 ý công việc đầu ngày.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "0", "hour": "9",
                            "day": "*", "month": "*", "day_of_week": "1-5"},
-        "prompt": "Viết một lời nhắc ngắn (1-2 câu) về việc nghỉ trưa, ăn uống, "
-                  "tránh màn hình trong 30 phút. Log bằng log_message.",
-        "tools": ["log_message"],
+        "prompt": "Soạn lời nhắc họp đầu ngày ngắn gọn, vui vẻ với 3 câu hỏi: "
+                  "1) Hôm qua đã xong gì? 2) Hôm nay làm gì? 3) Có vướng mắc nào cần hỗ trợ không? "
+                  "Gửi vào kênh nhóm bằng discord_send hoặc slack_send (tuỳ công cụ đang bật).",
+        "tools": ["discord_send", "slack_send"],
+    },
+
+    # ==================== Giám sát Web / Hệ thống ====================
+    {
+        "id": "health-check",
+        "icon": "ph-heartbeat",
+        "category": "Giám sát Web",
+        "name": "Kiểm tra sức khoẻ API",
+        "description": "Mỗi 15 phút gọi thử một địa chỉ API và ghi lại mã trạng thái.",
+        "trigger_type": "schedule",
+        "trigger_config": {"type": "cron", "minute": "*/15", "hour": "*",
+                           "day": "*", "month": "*", "day_of_week": "*"},
+        "prompt": "Gọi GET https://httpbin.org/status/200 bằng http_get, "
+                  "rồi ghi nhận kết quả (mã trạng thái HTTP) bằng log_message.",
+        "tools": ["http_get", "log_message"],
     },
     {
         "id": "ping-url",
         "icon": "ph-globe",
-        "category": "Giám sát",
-        "name": "Ping URL cố định",
-        "description": "Mẫu — đổi URL trong prompt để monitor service của bạn.",
+        "category": "Giám sát Web",
+        "name": "Theo dõi Website cố định",
+        "description": "Mẫu — đổi địa chỉ web trong yêu cầu để theo dõi website/dịch vụ của riêng bạn.",
         "trigger_type": "schedule",
         "trigger_config": {"type": "cron", "minute": "*/10", "hour": "*",
                            "day": "*", "month": "*", "day_of_week": "*"},
         "prompt": "Gọi GET https://example.com/health bằng http_get. "
-                  "Nếu status != 200, log cảnh báo bằng log_message.",
-        "tools": ["http_get", "log_message"],
+                  "Nếu mã trạng thái khác 200, hãy ghi cảnh báo bằng log_message và hiện thông báo bằng desktop_notify.",
+        "tools": ["http_get", "desktop_notify", "log_message"],
     },
 ]
 

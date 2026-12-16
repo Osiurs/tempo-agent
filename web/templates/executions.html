@@ -95,11 +95,13 @@
                 <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Các công cụ AI đã thực hiện</div>
                 <div class="flex flex-wrap gap-1.5">
                   {% for act in e.actions %}
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono text-xs">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs"
+                          title="Mã công cụ: {{ act.tool_name }}">
                       <i class="ph ph-wrench text-accent-600 text-[11px]"></i>
-                      <span>{{ act.tool_name }}</span>
+                      <span class="font-medium">{{ act.tool_name | tool_label }}</span>
+                      <span class="font-mono text-[10.5px] text-zinc-400">({{ act.tool_name }})</span>
                       {% if act.duration_ms is not none %}
-                        <span class="text-zinc-400 text-[10px]">({{ act.duration_ms }}ms)</span>
+                        <span class="font-mono text-zinc-400 text-[10px]">· {{ act.duration_ms }}ms</span>
                       {% endif %}
                     </span>
                   {% endfor %}

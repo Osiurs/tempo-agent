@@ -173,7 +173,7 @@ def create_activity(profile_id: int, name: str, prompt: str,
 def update_activity(activity_id: int, **fields: Any) -> bool:
     if not fields:
         return False
-    allowed = {"name", "description", "trigger_type", "trigger_config", "prompt",
+    allowed = {"profile_id", "name", "description", "trigger_type", "trigger_config", "prompt",
                "tools", "conditions", "enabled", "max_retries", "timeout_seconds"}
     sets, values = [], []
     for k, v in fields.items():

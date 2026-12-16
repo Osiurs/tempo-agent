@@ -11,6 +11,7 @@
     return {
       profiles: profiles,
       profileId: profiles.length ? profiles[0].id : null,
+      selectedCat: "all",
       creating: null,
       async use(id, name) {
         this.creating = id;
@@ -39,19 +40,19 @@
 
 <section x-data="tmplPicker()">
 
-  <div class="mb-8">
+  <div class="mb-6">
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
       <i class="ph ph-books"></i>
-      <span>THƯ VIỆN MẪU</span>
+      <span>THƯ VIỆN MẪU ({{ items|length }} MẪU SẴN DÙNG)</span>
     </div>
     <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Mẫu công việc tự động có sẵn</h1>
     <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-      Chọn một mẫu bên dưới và bấm <strong>"Dùng mẫu này"</strong> — hệ thống tự thiết lập sẵn lịch chạy và câu lệnh cho AI, bạn không cần tự viết bất kỳ dòng mã nào.
+      Chọn một mẫu bên dưới và bấm <strong>"Dùng mẫu này"</strong> — hệ thống tự thiết lập sẵn lịch chạy, công cụ và câu lệnh cho AI, bạn không cần biết viết code.
     </p>
   </div>
 
   {% if profiles %}
-    <div class="mb-6 flex items-center gap-3 text-sm">
+    <div class="mb-5 flex flex-wrap items-center gap-3 text-sm">
       <label class="text-zinc-500">Thêm vào nhóm công việc:</label>
       <select x-model.number="profileId"
               class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm">
@@ -61,17 +62,33 @@
       </select>
     </div>
   {% else %}
-    <div class="mb-6 p-4 rounded-xl border border-accent-500/30 bg-accent-50 dark:bg-accent-500/5 text-sm text-zinc-700 dark:text-zinc-300">
+    <div class="mb-5 p-4 rounded-xl border border-accent-500/30 bg-accent-50 dark:bg-accent-500/5 text-sm text-zinc-700 dark:text-zinc-300">
       <i class="ph ph-sparkle text-accent-600 mr-1"></i>
       Bạn chưa tạo nhóm công việc nào — cứ bấm <strong>"Dùng mẫu này"</strong> ở bất kỳ thẻ nào bên dưới, Tempo sẽ tự tạo sẵn nhóm <strong>Mặc định (chạy 24/7)</strong> cho bạn.
     </div>
   {% endif %}
 
-  <!-- Group by category -->
+  <!-- Category filter pills -->
   {% set cats = [] %}
   {% for t in items %}{% if t.category not in cats %}{% set _ = cats.append(t.category) %}{% endif %}{% endfor %}
+  <div class="mb-7 flex flex-wrap gap-2 text-xs">
+    <button type="button" @click="selectedCat = 'all'"
+            :class="selectedCat === 'all' ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-900 dark:border-zinc-100' : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-400'"
+            class="press px-3 py-1.5 rounded-full border font-medium transition-colors">
+      Tất cả ({{ items|length }})
+    </button>
+    {% for category in cats %}
+      <button type="button" @click="selectedCat = '{{ category }}'"
+              :class="selectedCat === '{{ category }}' ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-900 dark:border-zinc-100' : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-400'"
+              class="press px-3 py-1.5 rounded-full border font-medium transition-colors">
+        {{ category }}
+      </button>
+    {% endfor %}
+  </div>
+
+  <!-- Group by category -->
   {% for category in cats %}
-    <div class="mb-8">
+    <div class="mb-8" x-show="selectedCat === 'all' || selectedCat === '{{ category }}'">
       <div class="text-[11px] uppercase tracking-wider font-mono text-zinc-400 mb-3">{{ category }}</div>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {% for t in items if t.category == category %}
@@ -80,15 +97,25 @@
               <div class="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
                 <i class="ph {{ t.icon }} text-lg"></i>
               </div>
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <h3 class="font-semibold tracking-tight">{{ t.name }}</h3>
-                <p class="text-xs text-zinc-500 mt-0.5">{{ t.description }}</p>
+                <p class="text-xs text-zinc-500 mt-0.5 leading-relaxed">{{ t.description }}</p>
               </div>
             </div>
 
-            <div class="mt-auto pt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+            {% if t.requires_connector %}
+              <div class="mb-2 text-[11px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300">
+                <span><i class="ph ph-plugs-connected mr-1"></i>Cần kết nối: <strong>{{ t.requires_connector }}</strong></span>
+                <a href="/connectors" class="underline font-medium shrink-0">Kết nối →</a>
+              </div>
+            {% endif %}
+
+            <div class="mt-auto pt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
               {% for tool in t.tools %}
-                <span class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">{{ tool }}</span>
+                <span class="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
+                      title="Mã công cụ: {{ tool }}">
+                  {{ tool | tool_label }}
+                </span>
               {% endfor %}
             </div>
 

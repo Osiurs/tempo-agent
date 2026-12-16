@@ -189,6 +189,7 @@ templates.env.filters["duration_vi"] = _format_duration_vi
 templates.env.filters["cron_vi"] = _cron_to_vi
 templates.env.filters["error_user"] = _error_user
 templates.env.filters["error_raw"] = _error_raw
+templates.env.filters["tool_label"] = tool_registry.friendly_tool_label
 
 router = APIRouter(include_in_schema=False)
 
@@ -242,6 +243,7 @@ def _system_status() -> dict:
         "scheduler_running": is_scheduler_running(),
         "llm_configured": llm_ok,
         "password_enabled": bool((config.app_password or "").strip()),
+        "failure_alert_channel": config.failure_alert_channel,
     }
 
 
@@ -251,10 +253,29 @@ def _tpl(request: Request, name: str, **ctx):
     return templates.TemplateResponse(request=request, name=name, context=ctx)
 
 
-def _attach_profile_names(activities: list[dict], profiles: list[dict]) -> list[dict]:
+def _attach_profile_names(
+    activities: list[dict],
+    profiles: list[dict],
+    all_activities: list[dict] | None = None,
+) -> list[dict]:
     pmap = {p["id"]: p["name"] for p in profiles}
+    catalog = all_activities if all_activities is not None else activities
+    amap = {a["id"]: a["name"] for a in catalog}
     for a in activities:
         a["profile_name"] = pmap.get(a["profile_id"], "?")
+        conds = a.get("conditions") if isinstance(a.get("conditions"), dict) else {}
+        next_id = conds.get("on_success_activity_id")
+        if next_id:
+            try:
+                nid = int(next_id)
+                a["chain_target_id"] = nid
+                a["chain_target_name"] = amap.get(nid) or (db.get_activity(nid) or {}).get("name")
+            except (TypeError, ValueError):
+                a["chain_target_id"] = None
+                a["chain_target_name"] = None
+        else:
+            a["chain_target_id"] = None
+            a["chain_target_name"] = None
     return activities
 
 
@@ -495,7 +516,9 @@ def page_dashboard(request: Request):
         except Exception:
             pass
         tool_names = list(dict.fromkeys(a["tool_name"] for a in actions_by_exec.get(e["id"], [])))
+        tool_labels = [tool_registry.friendly_tool_label(n) for n in tool_names[:3]]
         tools_str = ", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")
+        tools_friendly = ", ".join(tool_labels) + ("…" if len(tool_names) > 3 else "")
         recent_runs.append({
             "id": e["id"],
             "activity_id": e["activity_id"],
@@ -503,6 +526,7 @@ def page_dashboard(request: Request):
             "profile": pmap_name.get(activity_profile.get(e["activity_id"]), "?"),
             "at": _to_local(e["started_at"], "%H:%M:%S"),
             "tools": tools_str or "—",
+            "tools_friendly": tools_friendly or "—",
             "dur": _format_duration_vi(dur) if dur is not None else "—",
             "tok": f"{e.get('tokens_used') or 0:,}".replace(",", " "),
             "status": e.get("status"),
@@ -542,10 +566,13 @@ def page_dashboard(request: Request):
         "has_activity": len(activities) > 0,
     }
     onboarding["all_done"] = onboarding["has_llm"] and onboarding["has_profile"] and onboarding["has_activity"]
+    manual_only_count = sum(1 for a in activities if a.get("trigger_type") != "schedule")
 
     return _tpl(request, "dashboard.html",
         status=sys_status,
         onboarding=onboarding,
+        total_activities=len(activities),
+        manual_only_count=manual_only_count,
         date_label=_format_vn_date(now),
         now_hour=now.hour + now.minute / 60,
         runs_today=runs_today,
@@ -589,10 +616,15 @@ def _ensure_default_profile() -> list[dict]:
 @router.get("/activities", response_class=HTMLResponse)
 def page_activities(request: Request, profile: int | None = None):
     profiles = _ensure_default_profile()
-    activities = db.list_activities(profile_id=profile)
-    _attach_profile_names(activities, profiles)
+    all_acts = db.list_activities()
+    activities = db.list_activities(profile_id=profile) if profile is not None else list(all_acts)
+    _attach_profile_names(activities, profiles, all_activities=all_acts)
+    chain_choices = [{"id": item["id"], "name": item["name"]} for item in all_acts]
     return _tpl(request, "activities.html",
-        profiles=profiles, activities=activities, current_profile=profile,
+        profiles=profiles,
+        activities=activities,
+        current_profile=profile,
+        chain_choices=chain_choices,
     )
 
 
@@ -602,9 +634,10 @@ def page_activity_detail(request: Request, activity_id: int):
     if not a:
         raise HTTPException(404)
     profiles = db.list_profiles()
+    all_acts = db.list_activities()
+    _attach_profile_names([a], profiles, all_activities=all_acts)
     pmap = {p["id"]: p for p in profiles}
     parent_profile = pmap.get(a["profile_id"])
-    a["profile_name"] = parent_profile["name"] if parent_profile else "?"
 
     cron = _cron_from_cfg(a.get("trigger_config"))
     schedule_vi = _cron_to_vi(cron) if cron else _interval_to_vi(a.get("trigger_config") or {}) or None
@@ -634,11 +667,15 @@ def page_activity_detail(request: Request, activity_id: int):
 
     for e in executions:
         tool_names = list(dict.fromkeys(act["tool_name"] for act in actions_by_exec.get(e["id"], [])))
+        tool_labels = [tool_registry.friendly_tool_label(n) for n in tool_names[:3]]
         e["tools_str"] = (", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")) if tool_names else "—"
+        e["tools_friendly"] = (", ".join(tool_labels) + ("…" if len(tool_names) > 3 else "")) if tool_labels else "—"
 
+    chain_choices = [{"id": item["id"], "name": item["name"]} for item in all_acts]
     return _tpl(request, "activity_detail.html",
         activity=a,
         profiles=profiles,
+        chain_choices=chain_choices,
         cron=cron, schedule_vi=schedule_vi,
         executions=executions,
         stats={
@@ -692,8 +729,7 @@ def htmx_toggle_activity(request: Request, activity_id: int):
     db.update_activity(activity_id, enabled=not a["enabled"])
     notify_scheduler_reload()
     a = db.get_activity(activity_id)
-    p = db.get_profile(a["profile_id"])
-    a["profile_name"] = p["name"] if p else "?"
+    _attach_profile_names([a], db.list_profiles(), all_activities=db.list_activities())
     return _tpl(request, "partials/activity_card.html", activity=a)
 
 
@@ -716,15 +752,17 @@ async def htmx_run_activity(activity_id: int):
 def page_setup(request: Request):
     overrides = db.get_settings()
     current = {
-        "LLM_PROVIDER":    overrides.get("LLM_PROVIDER",    config.llm_provider),
-        "LLM_API_BASE":    overrides.get("LLM_API_BASE",    config.llm_api_base),
-        "LLM_API_KEY":     overrides.get("LLM_API_KEY",     config.llm_api_key),
-        "LLM_MODEL":       overrides.get("LLM_MODEL",       config.llm_model),
-        "LLM_MAX_TOKENS":  overrides.get("LLM_MAX_TOKENS",  str(config.llm_max_tokens)),
-        "LLM_TEMPERATURE": overrides.get("LLM_TEMPERATURE", str(config.llm_temperature)),
-        "TIMEZONE":        overrides.get("TIMEZONE",        config.timezone),
+        "LLM_PROVIDER":          overrides.get("LLM_PROVIDER",          config.llm_provider),
+        "LLM_API_BASE":          overrides.get("LLM_API_BASE",          config.llm_api_base),
+        "LLM_API_KEY":           overrides.get("LLM_API_KEY",           config.llm_api_key),
+        "LLM_MODEL":             overrides.get("LLM_MODEL",             config.llm_model),
+        "LLM_MAX_TOKENS":        overrides.get("LLM_MAX_TOKENS",        str(config.llm_max_tokens)),
+        "LLM_TEMPERATURE":       overrides.get("LLM_TEMPERATURE",       str(config.llm_temperature)),
+        "TIMEZONE":              overrides.get("TIMEZONE",              config.timezone),
+        "FAILURE_ALERT_CHANNEL": overrides.get("FAILURE_ALERT_CHANNEL", config.failure_alert_channel),
+        "FAILURE_ALERT_TO":      overrides.get("FAILURE_ALERT_TO",      config.failure_alert_to),
     }
-    key = current["LLM_API_KEY"] or ""
+    key = current.pop("LLM_API_KEY", "") or ""
     current["LLM_API_KEY_MASKED"] = ("•" * max(0, len(key) - 4) + key[-4:]) if key else ""
     current["HAS_APP_PASSWORD"] = bool((config.app_password or "").strip())
     return _tpl(request, "setup.html", cfg=current)
@@ -734,9 +772,17 @@ def page_setup(request: Request):
 
 @router.get("/templates", response_class=HTMLResponse)
 def page_templates(request: Request):
+    from core import connectors as conn_db
     from core.activity_templates import TEMPLATES
     profiles = db.list_profiles()
-    return _tpl(request, "templates.html", items=TEMPLATES, profiles=profiles)
+    connected_types = {c["type"] for c in conn_db.list_connectors() if c.get("enabled")}
+    return _tpl(
+        request,
+        "templates.html",
+        items=TEMPLATES,
+        profiles=profiles,
+        connected_types=connected_types,
+    )
 
 
 # ==================== Connectors ====================

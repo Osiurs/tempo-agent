@@ -54,17 +54,26 @@
         {% elif t == 'event' %}
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400">
             <i class="ph ph-webhooks-logo text-xs"></i>
-            <span>event</span>
+            <span>sự kiện</span>
           </span>
         {% else %}
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
             <i class="ph ph-hand-pointing text-xs"></i>
-            <span>manual</span>
+            <span>bấm tay</span>
           </span>
         {% endif %}
+        {% if a.chain_target_name %}
+          <a href="/activities/{{ a.chain_target_id }}"
+             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 font-sans font-medium"
+             title="Khi xong sẽ tự chạy tiếp công việc này">
+            <i class="ph ph-arrow-bend-down-right text-xs"></i>
+            <span>Chạy tiếp: {{ a.chain_target_name }}</span>
+          </a>
+        {% endif %}
         {% for tool in a.tools[:4] %}
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400">
-            {{ tool }}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-sans"
+                title="Mã công cụ: {{ tool }}">
+            {{ tool | tool_label }}
           </span>
         {% endfor %}
         {% if a.tools|length > 4 %}

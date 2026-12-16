@@ -3,63 +3,86 @@
 {% block title %}Cài đặt · Tempo{% endblock %}
 
 {% block content %}
-<section class="max-w-3xl mx-auto"
-         x-data="{
-            saving: false, testing: false,
-            testResult: null,
-            hasPassword: {{ 'true' if cfg.HAS_APP_PASSWORD else 'false' }},
-            clearPassword: false,
-            form: {
-              LLM_PROVIDER: '{{ cfg.LLM_PROVIDER }}',
-              LLM_API_BASE: '{{ cfg.LLM_API_BASE }}',
-              LLM_API_KEY: '',
-              LLM_MODEL: '{{ cfg.LLM_MODEL }}',
-              LLM_MAX_TOKENS: '{{ cfg.LLM_MAX_TOKENS }}',
-              LLM_TEMPERATURE: '{{ cfg.LLM_TEMPERATURE }}',
-              TIMEZONE: '{{ cfg.TIMEZONE }}',
-              APP_PASSWORD: ''
-            },
-            presets: [
-              { id: 'openai',     label: 'OpenAI (ChatGPT)',      base: 'https://api.openai.com/v1',      provider: 'openai',    model: 'gpt-4o-mini',               hint: 'Phổ biến, ổn định, chi phí rất thấp với gpt-4o-mini.' },
-              { id: 'groq',       label: 'Groq (Nhanh / Có gói free)', base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile',   hint: 'Phản hồi cực nhanh, đăng ký miễn phí tại console.groq.com.' },
-              { id: 'openrouter', label: 'OpenRouter',            base: 'https://openrouter.ai/api/v1',   provider: 'openai',    model: 'openai/gpt-4o-mini',        hint: 'Dùng chung 1 tài khoản cho hàng trăm model AI khác nhau.' },
-              { id: 'anthropic',  label: 'Anthropic (Claude)',    base: 'https://api.anthropic.com',      provider: 'anthropic', model: 'claude-sonnet-4-5',         hint: 'Phù hợp cho tác vụ viết lách và phân tích sâu.' },
-              { id: 'ollama',     label: 'Ollama (Chạy trên máy)', base: 'http://localhost:11434/v1',     provider: 'openai',    model: 'llama3.2',                  hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' }
-            ],
-            selectedHint: '',
-            preset(p) {
-              this.form.LLM_API_BASE = p.base;
-              this.form.LLM_PROVIDER = p.provider;
-              this.form.LLM_MODEL = p.model;
-              this.selectedHint = p.hint;
-            },
-            isLocal() {
-              const b = (this.form.LLM_API_BASE || '').toLowerCase();
-              return b.includes('localhost') || b.includes('127.0.0.1') || b.includes('192.168.');
-            },
-            async test() {
-              this.testing = true; this.testResult = null;
-              const r = await fetch('/api/settings/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(this.form)});
-              this.testResult = await r.json();
-              this.testing = false;
-            },
-            async save() {
-              this.saving = true;
-              const payload = { ...this.form, CLEAR_APP_PASSWORD: this.clearPassword };
-              const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
-              const data = await r.json().catch(() => ({}));
-              this.saving = false;
-              if (r.ok) {
-                window.dispatchEvent(new CustomEvent('toast', {detail: 'Đã lưu cài đặt thành công!'}));
-                if (this.clearPassword) { this.hasPassword = false; this.clearPassword = false; }
-                else if (this.form.APP_PASSWORD.trim()) { this.hasPassword = true; }
-                this.form.LLM_API_KEY = '';
-                this.form.APP_PASSWORD = '';
-              } else {
-                window.dispatchEvent(new CustomEvent('toast', {detail: 'Lưu thất bại'}));
-              }
-            }
-         }">
+<script id="setup-init-cfg" type="application/json">{{ cfg | tojson }}</script>
+<script>
+  window.setupPage = function () {
+    const cfg = JSON.parse(document.getElementById('setup-init-cfg').textContent || '{}');
+    return {
+      saving: false, testing: false, testingAlert: false,
+      testResult: null, alertTestResult: null,
+      hasPassword: Boolean(cfg.HAS_APP_PASSWORD),
+      clearPassword: false,
+      maskedKey: cfg.LLM_API_KEY_MASKED || '',
+      form: {
+        LLM_PROVIDER: cfg.LLM_PROVIDER || 'openai',
+        LLM_API_BASE: cfg.LLM_API_BASE || 'https://api.openai.com/v1',
+        LLM_API_KEY: '',
+        LLM_MODEL: cfg.LLM_MODEL || 'gpt-4o-mini',
+        LLM_MAX_TOKENS: cfg.LLM_MAX_TOKENS || '2048',
+        LLM_TEMPERATURE: cfg.LLM_TEMPERATURE || '0.7',
+        TIMEZONE: cfg.TIMEZONE || 'Asia/Ho_Chi_Minh',
+        APP_PASSWORD: '',
+        FAILURE_ALERT_CHANNEL: cfg.FAILURE_ALERT_CHANNEL || 'off',
+        FAILURE_ALERT_TO: cfg.FAILURE_ALERT_TO || ''
+      },
+      presets: [
+        { id: 'openai',     label: 'OpenAI (ChatGPT)',      base: 'https://api.openai.com/v1',      provider: 'openai',    model: 'gpt-4o-mini',               hint: 'Phổ biến, ổn định, chi phí rất thấp với gpt-4o-mini.' },
+        { id: 'groq',       label: 'Groq (Nhanh / Có gói free)', base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile',   hint: 'Phản hồi cực nhanh, đăng ký miễn phí tại console.groq.com.' },
+        { id: 'openrouter', label: 'OpenRouter',            base: 'https://openrouter.ai/api/v1',   provider: 'openai',    model: 'openai/gpt-4o-mini',        hint: 'Dùng chung 1 tài khoản cho hàng trăm model AI khác nhau.' },
+        { id: 'anthropic',  label: 'Anthropic (Claude)',    base: 'https://api.anthropic.com',      provider: 'anthropic', model: 'claude-sonnet-4-5',         hint: 'Phù hợp cho tác vụ viết lách và phân tích sâu.' },
+        { id: 'ollama',     label: 'Ollama (Chạy trên máy)', base: 'http://localhost:11434/v1',     provider: 'openai',    model: 'llama3.2',                  hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' }
+      ],
+      selectedHint: '',
+      preset(p) {
+        this.form.LLM_API_BASE = p.base;
+        this.form.LLM_PROVIDER = p.provider;
+        this.form.LLM_MODEL = p.model;
+        this.selectedHint = p.hint;
+      },
+      isLocal() {
+        const b = (this.form.LLM_API_BASE || '').toLowerCase();
+        return b.includes('localhost') || b.includes('127.0.0.1') || b.includes('192.168.');
+      },
+      async test() {
+        this.testing = true; this.testResult = null;
+        const r = await fetch('/api/settings/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(this.form)});
+        this.testResult = await r.json();
+        this.testing = false;
+      },
+      async testAlert() {
+        this.testingAlert = true; this.alertTestResult = null;
+        const r = await fetch('/api/settings/test-alert', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            FAILURE_ALERT_CHANNEL: this.form.FAILURE_ALERT_CHANNEL,
+            FAILURE_ALERT_TO: this.form.FAILURE_ALERT_TO
+          })
+        });
+        this.alertTestResult = await r.json();
+        this.testingAlert = false;
+      },
+      async save() {
+        this.saving = true;
+        const payload = { ...this.form, CLEAR_APP_PASSWORD: this.clearPassword };
+        const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+        await r.json().catch(() => ({}));
+        this.saving = false;
+        if (r.ok) {
+          window.dispatchEvent(new CustomEvent('toast', {detail: 'Đã lưu cài đặt thành công!'}));
+          if (this.clearPassword) { this.hasPassword = false; this.clearPassword = false; }
+          else if (this.form.APP_PASSWORD.trim()) { this.hasPassword = true; }
+          this.form.LLM_API_KEY = '';
+          this.form.APP_PASSWORD = '';
+        } else {
+          window.dispatchEvent(new CustomEvent('toast', {detail: 'Lưu thất bại'}));
+        }
+      }
+    };
+  };
+</script>
+
+<section class="max-w-3xl mx-auto" x-data="setupPage()">
 
   <div class="mb-8">
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
@@ -93,7 +116,7 @@
     <div>
       <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">2. Mã khoá kết nối (API Key)</label>
       <input type="password" x-model="form.LLM_API_KEY"
-             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : ('{{ cfg.LLM_API_KEY_MASKED }}' || 'Dán mã bắt đầu bằng sk-... hoặc gsk_...')"
+             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : (maskedKey || 'Dán mã bắt đầu bằng sk-... hoặc gsk_...')"
              class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
                     bg-white dark:bg-zinc-900 font-mono text-sm
                     focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
@@ -135,11 +158,45 @@
       </div>
     </div>
 
+    <!-- Automatic Failure Notifications (TB2) -->
+    <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
+      <div>
+        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">5. Báo tin cho tôi khi lịch chạy tự động bị LỖI</div>
+        <p class="text-xs text-zinc-500 mt-0.5">Khi một công việc gặp sự cố hoặc quá giờ, Tempo tự động gửi cảnh báo (tối đa 1 lần / 5 phút để không làm phiền).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <select x-model="form.FAILURE_ALERT_CHANNEL"
+                class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm">
+          <option value="off">Tắt — Chỉ ghi trong mục Nhật ký</option>
+          <option value="auto">Tự động — Ưu tiên Telegram / Discord / Slack / Email / Màn hình</option>
+          <option value="telegram">Gửi tin nhắn qua Telegram (cần kết nối Telegram)</option>
+          <option value="discord">Gửi vào kênh Discord (cần kết nối Discord)</option>
+          <option value="slack">Gửi vào kênh Slack (cần kết nối Slack)</option>
+          <option value="smtp">Gửi Email cảnh báo (cần kết nối Email SMTP)</option>
+          <option value="desktop">Hiện thông báo ngay trên màn hình máy tính</option>
+        </select>
+        <button type="button" @click="testAlert()" :disabled="testingAlert || form.FAILURE_ALERT_CHANNEL === 'off'"
+                class="press px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium disabled:opacity-50">
+          <span x-text="testingAlert ? 'Đang gửi thử...' : 'Gửi thử thông báo'"></span>
+        </button>
+      </div>
+      <div x-show="form.FAILURE_ALERT_CHANNEL === 'smtp'" class="pt-1">
+        <input type="email" x-model="form.FAILURE_ALERT_TO"
+               placeholder="Địa chỉ Email nhận cảnh báo (để trống = gửi về chính Email đã kết nối)"
+               class="w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs">
+      </div>
+      <template x-if="alertTestResult">
+        <div class="text-xs px-3 py-2 rounded-lg"
+             :class="alertTestResult.ok ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400' : 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300'"
+             x-text="alertTestResult.ok ? ('Đã gửi thử thông báo thành công qua kênh: ' + alertTestResult.channel) : (alertTestResult.error || 'Chưa gửi được thông báo.')"></div>
+      </template>
+    </div>
+
     <!-- Optional Password Protection -->
     <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Khoá trang quản trị bằng mật khẩu (Tuỳ chọn)</div>
+          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">6. Khoá trang quản trị bằng mật khẩu (Tuỳ chọn)</div>
           <p class="text-xs text-zinc-500 mt-0.5">Nên đặt mật khẩu nếu bạn đưa Tempo lên mạng Internet hoặc VPS dùng chung.</p>
         </div>
         <span x-show="hasPassword && !clearPassword" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400">Đang bật</span>

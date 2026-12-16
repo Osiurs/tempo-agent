@@ -154,12 +154,28 @@
         </div>
       </div>
     {% else %}
-      <div class="py-10 text-center text-sm text-zinc-500">
+      <div class="py-10 px-4 text-center text-sm text-zinc-500 space-y-2">
         <i class="ph ph-calendar-blank text-3xl text-zinc-400 dark:text-zinc-600"></i>
-        <p class="mt-2">Chưa có công việc nào đang đặt lịch chạy tự động.</p>
-        <a href="/templates" class="mt-2 inline-flex items-center gap-1 text-accent-700 dark:text-accent-400 font-medium">
-          <i class="ph ph-sparkle"></i> Chọn ngay một mẫu có sẵn
-        </a>
+        {% if manual_only_count and manual_only_count > 0 %}
+          <p class="font-medium text-zinc-700 dark:text-zinc-300">Bạn đang có {{ manual_only_count }} công việc chế độ "Khi bấm nút".</p>
+          <p class="text-xs max-w-md mx-auto">Mở một công việc, bấm <strong>Sửa → Tự động theo lịch</strong> (có thể gõ tiếng Việt như <em>"7h30 sáng thứ 2 đến thứ 6"</em>) để công việc tự chạy trên trục 24 giờ này.</p>
+          <div class="pt-1 flex flex-wrap justify-center gap-2">
+            <a href="/activities" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium">
+              <i class="ph ph-sliders"></i> Mở danh sách công việc
+            </a>
+            <a href="/templates" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium">
+              <i class="ph ph-sparkle text-accent-600"></i> Thêm mẫu có lịch sẵn
+            </a>
+          </div>
+        {% else %}
+          <p class="font-medium text-zinc-700 dark:text-zinc-300">Chưa có công việc nào đang hẹn giờ tự động.</p>
+          <p class="text-xs max-w-md mx-auto">Gợi ý nhanh: chọn một mẫu điểm tin RSS, nhắc việc Telegram hoặc ghi chú sáng từ Thư viện mẫu chỉ với 1 cú nhấp chuột.</p>
+          <div class="pt-1">
+            <a href="/templates" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent-700 text-white text-xs font-medium hover:bg-accent-600 transition-colors">
+              <i class="ph ph-sparkle"></i> Khám phá 19 mẫu có sẵn →
+            </a>
+          </div>
+        {% endif %}
       </div>
     {% endif %}
   </section>
@@ -219,9 +235,10 @@
           {% endfor %}
         </ul>
       {% else %}
-        <div class="py-6 text-center text-sm text-zinc-500">
+        <div class="py-6 text-center text-sm text-zinc-500 space-y-1.5">
           <i class="ph ph-moon text-2xl text-zinc-400 dark:text-zinc-600"></i>
-          <p class="mt-1.5">Không có lịch chạy nào trong 48 giờ tới.</p>
+          <p>Không có lịch chạy tự động nào trong 48 giờ tới.</p>
+          <p class="text-xs text-zinc-400">Bạn vẫn có thể bấm <strong>Chạy ngay</strong> bất cứ lúc nào ở trang <a href="/activities" class="underline text-accent-700 dark:text-accent-400">Công việc</a>.</p>
         </div>
       {% endif %}
     </div>
@@ -258,9 +275,12 @@
           {% endfor %}
         </div>
       {% else %}
-        <div class="py-6 text-center text-sm text-zinc-500">
+        <div class="py-6 text-center text-sm text-zinc-500 space-y-1.5">
           <i class="ph ph-check-circle text-2xl text-accent-500"></i>
-          <p class="mt-1.5">Không có lỗi nào trong hôm nay.</p>
+          <p>Không có lỗi nào trong hôm nay.</p>
+          {% if status and status.failure_alert_channel in ('', 'off') %}
+            <p class="text-xs text-zinc-400">Mẹo: Bật <strong>Báo tin khi lịch chạy bị lỗi</strong> trong <a href="/setup" class="underline text-accent-700 dark:text-accent-400">Cài đặt</a> để nhận thông báo qua Telegram/Email/Màn hình.</p>
+          {% endif %}
         </div>
       {% endif %}
     </div>
@@ -293,7 +313,7 @@
                   <div class="text-xs text-zinc-500">{{ r.profile }}</div>
                 </td>
                 <td class="font-mono text-[13px] px-3 py-3">{{ r.at }}</td>
-                <td class="font-mono text-xs text-zinc-600 dark:text-zinc-400 px-3 py-3 max-w-[200px] truncate">{{ r.tools }}</td>
+                <td class="text-xs text-zinc-700 dark:text-zinc-300 px-3 py-3 max-w-[230px] truncate" title="{{ r.tools }}">{{ r.tools_friendly }}</td>
                 <td class="font-mono text-[13px] px-3 py-3 text-right">{{ r.dur }}</td>
                 <td class="font-mono text-[13px] px-3 py-3 text-right">{{ r.tok }}</td>
                 <td class="px-5 py-3">
@@ -327,9 +347,16 @@
         </table>
       </div>
     {% else %}
-      <div class="p-10 text-center">
+      <div class="p-10 text-center space-y-2">
         <i class="ph ph-waveform text-3xl text-zinc-400 dark:text-zinc-600"></i>
-        <p class="mt-2 text-sm text-zinc-500">Chưa có lịch sử chạy nào. Kết quả sẽ hiển thị tại đây ngay khi công việc đầu tiên chạy.</p>
+        <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Chưa có lịch sử chạy nào.</p>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">
+          {% if total_activities and total_activities > 0 %}
+            Bạn đã tạo {{ total_activities }} công việc — hãy vào trang <a href="/activities" class="underline text-accent-700 dark:text-accent-400 font-medium">Công việc</a> và bấm <strong>▶ Chạy ngay</strong> để xem kết quả đầu tiên!
+          {% else %}
+            Bạn có thể bấm <strong>Chạy thử xem trước</strong> ngay trong cửa sổ tạo công việc để kiểm tra kết quả trước khi lưu.
+          {% endif %}
+        </p>
       </div>
     {% endif %}
   </section>

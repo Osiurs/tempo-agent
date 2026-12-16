@@ -48,6 +48,23 @@ def _current_system_prompt() -> str:
     return SYSTEM_PROMPT + time_line
 
 
+MAX_CHAIN_DEPTH = 3
+
+
+def _extract_chain_target(activity: dict) -> int | None:
+    conds = activity.get("conditions")
+    if not isinstance(conds, dict):
+        return None
+    raw = conds.get("on_success_activity_id")
+    if raw in (None, "", 0, "0"):
+        return None
+    try:
+        target = int(raw)
+        return target if target > 0 and target != activity.get("id") else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def run_activity(activity_id: int, extra_context: dict | None = None) -> dict:
     """Execute a single activity end-to-end. Returns result dict."""
     activity = db.get_activity(activity_id)
@@ -56,19 +73,47 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
     if not activity["enabled"]:
         return {"status": "skipped", "reason": "Activity đang tắt"}
 
-    execution_id = db.create_execution(activity_id, input_data=extra_context)
+    # Clean internal chain tracking metadata before exposing prompt context
+    ctx = dict(extra_context) if isinstance(extra_context, dict) else {}
+    chain_depth = int(ctx.pop("_chain_depth", 0) or 0)
+    raw_visited = ctx.pop("_chain_visited", None) or []
+    visited = [int(x) for x in raw_visited if str(x).isdigit()]
+    prompt_context = ctx if ctx else None
+
+    execution_id = db.create_execution(activity_id, input_data=prompt_context)
     logger.info("Running activity #%s '%s' (exec #%s)", activity_id, activity["name"], execution_id)
 
     try:
         result = await asyncio.wait_for(
-            _agent_loop(activity, execution_id, extra_context),
+            _agent_loop(activity, execution_id, prompt_context),
             timeout=activity["timeout_seconds"] or config.default_timeout,
         )
         db.finish_execution(
             execution_id, "success",
             output=result["output"], tokens_used=result["tokens"],
         )
-        return {"status": "success", "execution_id": execution_id, **result}
+        out_payload: dict[str, Any] = {"status": "success", "execution_id": execution_id, **result}
+
+        # Optional Activity Chaining: run follow-up activity on success (bounded depth & cycle-safe)
+        next_id = _extract_chain_target(activity)
+        if next_id and chain_depth < MAX_CHAIN_DEPTH and next_id not in visited and next_id != activity_id:
+            next_act = db.get_activity(next_id)
+            if next_act and next_act.get("enabled"):
+                chain_ctx = {
+                    "chained_from_id": activity_id,
+                    "chained_from_name": activity["name"],
+                    "previous_output": str(result.get("output") or "")[:2000],
+                    "_chain_depth": chain_depth + 1,
+                    "_chain_visited": [*visited, activity_id],
+                }
+                chained_res = await run_activity(next_id, extra_context=chain_ctx)
+                out_payload["chained"] = {
+                    "activity_id": next_id,
+                    "name": next_act["name"],
+                    "status": chained_res.get("status"),
+                    "execution_id": chained_res.get("execution_id"),
+                }
+        return out_payload
     except asyncio.TimeoutError:
         timeout_val = activity["timeout_seconds"] or config.default_timeout
         user_msg = f"Tác vụ bị dừng vì chạy quá thời gian cho phép ({timeout_val} giây)."
@@ -81,16 +126,75 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         )
         db.finish_execution(execution_id, "timeout", error=err)
         logger.warning("Activity #%s timed out", activity_id)
+        from agent.alerts import send_failure_alert
+        await send_failure_alert(activity_id, activity["name"], "timeout", user_msg)
         return {"status": "timeout", "execution_id": execution_id, "error": user_msg}
     except Exception as exc:  # noqa: BLE001
         translated = translate_llm_error(exc)
         err = json.dumps(translated.to_dict(), ensure_ascii=False)
         db.finish_execution(execution_id, "failed", error=err)
         logger.exception("Activity #%s failed: %s", activity_id, translated.raw)
+        from agent.alerts import send_failure_alert
+        await send_failure_alert(activity_id, activity["name"], "failed", translated.user_message)
         return {
             "status": "failed",
             "execution_id": execution_id,
             "error": translated.user_message,
+        }
+
+
+async def dry_run_activity(
+    prompt: str,
+    tools: list[str] | None = None,
+    name: str = "Chạy thử xem trước",
+    timeout_seconds: int = 60,
+) -> dict:
+    """Preview an activity draft in-memory without writing rows to activities/executions (TB3)."""
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        return {"ok": False, "status": "failed", "error": "Vui lòng nhập yêu cầu cho AI trước khi chạy thử.", "actions": []}
+
+    safe_timeout = max(5, min(int(timeout_seconds or 60), 120))
+    recorded_actions: list[dict] = []
+    draft_activity = {
+        "id": 0,
+        "name": name or "Chạy thử xem trước",
+        "prompt": clean_prompt,
+        "tools": list(tools or []),
+        "max_retries": 1,
+    }
+    t0 = time.monotonic()
+    try:
+        result = await asyncio.wait_for(
+            _agent_loop(draft_activity, execution_id=None, extra_context=None, action_sink=recorded_actions),
+            timeout=safe_timeout,
+        )
+        return {
+            "ok": True,
+            "status": "success",
+            "output": result["output"],
+            "tokens": result["tokens"],
+            "steps": result["steps"],
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "actions": recorded_actions,
+        }
+    except asyncio.TimeoutError:
+        return {
+            "ok": False,
+            "status": "timeout",
+            "error": f"Chạy thử vượt quá thời gian chờ ({safe_timeout} giây).",
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "actions": recorded_actions,
+        }
+    except Exception as exc:  # noqa: BLE001
+        translated = translate_llm_error(exc)
+        return {
+            "ok": False,
+            "status": "failed",
+            "error": translated.user_message,
+            "raw_error": translated.raw,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+            "actions": recorded_actions,
         }
 
 
@@ -118,7 +222,12 @@ def _migrate_legacy_mcp_names(names: list[str]) -> list[str]:
     return result
 
 
-async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | None) -> dict:
+async def _agent_loop(
+    activity: dict,
+    execution_id: int | None,
+    extra_context: dict | None,
+    action_sink: list[dict] | None = None,
+) -> dict:
     tool_names = _migrate_legacy_mcp_names(activity["tools"] or [])
     schemas = tool_registry.get_schemas(tool_names) if tool_names else None
 
@@ -168,7 +277,16 @@ async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | N
                 logger.warning("Tool %s failed: %s", tc["name"], exc)
             duration_ms = int((time.monotonic() - start) * 1000)
 
-            db.log_action(execution_id, tc["name"], tc["arguments"], result, duration_ms)
+            if execution_id is not None:
+                db.log_action(execution_id, tc["name"], tc["arguments"], result, duration_ms)
+            if action_sink is not None:
+                action_sink.append({
+                    "tool_name": tc["name"],
+                    "tool_label": tool_registry.friendly_tool_label(tc["name"]),
+                    "arguments": tc["arguments"],
+                    "duration_ms": duration_ms,
+                    "ok": not (isinstance(result, dict) and result.get("ok") is False),
+                })
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],

@@ -51,6 +51,7 @@ class ActivityCreate(BaseModel):
 
 
 class ActivityUpdate(BaseModel):
+    profile_id: int | None = None
     name: str | None = None
     description: str | None = None
     trigger_type: Literal["schedule", "event", "manual"] | None = None
