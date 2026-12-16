@@ -12,6 +12,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import time
+from collections import deque
+from threading import Lock
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
@@ -24,6 +27,46 @@ from core.connectors import get_secret_key_bytes
 COOKIE_NAME = "tempo_session"
 _PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
 _PUBLIC_EXACT = {"/login", "/logout", "/api/healthz", "/sw.js", "/manifest.json", "/favicon.ico"}
+
+# --- In-memory login rate limiter (per client IP, sliding window) ---------
+# Protects /login from brute-force without pulling in slowapi or redis.
+_LOGIN_RATE_LIMIT = 5          # max failed attempts
+_LOGIN_RATE_WINDOW = 60.0      # within this many seconds
+_login_attempts: dict[str, deque[float]] = {}
+_login_attempts_lock = Lock()
+
+
+def _client_ip(request: Request) -> str:
+    # Trust first X-Forwarded-For hop when behind ngrok / nginx / caddy.
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else "unknown"
+
+
+def _login_check_rate_limit(ip: str) -> tuple[bool, float]:
+    """Return (allowed, seconds_until_retry). Does NOT record this attempt."""
+    now = time.monotonic()
+    with _login_attempts_lock:
+        hits = _login_attempts.get(ip)
+        if hits is None:
+            return True, 0.0
+        while hits and (now - hits[0]) > _LOGIN_RATE_WINDOW:
+            hits.popleft()
+        if len(hits) >= _LOGIN_RATE_LIMIT:
+            retry_in = _LOGIN_RATE_WINDOW - (now - hits[0])
+            return False, max(1.0, retry_in)
+        return True, 0.0
+
+
+def _login_record_failure(ip: str) -> None:
+    with _login_attempts_lock:
+        _login_attempts.setdefault(ip, deque()).append(time.monotonic())
+
+
+def _login_reset(ip: str) -> None:
+    with _login_attempts_lock:
+        _login_attempts.pop(ip, None)
 
 
 def make_session_token(password: str) -> str:
@@ -164,8 +207,21 @@ async def login_submit(request: Request):
     next_raw = parsed.get("next", ["/"])[0] or "/"
     safe_next = next_raw if next_raw.startswith("/") and not next_raw.startswith("//") else "/"
 
+    ip = _client_ip(request)
+    allowed, retry_in = _login_check_rate_limit(ip)
+    if not allowed:
+        return HTMLResponse(
+            _render_login_html(
+                error=f"Quá nhiều lần thử sai. Vui lòng đợi {int(retry_in)}s rồi thử lại.",
+                next_url=safe_next,
+            ),
+            status_code=429,
+            headers={"Retry-After": str(int(retry_in))},
+        )
+
     expected = (config.app_password or "").strip()
     if not expected or hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+        _login_reset(ip)
         resp = RedirectResponse(url=safe_next, status_code=303)
         if expected:
             resp.set_cookie(
@@ -176,6 +232,7 @@ async def login_submit(request: Request):
                 max_age=30 * 86400,
             )
         return resp
+    _login_record_failure(ip)
     return HTMLResponse(_render_login_html(error="Mật khẩu chưa đúng, vui lòng thử lại.", next_url=safe_next), status_code=401)
 
 

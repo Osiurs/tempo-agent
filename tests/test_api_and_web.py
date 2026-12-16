@@ -12,6 +12,15 @@ from core import db
 from core.config import config
 
 
+@pytest.fixture(autouse=True)
+def _reset_login_rate_limit():
+    """Ensure login rate-limit state does not leak between tests."""
+    from api import auth
+    auth._login_attempts.clear()
+    yield
+    auth._login_attempts.clear()
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     db_path = tmp_path / "storage" / "tempo.db"
@@ -39,6 +48,79 @@ def test_security_headers_present_on_every_response(client):
         assert "content-security-policy" in r.headers
         assert "default-src 'self'" in r.headers["content-security-policy"]
         assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_csp_connect_src_restricted_to_self_only(client):
+    """connect-src must not allow arbitrary ws:/wss: hosts — MCP uses same-origin /ws/mcp."""
+    csp = client.get("/").headers.get("content-security-policy", "")
+    assert "connect-src 'self'" in csp
+    assert "connect-src 'self' ws" not in csp  # no dangling ws:/wss: hosts
+
+
+def test_login_rate_limit_locks_after_repeated_wrong_passwords(tmp_path, monkeypatch):
+    from api import auth
+    from api.main import app
+    from core.config import config
+
+    # Fresh in-memory state so previous tests don't bleed in
+    auth._login_attempts.clear()
+    db_path = tmp_path / "storage" / "tempo.db"
+    monkeypatch.setattr(config, "database_path", str(db_path))
+    monkeypatch.setattr(config, "app_password", "right-answer")
+    monkeypatch.setattr(config, "fernet_key", "")
+    db.init_db()
+
+    with TestClient(app) as c:
+        # 5 failed attempts should each return 401
+        for _ in range(5):
+            r = c.post("/login",
+                       content="password=wrong&next=/",
+                       headers={"Content-Type": "application/x-www-form-urlencoded"},
+                       follow_redirects=False)
+            assert r.status_code == 401
+
+        # 6th attempt — even with CORRECT password — must be blocked by rate limiter
+        r6 = c.post("/login",
+                    content="password=right-answer&next=/",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    follow_redirects=False)
+        assert r6.status_code == 429
+        assert "Retry-After" in r6.headers
+        assert "Quá nhiều lần thử sai" in r6.text
+
+
+def test_login_rate_limit_resets_after_successful_login(tmp_path, monkeypatch):
+    from api import auth
+    from api.main import app
+    from core.config import config
+
+    auth._login_attempts.clear()
+    db_path = tmp_path / "storage" / "tempo.db"
+    monkeypatch.setattr(config, "database_path", str(db_path))
+    monkeypatch.setattr(config, "app_password", "right-answer")
+    monkeypatch.setattr(config, "fernet_key", "")
+    db.init_db()
+
+    with TestClient(app) as c:
+        # 3 failures
+        for _ in range(3):
+            c.post("/login", content="password=wrong",
+                   headers={"Content-Type": "application/x-www-form-urlencoded"},
+                   follow_redirects=False)
+
+        # Success resets the counter
+        ok = c.post("/login", content="password=right-answer",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    follow_redirects=False)
+        assert ok.status_code == 303
+
+        # Now 5 more fresh failures should all be 401 (not blocked)
+        anon = TestClient(app)
+        for _ in range(5):
+            r = anon.post("/login", content="password=wrong",
+                          headers={"Content-Type": "application/x-www-form-urlencoded"},
+                          follow_redirects=False)
+            assert r.status_code == 401
 
 
 def test_hsts_only_on_https_requests(client):
