@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import socket
 
 import httpx
 import pytest
 
-from agent.errors import LLMError, STATUS_MESSAGES, translate_llm_error
+from agent.errors import LLMError, STATUS_MESSAGES, translate_http_status, translate_llm_error
 from api.web import _parse_error
+from tools.connectors.testing import _normalize_failure
 
 
 def _make_status_error(status: int, body: str = "", url: str = "https://example.com/v1") -> httpx.HTTPStatusError:
@@ -88,3 +90,70 @@ def test_parse_error_malformed_json_falls_back_to_raw():
     parsed = _parse_error(stored)
     assert parsed["user"] == stored
     assert parsed["raw"] == stored
+
+
+# ---- bare-socket and OS-level errors (the "Test kết nối" path) ----
+
+
+def test_translate_dns_failure():
+    """A mistyped host surfaces as socket.gaierror from IMAP/SMTP/notification tests."""
+    # The real gaierror from `getaddrinfo` has errno=-2 on Linux. Construct the same.
+    exc = socket.gaierror(-2, "Name or service not known")
+    err = translate_llm_error(exc)
+    assert "tên miền" in err.user_message.lower() or "host" in err.user_message.lower()
+    assert "gaierror" in err.raw
+    assert "-2" in err.raw or "Name or service not known" in err.raw
+
+
+def test_translate_connection_refused():
+    err = translate_llm_error(ConnectionRefusedError("refused"))
+    assert "từ chối" in err.user_message.lower() or "refused" in err.user_message.lower()
+
+
+def test_translate_os_error_fallback():
+    """Generic OSError (unknown errno) still gets a sensible message."""
+    err = translate_llm_error(OSError(99, "cannot assign requested address"))
+    assert "mạng" in err.user_message.lower() or "lỗi" in err.user_message.lower()
+
+
+# ---- translate_http_status ----
+
+
+@pytest.mark.parametrize("status,body", [
+    (401, '{"error":"Invalid key"}'),
+    (429, "Rate limited"),
+    (503, "Service unavailable"),
+])
+def test_translate_http_status(status, body):
+    err = translate_http_status(status, body=body, url="https://example.com/v1")
+    assert err.status == status
+    assert err.user_message == STATUS_MESSAGES[status]
+    assert f"HTTP {status}" in err.raw
+    assert body in err.raw
+
+
+# ---- connectors.testing._normalize_failure ----
+
+
+def test_normalize_success_passes_through():
+    original = {"ok": True, "info": "mailbox has 42 messages"}
+    assert _normalize_failure(original) is original
+
+
+def test_normalize_http_status_translates_to_friendly():
+    """Connector returns raw body + status — the dispatcher must translate."""
+    raw = {"ok": False, "status": 401, "error": '{"message":"bad token"}'}
+    out = _normalize_failure(raw)
+    assert out["ok"] is False
+    assert out["status"] == 401
+    assert out["error"] == STATUS_MESSAGES[401]
+    assert "HTTP 401" in out["raw"]
+    assert "bad token" in out["raw"]
+
+
+def test_normalize_application_error_kept_but_raw_mirrored():
+    """Connector-level errors like 'Thiếu chat_id' are already user-friendly — keep them."""
+    raw = {"ok": False, "error": "Thiếu chat_id"}
+    out = _normalize_failure(raw)
+    assert out["error"] == "Thiếu chat_id"
+    assert out["raw"] == "Thiếu chat_id"

@@ -167,7 +167,7 @@ def api_save_settings(data: _SettingsUpdate):
 @app.post("/api/settings/test")
 async def api_settings_test(data: _SettingsUpdate):
     """Ping the LLM endpoint with the proposed (or current) config."""
-    from agent.llm import LLMClient, _post_with_retry
+    from agent.errors import translate_http_status, translate_llm_error
     from core.config import config as _cfg
     payload = data.model_dump(exclude_none=True)
     base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).rstrip("/")
@@ -175,7 +175,7 @@ async def api_settings_test(data: _SettingsUpdate):
     model = payload.get("LLM_MODEL") or _cfg.llm_model
     provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).lower()
     if not key:
-        return {"ok": False, "error": "Thiếu API key"}
+        return {"ok": False, "error": "Thiếu API key — nhập key rồi thử lại.", "raw": "Missing LLM_API_KEY"}
     try:
         if provider == "anthropic":
             url = f"{base}/v1/messages"
@@ -193,9 +193,11 @@ async def api_settings_test(data: _SettingsUpdate):
             r = await c.post(url, headers=headers, json=body)
         if r.status_code == 200:
             return {"ok": True, "model": model, "status": 200}
-        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+        err = translate_http_status(r.status_code, body=r.text, url=url)
+        return {"ok": False, "status": r.status_code, "error": err.user_message, "raw": err.raw}
+    except Exception as e:  # noqa: BLE001
+        err = translate_llm_error(e)
+        return {"ok": False, "error": err.user_message, "raw": err.raw, "status": err.status}
 
 
 # ========== Activity templates ==========

@@ -23,15 +23,13 @@ def telegram_send(creds: dict, text: str, chat_id: str | None = None,
 
 
 def test_telegram(creds: dict) -> dict:
+    # Exceptions bubble up — the dispatcher translates them into friendly messages.
     token = creds["bot_token"]
-    try:
-        r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
-        if r.status_code == 200:
-            me = r.json().get("result", {})
-            return {"ok": True, "info": f"@{me.get('username')} ({me.get('first_name')})"}
-        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
+    if r.status_code == 200:
+        me = r.json().get("result", {})
+        return {"ok": True, "info": f"@{me.get('username')} ({me.get('first_name')})"}
+    return {"ok": False, "status": r.status_code, "error": r.text[:300]}
 
 
 # ---------- Discord webhook ----------
@@ -48,15 +46,13 @@ def discord_send(creds: dict, content: str, username: str | None = None) -> dict
 
 
 def test_discord(creds: dict) -> dict:
-    # Discord webhooks accept GET to return their config
-    try:
-        r = httpx.get(creds["webhook_url"], timeout=15)
-        if r.status_code == 200:
-            info = r.json()
-            return {"ok": True, "info": f"webhook: {info.get('name','?')} in #{info.get('channel_id','?')}"}
-        return {"ok": False, "status": r.status_code}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    # Discord webhooks accept GET to return their config.
+    # Exceptions bubble up so the dispatcher can translate them.
+    r = httpx.get(creds["webhook_url"], timeout=15)
+    if r.status_code == 200:
+        info = r.json()
+        return {"ok": True, "info": f"webhook: {info.get('name','?')} in #{info.get('channel_id','?')}"}
+    return {"ok": False, "status": r.status_code, "error": r.text[:300]}
 
 
 # ---------- Slack webhook ----------
@@ -70,11 +66,9 @@ def slack_send(creds: dict, text: str) -> dict:
 
 def test_slack(creds: dict) -> dict:
     # Only a real POST tells us if the webhook is live; we send a tiny ping.
-    try:
-        r = httpx.post(creds["webhook_url"],
-                       json={"text": "Tempo connection test"}, timeout=15)
-        if r.status_code == 200 and r.text.strip() == "ok":
-            return {"ok": True, "info": "Đã gửi 'Tempo connection test' vào channel"}
-        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    # Exceptions bubble up so the dispatcher can translate them.
+    r = httpx.post(creds["webhook_url"],
+                   json={"text": "Tempo connection test"}, timeout=15)
+    if r.status_code == 200 and r.text.strip() == "ok":
+        return {"ok": True, "info": "Đã gửi 'Tempo connection test' vào channel"}
+    return {"ok": False, "status": r.status_code, "error": r.text[:300]}

@@ -74,11 +74,9 @@ def github_read_file(creds: dict, path: str, repo: str | None = None,
 
 
 def test_github(creds: dict) -> dict:
-    try:
-        r = httpx.get("https://api.github.com/user", headers=_headers(creds), timeout=15)
-        if r.status_code == 200:
-            u = r.json()
-            return {"ok": True, "info": f"@{u.get('login')} ({u.get('name') or ''})"}
-        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    # Exceptions bubble up so the dispatcher can translate them.
+    r = httpx.get("https://api.github.com/user", headers=_headers(creds), timeout=15)
+    if r.status_code == 200:
+        u = r.json()
+        return {"ok": True, "info": f"@{u.get('login')} ({u.get('name') or ''})"}
+    return {"ok": False, "status": r.status_code, "error": r.text[:300]}

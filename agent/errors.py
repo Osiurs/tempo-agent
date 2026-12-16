@@ -5,6 +5,7 @@ only the UI gets the short user-facing sentence.
 """
 from __future__ import annotations
 
+import socket
 from typing import Optional
 
 import httpx
@@ -61,13 +62,40 @@ def translate_llm_error(exc: Exception) -> LLMError:
 
     if isinstance(exc, httpx.NetworkError):
         return LLMError(
-            "Không kết nối được với dịch vụ AI — kiểm tra mạng hoặc API base URL trong Cài đặt.",
-            f"httpx.NetworkError: {exc}",
+            "Không kết nối được tới máy chủ AI — kiểm tra lại API Base URL trong Cài đặt.",
+            f"{type(exc).__name__}: {exc}",
+        )
+
+    # DNS lookup failure outside of httpx (bare socket call), e.g. an IMAP test
+    # against a mistyped hostname. getaddrinfo's EAI_NONAME is -2 on Linux.
+    if isinstance(exc, socket.gaierror):
+        return LLMError(
+            "Không phân giải được tên miền máy chủ — kiểm tra lại địa chỉ (host) trong Cài đặt.",
+            f"socket.gaierror: {exc}",
+        )
+
+    # TCP refused / network unreachable from a bare socket call (connectors).
+    if isinstance(exc, (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError)):
+        return LLMError(
+            "Máy chủ từ chối kết nối — kiểm tra lại host/port hoặc tường lửa.",
+            f"{type(exc).__name__}: {exc}",
+        )
+    if isinstance(exc, TimeoutError):
+        return LLMError(
+            "Kết nối tới máy chủ bị quá giờ.",
+            f"TimeoutError: {exc}",
         )
 
     if isinstance(exc, httpx.HTTPError):
         return LLMError(
             "Có lỗi khi gọi dịch vụ AI, thử lại sau.",
+            f"{type(exc).__name__}: {exc}",
+        )
+
+    # Catches OSError and friends (errno-based socket errors not covered above).
+    if isinstance(exc, OSError):
+        return LLMError(
+            "Lỗi mạng khi kết nối tới máy chủ — kiểm tra lại cấu hình hoặc thử lại sau.",
             f"{type(exc).__name__}: {exc}",
         )
 
@@ -77,3 +105,14 @@ def translate_llm_error(exc: Exception) -> LLMError:
         "Có lỗi khi chạy activity, thử lại hoặc xem chi tiết kỹ thuật.",
         f"{type(exc).__name__}: {exc}",
     )
+
+
+def translate_http_status(status: int, body: str = "", url: str = "") -> LLMError:
+    """Translate a non-200 HTTP response from a test-connection endpoint.
+
+    Used when we have a response in hand (so no HTTPStatusError was raised) but
+    still want to show the user a friendly sentence.
+    """
+    user = STATUS_MESSAGES.get(status, f"Máy chủ trả về lỗi {status}.")
+    raw = f"HTTP {status}" + (f" from {url}" if url else "") + (f"\n{body[:500]}" if body else "")
+    return LLMError(user, raw, status=status)

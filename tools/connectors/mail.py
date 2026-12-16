@@ -197,30 +197,26 @@ def smtp_send_mail(creds: dict, to: str, subject: str, body: str,
 # ---------- Test ----------
 
 def test_imap(creds: dict) -> dict:
-    try:
-        m = _connect_imap(creds)
-        m.select("INBOX", readonly=True)
-        typ, data = m.status("INBOX", "(MESSAGES)")
-        m.logout()
-        return {"ok": True, "info": (data[0].decode() if data else "")}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    # Let exceptions bubble up so tools.connectors.testing.test() can translate
+    # socket errors / auth failures into friendly Vietnamese messages.
+    m = _connect_imap(creds)
+    m.select("INBOX", readonly=True)
+    _typ, data = m.status("INBOX", "(MESSAGES)")
+    m.logout()
+    return {"ok": True, "info": (data[0].decode() if data else "")}
 
 
 def test_smtp(creds: dict) -> dict:
-    try:
-        host = creds.get("host", "smtp.gmail.com")
-        port = int(creds.get("port", 587))
-        if port == 465:
-            ctx = ssl.create_default_context()
-            with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as s:
-                s.login(creds["username"], creds["password"])
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as s:
-                s.ehlo()
-                s.starttls(context=ssl.create_default_context())
-                s.ehlo()
-                s.login(creds["username"], creds["password"])
-        return {"ok": True, "info": f"{host}:{port} login OK"}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    host = creds.get("host", "smtp.gmail.com")
+    port = int(creds.get("port", 587))
+    if port == 465:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as s:
+            s.login(creds["username"], creds["password"])
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as s:
+            s.ehlo()
+            s.starttls(context=ssl.create_default_context())
+            s.ehlo()
+            s.login(creds["username"], creds["password"])
+    return {"ok": True, "info": f"{host}:{port} login OK"}
