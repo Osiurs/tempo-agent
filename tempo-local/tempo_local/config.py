@@ -36,13 +36,13 @@ allow:
   write_paths:
     - "~/Downloads/tempo-out"
 
-  # Commands shell_run may invoke. Matched as a prefix on the command string
-  # after shlex.split joining — use "*" to allow anything (dangerous).
+  # Commands shell_run may invoke. Matched by executable/subcommand tokens
+  # (executed directly without /bin/sh, so ; && | chaining is blocked).
+  # Use "*" to allow any executable (dangerous).
   shell_allow:
     - "git "
     - "ls "
     - "cat "
-    - "python3 "
   shell_timeout: 60
 
   # Desktop notifications (toast on your machine).

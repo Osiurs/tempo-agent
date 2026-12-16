@@ -23,12 +23,38 @@ from agent.tools import tool
 )
 def rss_fetch(url: str, limit: int = 10) -> dict:
     import feedparser  # lazy import
-    feed = feedparser.parse(url, agent="Tempo-Agent/0.2 (+https://github.com/Osiurs/tempo-agent)")
+    import httpx
+
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return {"ok": False, "error": "Địa chỉ RSS phải bắt đầu bằng http:// hoặc https://"}
+
+    max_bytes = 2 * 1024 * 1024  # 2 MB cap to protect low-RAM machines
+    headers = {"User-Agent": "Tempo-Agent/0.2 (+https://github.com/Osiurs/tempo-agent)"}
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        with httpx.stream("GET", clean_url, headers=headers, timeout=15.0, follow_redirects=True) as resp:
+            if resp.status_code >= 400:
+                return {"ok": False, "status": resp.status_code, "error": f"Máy chủ RSS trả về lỗi HTTP {resp.status_code}"}
+            for chunk in resp.iter_bytes():
+                chunks.append(chunk)
+                total += len(chunk)
+                if total >= max_bytes:
+                    break
+        raw_xml = b"".join(chunks)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"Không tải được RSS feed: {exc}"}
+
+    feed = feedparser.parse(raw_xml)
     if feed.bozo and not feed.entries:
-        return {"ok": False,
-                "error": f"Không parse được feed: {getattr(feed.bozo_exception, 'getMessage', lambda: str(feed.bozo_exception))()}"}
+        return {
+            "ok": False,
+            "error": f"Không đọc được định dạng RSS/Atom: {getattr(feed.bozo_exception, 'getMessage', lambda: str(feed.bozo_exception))()}",
+        }
+    safe_limit = max(1, min(int(limit or 10), 50))
     entries = []
-    for e in feed.entries[:limit]:
+    for e in feed.entries[:safe_limit]:
         entries.append({
             "title": getattr(e, "title", ""),
             "link": getattr(e, "link", ""),

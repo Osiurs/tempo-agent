@@ -1,12 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Setup · Tempo{% endblock %}
+{% block title %}Cài đặt · Tempo{% endblock %}
 
 {% block content %}
 <section class="max-w-3xl mx-auto"
          x-data="{
             saving: false, testing: false,
             testResult: null,
+            hasPassword: {{ 'true' if cfg.HAS_APP_PASSWORD else 'false' }},
+            clearPassword: false,
             form: {
               LLM_PROVIDER: '{{ cfg.LLM_PROVIDER }}',
               LLM_API_BASE: '{{ cfg.LLM_API_BASE }}',
@@ -14,21 +16,26 @@
               LLM_MODEL: '{{ cfg.LLM_MODEL }}',
               LLM_MAX_TOKENS: '{{ cfg.LLM_MAX_TOKENS }}',
               LLM_TEMPERATURE: '{{ cfg.LLM_TEMPERATURE }}',
-              TIMEZONE: '{{ cfg.TIMEZONE }}'
+              TIMEZONE: '{{ cfg.TIMEZONE }}',
+              APP_PASSWORD: ''
             },
-            preset(name) {
-              const p = {
-                wokushop:   {base:'https://llm.wokushop.com/v1',  provider:'openai',    model:'gpt-5.6-sol'},
-                openai:     {base:'https://api.openai.com/v1',    provider:'openai',    model:'gpt-4o-mini'},
-                anthropic:  {base:'https://api.anthropic.com',    provider:'anthropic', model:'claude-sonnet-4-5'},
-                openrouter: {base:'https://openrouter.ai/api/v1', provider:'openai',    model:'openai/gpt-4o-mini'},
-                groq:       {base:'https://api.groq.com/openai/v1',provider:'openai',   model:'llama-3.3-70b-versatile'},
-                ollama:     {base:'http://localhost:11434/v1',    provider:'openai',    model:'llama3.2'}
-              }[name];
-              if (!p) return;
+            presets: [
+              { id: 'openai',     label: 'OpenAI (ChatGPT)',      base: 'https://api.openai.com/v1',      provider: 'openai',    model: 'gpt-4o-mini',               hint: 'Phổ biến, ổn định, chi phí rất thấp với gpt-4o-mini.' },
+              { id: 'groq',       label: 'Groq (Nhanh / Có gói free)', base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile',   hint: 'Phản hồi cực nhanh, đăng ký miễn phí tại console.groq.com.' },
+              { id: 'openrouter', label: 'OpenRouter',            base: 'https://openrouter.ai/api/v1',   provider: 'openai',    model: 'openai/gpt-4o-mini',        hint: 'Dùng chung 1 tài khoản cho hàng trăm model AI khác nhau.' },
+              { id: 'anthropic',  label: 'Anthropic (Claude)',    base: 'https://api.anthropic.com',      provider: 'anthropic', model: 'claude-sonnet-4-5',         hint: 'Phù hợp cho tác vụ viết lách và phân tích sâu.' },
+              { id: 'ollama',     label: 'Ollama (Chạy trên máy)', base: 'http://localhost:11434/v1',     provider: 'openai',    model: 'llama3.2',                  hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' }
+            ],
+            selectedHint: '',
+            preset(p) {
               this.form.LLM_API_BASE = p.base;
               this.form.LLM_PROVIDER = p.provider;
               this.form.LLM_MODEL = p.model;
+              this.selectedHint = p.hint;
+            },
+            isLocal() {
+              const b = (this.form.LLM_API_BASE || '').toLowerCase();
+              return b.includes('localhost') || b.includes('127.0.0.1') || b.includes('192.168.');
             },
             async test() {
               this.testing = true; this.testResult = null;
@@ -38,12 +45,16 @@
             },
             async save() {
               this.saving = true;
-              const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(this.form)});
-              const data = await r.json();
+              const payload = { ...this.form, CLEAR_APP_PASSWORD: this.clearPassword };
+              const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+              const data = await r.json().catch(() => ({}));
               this.saving = false;
               if (r.ok) {
-                window.dispatchEvent(new CustomEvent('toast', {detail: `Đã lưu ${data.saved} mục`}));
-                if (!this.form.LLM_API_KEY) this.form.LLM_API_KEY = '';
+                window.dispatchEvent(new CustomEvent('toast', {detail: 'Đã lưu cài đặt thành công!'}));
+                if (this.clearPassword) { this.hasPassword = false; this.clearPassword = false; }
+                else if (this.form.APP_PASSWORD.trim()) { this.hasPassword = true; }
+                this.form.LLM_API_KEY = '';
+                this.form.APP_PASSWORD = '';
               } else {
                 window.dispatchEvent(new CustomEvent('toast', {detail: 'Lưu thất bại'}));
               }
@@ -53,91 +64,98 @@
   <div class="mb-8">
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
       <i class="ph ph-gear"></i>
-      <span>CONFIGURATION</span>
+      <span>CÀI ĐẶT HỆ THỐNG</span>
     </div>
-    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Cấu hình LLM</h1>
+    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Kết nối AI & Bảo mật</h1>
     <p class="mt-2 text-zinc-500 dark:text-zinc-400">
-      Chọn nhà cung cấp, dán API key, kiểm tra kết nối. Thay đổi có hiệu lực ngay (không cần restart).
+      Bấm chọn dịch vụ AI bên dưới, dán mã khoá (API Key) rồi bấm <strong>"Kiểm tra kết nối"</strong>. Mọi thay đổi có hiệu lực ngay lập tức mà không cần khởi động lại.
     </p>
   </div>
 
   <div class="card p-6 md:p-8 space-y-6">
     <!-- Presets -->
     <div>
-      <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Preset nhanh</label>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <template x-for="name in ['wokushop','openai','anthropic','openrouter','groq','ollama']" :key="name">
-          <button type="button" @click="preset(name)"
-                  class="press px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-800
-                         text-sm font-mono hover:border-zinc-900 dark:hover:border-zinc-100 transition-colors"
-                  x-text="name"></button>
+      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">1. Chọn nhanh dịch vụ AI phổ biến</label>
+      <div class="mt-2.5 flex flex-wrap gap-2">
+        <template x-for="p in presets" :key="p.id">
+          <button type="button" @click="preset(p)"
+                  :class="form.LLM_API_BASE === p.base ? 'border-accent-600 bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400 font-medium' : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
+                  class="press px-3.5 py-1.5 rounded-full border text-xs transition-colors"
+                  x-text="p.label"></button>
         </template>
       </div>
+      <p x-show="selectedHint" x-text="selectedHint" class="mt-2 text-xs text-accent-700 dark:text-accent-400"></p>
     </div>
 
     <hr class="border-zinc-200 dark:border-zinc-800">
 
-    <!-- Provider -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <div>
-        <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Provider</label>
-        <select x-model="form.LLM_PROVIDER"
-                class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                       bg-white dark:bg-zinc-900 font-mono text-sm
-                       focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
-          <option value="openai">openai (OpenAI-compatible)</option>
-          <option value="anthropic">anthropic (native)</option>
-        </select>
-      </div>
-
-      <div>
-        <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Timezone</label>
-        <select x-model="form.TIMEZONE"
-                class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                       bg-white dark:bg-zinc-900 font-mono text-sm
-                       focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
-          <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (+7)</option>
-          <option value="UTC">UTC</option>
-          <option value="Asia/Tokyo">Asia/Tokyo (+9)</option>
-          <option value="Asia/Singapore">Asia/Singapore (+8)</option>
-          <option value="Europe/London">Europe/London</option>
-          <option value="America/Los_Angeles">America/Los_Angeles</option>
-        </select>
-      </div>
-    </div>
-
-    <!-- Base URL + Model -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <div>
-        <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">API Base URL</label>
-        <input type="text" x-model="form.LLM_API_BASE"
-               placeholder="https://api.openai.com/v1"
-               class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                      bg-white dark:bg-zinc-900 font-mono text-sm
-                      focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
-      </div>
-
-      <div>
-        <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Model</label>
-        <input type="text" x-model="form.LLM_MODEL"
-               placeholder="gpt-5.6-sol"
-               class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                      bg-white dark:bg-zinc-900 font-mono text-sm
-                      focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
-      </div>
-    </div>
-
     <!-- API Key -->
     <div>
-      <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">API Key</label>
+      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">2. Mã khoá kết nối (API Key)</label>
       <input type="password" x-model="form.LLM_API_KEY"
-             :placeholder="'{{ cfg.LLM_API_KEY_MASKED }}' || 'sk-...'"
-             class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : ('{{ cfg.LLM_API_KEY_MASKED }}' || 'Dán mã bắt đầu bằng sk-... hoặc gsk_...')"
+             class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
                     bg-white dark:bg-zinc-900 font-mono text-sm
                     focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
       <p class="mt-1.5 text-xs text-zinc-500">
-        {% if cfg.LLM_API_KEY_MASKED %}Để trống để giữ key hiện tại.{% else %}Lưu key trong DB nội bộ, không lộ ra UI sau khi lưu.{% endif %}
+        {% if cfg.LLM_API_KEY_MASKED %}
+          Đang lưu sẵn khoá <code class="font-mono">{{ cfg.LLM_API_KEY_MASKED }}</code> — để trống ô này nếu muốn giữ nguyên khoá hiện tại.
+        {% else %}
+          Mã khoá được lưu nội bộ trên máy chủ và tự động ẩn đi sau khi lưu.
+        {% endif %}
       </p>
+    </div>
+
+    <!-- Timezone + Model -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div>
+        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">3. Tên mô hình AI (Model)</label>
+        <input type="text" x-model="form.LLM_MODEL"
+               placeholder="gpt-4o-mini"
+               class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                      bg-white dark:bg-zinc-900 font-mono text-sm
+                      focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+        <p class="mt-1 text-[11px] text-zinc-500">Đã tự động điền khi bạn bấm chọn dịch vụ ở bước 1.</p>
+      </div>
+
+      <div>
+        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">4. Múi giờ hẹn lịch</label>
+        <select x-model="form.TIMEZONE"
+                class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                       bg-white dark:bg-zinc-900 text-sm
+                       focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+          <option value="Asia/Ho_Chi_Minh">Giờ Việt Nam — Hà Nội / TP.HCM (GMT+7)</option>
+          <option value="UTC">Giờ Quốc tế (UTC)</option>
+          <option value="Asia/Tokyo">Tokyo / Nhật Bản (GMT+9)</option>
+          <option value="Asia/Singapore">Singapore (GMT+8)</option>
+          <option value="Europe/London">London / Anh</option>
+          <option value="America/Los_Angeles">Los Angeles / Mỹ</option>
+        </select>
+        <p class="mt-1 text-[11px] text-zinc-500">Tất cả lịch chạy tự động sẽ canh theo múi giờ này.</p>
+      </div>
+    </div>
+
+    <!-- Optional Password Protection -->
+    <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Khoá trang quản trị bằng mật khẩu (Tuỳ chọn)</div>
+          <p class="text-xs text-zinc-500 mt-0.5">Nên đặt mật khẩu nếu bạn đưa Tempo lên mạng Internet hoặc VPS dùng chung.</p>
+        </div>
+        <span x-show="hasPassword && !clearPassword" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400">Đang bật</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="password" x-model="form.APP_PASSWORD" :disabled="clearPassword"
+               :placeholder="hasPassword ? '(Để trống = giữ nguyên mật khẩu cũ)' : 'Nhập mật khẩu mới nếu muốn khoá trang...'"
+               class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800
+                      bg-white dark:bg-zinc-900 text-sm disabled:opacity-50">
+        <template x-if="hasPassword">
+          <label class="inline-flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 cursor-pointer px-2 py-1">
+            <input type="checkbox" x-model="clearPassword" class="accent-rose-600">
+            <span>Gỡ bỏ mật khẩu</span>
+          </label>
+        </template>
+      </div>
     </div>
 
     <!-- Advanced -->
@@ -145,41 +163,55 @@
       <summary class="cursor-pointer text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 select-none">
         <i class="ph ph-caret-right group-open:hidden"></i>
         <i class="ph ph-caret-down hidden group-open:inline"></i>
-        Tuỳ chọn nâng cao
+        Cài đặt kỹ thuật nâng cao (chỉ chỉnh khi dùng máy chủ AI riêng)
       </summary>
       <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Max tokens</label>
-          <input type="number" x-model="form.LLM_MAX_TOKENS" min="64" max="32000"
-                 class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm
-                        focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Chuẩn kết nối (Provider)</label>
+          <select x-model="form.LLM_PROVIDER"
+                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                         bg-white dark:bg-zinc-900 font-mono text-sm">
+            <option value="openai">Chuẩn OpenAI (OpenAI, Groq, OpenRouter, Ollama...)</option>
+            <option value="anthropic">Chuẩn Anthropic gốc (Claude)</option>
+          </select>
         </div>
         <div>
-          <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Temperature</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Địa chỉ máy chủ AI (API Base URL)</label>
+          <input type="text" x-model="form.LLM_API_BASE"
+                 placeholder="https://api.openai.com/v1"
+                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm">
+        </div>
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ dài câu trả lời tối đa (Max tokens)</label>
+          <input type="number" x-model="form.LLM_MAX_TOKENS" min="64" max="32000"
+                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm">
+        </div>
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ sáng tạo (0 = chính xác nhất, 0.7 = tự nhiên)</label>
           <input type="number" x-model="form.LLM_TEMPERATURE" min="0" max="2" step="0.1"
-                 class="mt-2 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm
-                        focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm">
         </div>
       </div>
     </details>
 
     <!-- Test result -->
     <template x-if="testResult">
-      <div class="rounded-lg p-4 border"
+      <div class="rounded-xl p-4 border"
            :class="testResult.ok
              ? 'border-accent-500/40 bg-accent-50 dark:bg-accent-500/5'
              : 'border-red-300 bg-red-50 dark:bg-red-500/5'">
         <div class="flex items-center gap-2 text-sm font-medium">
           <i class="ph text-base" :class="testResult.ok ? 'ph-check-circle text-accent-600' : 'ph-x-circle text-red-500'"></i>
-          <span x-show="testResult.ok" x-text="`Kết nối thành công · model=${testResult.model}`"></span>
+          <span x-show="testResult.ok" x-text="`Kết nối AI thành công (${testResult.model}) — đừng quên bấm Lưu cài đặt!`"></span>
           <span x-show="!testResult.ok" x-text="testResult.error || 'Kết nối thất bại'"></span>
         </div>
         <template x-if="!testResult.ok && testResult.raw && testResult.raw !== testResult.error">
           <details class="mt-2">
             <summary class="text-[11px] font-mono text-red-600/80 dark:text-red-400/80 cursor-pointer hover:text-red-700 dark:hover:text-red-300 select-none">
-              Chi tiết kỹ thuật
+              Xem chi tiết kỹ thuật
             </summary>
             <pre class="mt-1.5 text-[11px] font-mono text-red-700/90 dark:text-red-300/80 bg-red-50/60 dark:bg-red-500/5 p-2.5 rounded-lg whitespace-pre-wrap break-all" x-text="testResult.raw"></pre>
           </details>
@@ -190,21 +222,21 @@
     <!-- Actions -->
     <div class="flex flex-wrap items-center gap-3 pt-2">
       <button type="button" @click="save()" :disabled="saving"
-              class="press inline-flex items-center gap-2 px-5 py-2.5 rounded-lg
-                     bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900
-                     font-medium text-sm disabled:opacity-50">
+              class="press inline-flex items-center gap-2 px-5 py-2.5 rounded-xl
+                     bg-accent-700 hover:bg-accent-600 text-white
+                     font-semibold text-sm disabled:opacity-50 transition-colors">
         <i class="ph ph-floppy-disk" x-show="!saving"></i>
         <i class="ph ph-circle-notch animate-spin" x-show="saving"></i>
-        <span x-text="saving ? 'Đang lưu...' : 'Lưu cấu hình'"></span>
+        <span x-text="saving ? 'Đang lưu...' : 'Lưu cài đặt'"></span>
       </button>
 
       <button type="button" @click="test()" :disabled="testing"
-              class="press inline-flex items-center gap-2 px-5 py-2.5 rounded-lg
-                     border border-zinc-200 dark:border-zinc-800
-                     font-medium text-sm disabled:opacity-50">
+              class="press inline-flex items-center gap-2 px-5 py-2.5 rounded-xl
+                     border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800
+                     font-medium text-sm disabled:opacity-50 transition-colors">
         <i class="ph ph-lightning" x-show="!testing"></i>
         <i class="ph ph-circle-notch animate-spin" x-show="testing"></i>
-        <span x-text="testing ? 'Đang test...' : 'Test kết nối'"></span>
+        <span x-text="testing ? 'Đang kiểm tra...' : 'Kiểm tra kết nối AI'"></span>
       </button>
     </div>
   </div>

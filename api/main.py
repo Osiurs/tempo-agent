@@ -1,18 +1,22 @@
 """FastAPI app — JSON API under /api, web UI at /."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-
-START_TIME = datetime.utcnow()  # Process start — used by UI uptime
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+START_TIME = datetime.now(timezone.utc)  # Process start — used by UI uptime
+
 from agent import tools as tool_registry
+from agent.llm import is_local_endpoint
 from agent.runner import run_activity
 from core import db
+from core.config import config
+from scheduler.engine import _build_trigger, notify_scheduler_reload
 from api.schemas import (
     ActivityCreate, ActivityRead, ActivityUpdate,
     ExecutionRead,
@@ -21,15 +25,23 @@ from api.schemas import (
 
 app = FastAPI(title="Tempo Agent", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+from api.auth import COOKIE_NAME, OptionalAuthMiddleware, make_session_token, router as auth_router  # noqa: E402
+app.add_middleware(OptionalAuthMiddleware)
+
+if config.cors_origins:
+    _origins = [o.strip() for o in config.cors_origins.split(",") if o.strip()]
+    if _origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_origins,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
 ROOT = Path(__file__).resolve().parent.parent
 app.mount("/static", StaticFiles(directory=str(ROOT / "web" / "static")), name="static")
+
+app.include_router(auth_router)
 
 # Web UI (HTML + HTMX partials)
 from api.web import router as web_router  # noqa: E402
@@ -38,6 +50,20 @@ app.include_router(web_router)
 # MCP bridge — WebSocket for paired local machines + REST pairing endpoints.
 from api.mcp import router as mcp_router  # noqa: E402
 app.include_router(mcp_router)
+
+
+def _validate_schedule_trigger(trigger_type: str, trigger_config: dict | None) -> None:
+    if trigger_type != "schedule":
+        return
+    try:
+        trig = _build_trigger(trigger_config or {})
+    except Exception as exc:
+        raise HTTPException(
+            400,
+            f"Lịch chạy (Cron) không hợp lệ — vui lòng kiểm tra lại giờ, phút hoặc các ngày trong tuần. ({exc})",
+        )
+    if trig is None:
+        raise HTTPException(400, "Thiếu thông tin cấu hình lịch chạy (trigger_config).")
 
 
 # ========== JSON API — /api/* ==========
@@ -49,19 +75,24 @@ def api_list_profiles(enabled_only: bool = False):
 
 @app.post("/api/profiles", response_model=ProfileRead)
 def api_create_profile(data: ProfileCreate):
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(400, "Tên nhóm (Profile) không được để trống.")
     pid = db.create_profile(
-        name=data.name,
+        name=name,
         time_window=data.time_window.model_dump() if data.time_window else None,
         description=data.description,
         enabled=data.enabled,
     )
+    notify_scheduler_reload()
     return db.get_profile(pid)
 
 
 @app.get("/api/profiles/{profile_id}", response_model=ProfileRead)
 def api_get_profile(profile_id: int):
     p = db.get_profile(profile_id)
-    if not p: raise HTTPException(404, "Profile not found")
+    if not p:
+        raise HTTPException(404, "Không tìm thấy Profile.")
     return p
 
 
@@ -71,14 +102,16 @@ def api_update_profile(profile_id: int, data: ProfileUpdate):
     if "time_window" in payload and payload["time_window"] is not None and hasattr(payload["time_window"], "model_dump"):
         payload["time_window"] = payload["time_window"].model_dump()
     if not db.update_profile(profile_id, **payload):
-        raise HTTPException(404, "Profile not found or no changes")
+        raise HTTPException(404, "Không tìm thấy Profile hoặc không có thay đổi.")
+    notify_scheduler_reload()
     return db.get_profile(profile_id)
 
 
 @app.delete("/api/profiles/{profile_id}")
 def api_delete_profile(profile_id: int):
     if not db.delete_profile(profile_id):
-        raise HTTPException(404, "Profile not found")
+        raise HTTPException(404, "Không tìm thấy Profile.")
+    notify_scheduler_reload()
     return {"ok": True}
 
 
@@ -89,34 +122,52 @@ def api_list_activities(profile_id: int | None = None, enabled_only: bool = Fals
 
 @app.post("/api/activities", response_model=ActivityRead)
 def api_create_activity(data: ActivityCreate):
+    if not db.get_profile(data.profile_id):
+        raise HTTPException(404, "Nhóm công việc (Profile) đã chọn không tồn tại.")
+    _validate_schedule_trigger(data.trigger_type, data.trigger_config)
     aid = db.create_activity(**data.model_dump())
+    notify_scheduler_reload()
     return db.get_activity(aid)
 
 
 @app.get("/api/activities/{activity_id}", response_model=ActivityRead)
 def api_get_activity(activity_id: int):
     a = db.get_activity(activity_id)
-    if not a: raise HTTPException(404)
+    if not a:
+        raise HTTPException(404, "Không tìm thấy Activity.")
     return a
 
 
 @app.patch("/api/activities/{activity_id}", response_model=ActivityRead)
 def api_update_activity(activity_id: int, data: ActivityUpdate):
+    existing = db.get_activity(activity_id)
+    if not existing:
+        raise HTTPException(404, "Không tìm thấy Activity.")
     payload = data.model_dump(exclude_unset=True)
+    if "profile_id" in payload and payload["profile_id"] is not None:
+        if not db.get_profile(payload["profile_id"]):
+            raise HTTPException(404, "Nhóm công việc (Profile) đã chọn không tồn tại.")
+    eff_type = payload.get("trigger_type", existing["trigger_type"])
+    eff_cfg = payload.get("trigger_config", existing["trigger_config"])
+    _validate_schedule_trigger(eff_type, eff_cfg)
     if not db.update_activity(activity_id, **payload):
-        raise HTTPException(404)
+        raise HTTPException(404, "Không có thông tin nào thay đổi.")
+    notify_scheduler_reload()
     return db.get_activity(activity_id)
 
 
 @app.delete("/api/activities/{activity_id}")
 def api_delete_activity(activity_id: int):
     if not db.delete_activity(activity_id):
-        raise HTTPException(404)
+        raise HTTPException(404, "Không tìm thấy Activity.")
+    notify_scheduler_reload()
     return {"ok": True}
 
 
 @app.post("/api/activities/{activity_id}/run")
 async def api_run_now(activity_id: int):
+    if not db.get_activity(activity_id):
+        raise HTTPException(404, "Không tìm thấy Activity.")
     tool_registry.load_builtin_tools()
     return await run_activity(activity_id)
 
@@ -152,20 +203,46 @@ class _SettingsUpdate(_BM):
     LLM_MAX_TOKENS: str | None = None
     LLM_TEMPERATURE: str | None = None
     TIMEZONE: str | None = None
+    APP_PASSWORD: str | None = None      # empty string → keep existing unless CLEAR_APP_PASSWORD=True
+    CLEAR_APP_PASSWORD: bool | None = None
 
 
 @app.post("/api/settings")
 def api_save_settings(data: _SettingsUpdate):
     payload = data.model_dump(exclude_none=True)
+    clear_pwd = bool(payload.pop("CLEAR_APP_PASSWORD", False))
     # Treat empty string for the API key as "keep what's already stored".
     if payload.get("LLM_API_KEY", None) == "":
         payload.pop("LLM_API_KEY")
+
+    new_pwd: str | None = None
+    if clear_pwd:
+        payload["APP_PASSWORD"] = ""
+    elif "APP_PASSWORD" in payload:
+        if payload["APP_PASSWORD"] == "":
+            payload.pop("APP_PASSWORD")
+        else:
+            payload["APP_PASSWORD"] = payload["APP_PASSWORD"].strip()
+            new_pwd = payload["APP_PASSWORD"]
+
     if not payload:
         return {"saved": 0}
     db.set_settings(payload)
     from core.config import load_db_overrides
     load_db_overrides()
-    return {"saved": len(payload), "keys": list(payload.keys())}
+
+    resp = JSONResponse({"saved": len(payload), "keys": list(payload.keys())})
+    if clear_pwd:
+        resp.delete_cookie(COOKIE_NAME)
+    elif new_pwd:
+        resp.set_cookie(
+            COOKIE_NAME,
+            make_session_token(new_pwd),
+            httponly=True,
+            samesite="lax",
+            max_age=30 * 86400,
+        )
+    return resp
 
 
 @app.post("/api/settings/test")
@@ -174,22 +251,25 @@ async def api_settings_test(data: _SettingsUpdate):
     from agent.errors import translate_http_status, translate_llm_error
     from core.config import config as _cfg
     payload = data.model_dump(exclude_none=True)
-    base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).rstrip("/")
-    key  = payload.get("LLM_API_KEY") or _cfg.llm_api_key
-    model = payload.get("LLM_MODEL") or _cfg.llm_model
-    provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).lower()
-    if not key:
-        return {"ok": False, "error": "Thiếu API key — nhập key rồi thử lại.", "raw": "Missing LLM_API_KEY"}
+    base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).strip().rstrip("/")
+    key = (payload.get("LLM_API_KEY") or _cfg.llm_api_key).strip()
+    model = (payload.get("LLM_MODEL") or _cfg.llm_model).strip()
+    provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).strip().lower()
+    if not key and not is_local_endpoint(base):
+        return {"ok": False, "error": "Chưa có API Key — vui lòng dán API Key rồi bấm kiểm tra lại.", "raw": "Missing LLM_API_KEY"}
     try:
         if provider == "anthropic":
-            url = f"{base}/v1/messages"
+            anth_base = base[:-3] if base.endswith("/v1") else base
+            url = f"{anth_base}/v1/messages"
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
                        "Content-Type": "application/json"}
             body = {"model": model, "max_tokens": 16,
                     "messages": [{"role": "user", "content": "ping"}]}
         else:
             url = f"{base}/chat/completions"
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+            headers = {"Content-Type": "application/json"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
             body = {"model": model, "max_tokens": 16,
                     "messages": [{"role": "user", "content": "ping"}]}
         import httpx
@@ -208,7 +288,7 @@ async def api_settings_test(data: _SettingsUpdate):
 
 class _FromTemplate(_BM):
     template_id: str
-    profile_id: int
+    profile_id: int | None = None
     name: str | None = None
     enabled: bool = True
 
@@ -218,9 +298,25 @@ def api_activity_from_template(data: _FromTemplate):
     from core.activity_templates import by_id
     tpl = by_id(data.template_id)
     if not tpl:
-        raise HTTPException(404, f"Template {data.template_id} không tồn tại")
+        raise HTTPException(404, f"Mẫu '{data.template_id}' không tồn tại.")
+
+    pid = data.profile_id
+    if pid is None:
+        profiles = db.list_profiles()
+        if profiles:
+            pid = profiles[0]["id"]
+        else:
+            pid = db.create_profile(
+                name="Mặc định",
+                description="Nhóm công việc tự động 24/7",
+                time_window=None,
+                enabled=True,
+            )
+    elif not db.get_profile(pid):
+        raise HTTPException(404, "Nhóm công việc (Profile) không tồn tại.")
+
     aid = db.create_activity(
-        profile_id=data.profile_id,
+        profile_id=pid,
         name=data.name or tpl["name"],
         prompt=tpl["prompt"],
         description=tpl["description"],
@@ -229,6 +325,7 @@ def api_activity_from_template(data: _FromTemplate):
         tools=tpl["tools"],
         enabled=data.enabled,
     )
+    notify_scheduler_reload()
     return db.get_activity(aid)
 
 
@@ -305,8 +402,13 @@ def api_delete_connector(cid: int):
 class _TestIn(_BM):
     type: str
     credentials: dict
+    connector_id: int | None = None
 
 
 @app.post("/api/connectors/test")
 def api_test_connector(data: _TestIn):
-    return _test_connector(data.type, data.credentials)
+    creds = dict(data.credentials or {})
+    if data.connector_id is not None:
+        existing = conn_db.get_credentials(data.connector_id)
+        creds = {**existing, **{k: v for k, v in creds.items() if v not in (None, "")}}
+    return _test_connector(data.type, creds)

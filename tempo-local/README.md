@@ -59,7 +59,6 @@ allow:
     - "git "
     - "ls "
     - "cat "
-    - "python3 "
   shell_timeout: 60
   notify: true
 ```

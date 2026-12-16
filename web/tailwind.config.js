@@ -1,7 +1,7 @@
 /** Tailwind config — mirrors the inline config that used to live in base.html. */
 module.exports = {
   darkMode: 'class',
-  content: ['./templates/**/*.html'],
+  content: ['./templates/**/*.html', '../api/auth.py'],
   theme: {
     extend: {
       fontFamily: {

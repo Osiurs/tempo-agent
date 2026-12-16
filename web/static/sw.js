@@ -1,9 +1,14 @@
-// Service worker - minimal cache-first for static assets, network-first for pages
-const CACHE_NAME = 'tempo-v1';
+// Service worker - cache-first for static assets, network-first for HTML pages
+const CACHE_NAME = 'tempo-v2';
 const STATIC_ASSETS = [
+  '/static/app.tailwind.css',
   '/static/app.css',
   '/static/app.js',
   '/static/manifest.json',
+  '/static/vendor/htmx.min.js',
+  '/static/vendor/alpine.min.js',
+  '/static/vendor/ph-regular.css',
+  '/static/vendor/ph-fill.css',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
 ];
@@ -22,8 +27,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  // Only handle same-origin GETs
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname === '/login' || url.pathname === '/logout') return;
 
   // Cache-first for /static
   if (url.pathname.startsWith('/static/')) {
@@ -39,11 +44,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Network-first for pages; fall back to cached HTML
-  if (e.request.headers.get('accept')?.includes('text/html')) {
+  // Network-first for HTML pages; fall back to cached HTML when offline
+  if (e.request.headers.get('accept')?.includes('text/html') && !e.request.headers.get('hx-request')) {
     e.respondWith(
       fetch(e.request).then(res => {
-        if (res.ok) {
+        if (res.ok && !res.redirected) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
         }

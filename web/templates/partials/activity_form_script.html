@@ -15,8 +15,8 @@
     <!-- Header -->
     <div class="sticky top-0 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
       <div>
-        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'EDITING ACTIVITY' : 'NEW ACTIVITY'"></div>
-        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa activity' : 'Tạo activity mới'"></h2>
+        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'CHỈNH SỬA CÔNG VIỆC' : 'CÔNG VIỆC TỰ ĐỘNG MỚI'"></div>
+        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa công việc' : 'Tạo công việc tự động'"></h2>
       </div>
       <button @click="close()" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
         <i class="ph ph-x text-lg"></i>
@@ -28,7 +28,7 @@
       <!-- Profile + Name row -->
       <div class="grid gap-4 sm:grid-cols-5">
         <div class="sm:col-span-2">
-          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Profile</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Nhóm công việc</label>
           <select x-model.number="form.profile_id" required
                   class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2.5 text-sm
                          focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
@@ -38,8 +38,8 @@
           </select>
         </div>
         <div class="sm:col-span-3">
-          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tên activity</label>
-          <input x-model="form.name" required placeholder="VD: Tóm tắt email hàng ngày"
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Tên công việc</label>
+          <input x-model="form.name" required placeholder="VD: Tóm tắt email buổi sáng"
                  class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm
                         focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
         </div>
@@ -47,18 +47,22 @@
 
       <!-- Prompt -->
       <div>
-        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Prompt gửi cho LLM</label>
-        <textarea x-model="form.prompt" required rows="5"
-                  placeholder="VD: Đọc inbox, tóm tắt các email quan trọng nhất, ghi vào ./storage/daily-summary.txt"
-                  class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm font-mono leading-relaxed
+        <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Việc bạn muốn AI làm (viết bằng tiếng Việt tự nhiên)</label>
+        <textarea x-model="form.prompt" required rows="4"
+                  placeholder="VD: Đọc hộp thư đến, chọn ra 3 email quan trọng nhất và gửi bản tóm tắt ngắn gọn qua Telegram cho tôi."
+                  class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed
                          focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors"></textarea>
       </div>
 
       <!-- Tools -->
       <div>
         <div class="flex items-center justify-between">
-          <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tools</label>
-          <span class="text-[11px] font-mono text-zinc-400" x-text="`${form.tools.length} đã chọn`"></span>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Công cụ AI được phép dùng</label>
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="font-mono text-zinc-400" x-text="`${form.tools.length} đã bật`"></span>
+            <button type="button" @click="form.tools = []" x-show="form.tools.length > 0"
+                    class="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 underline">Bỏ chọn hết</button>
+          </div>
         </div>
         <div class="mt-1.5 max-h-40 overflow-auto border border-zinc-200 dark:border-zinc-800 rounded-xl p-2 space-y-0.5">
           <template x-for="t in availableTools" :key="t.name">
@@ -75,7 +79,7 @@
 
       <!-- Trigger type -->
       <div>
-        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Trigger</label>
+        <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Khi nào công việc này chạy?</label>
         <div class="mt-1.5 grid grid-cols-2 gap-2">
           <button type="button" @click="form.trigger_type = 'manual'"
                   :class="form.trigger_type === 'manual'
@@ -83,7 +87,7 @@
                     : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
                   class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
             <i class="ph ph-hand-pointing"></i>
-            Manual
+            Khi bấm nút
           </button>
           <button type="button" @click="form.trigger_type = 'schedule'"
                   :class="form.trigger_type === 'schedule'
@@ -91,52 +95,51 @@
                     : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
                   class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
             <i class="ph ph-calendar"></i>
-            Schedule
+            Tự động theo lịch
           </button>
         </div>
 
         <div x-show="form.trigger_type === 'schedule'" x-transition class="mt-3 space-y-3 p-4 border border-zinc-200 dark:border-zinc-800 rounded-xl">
-          <!-- Preset dropdown (trực quan — không cần biết cron) -->
           <div>
-            <label class="text-[11px] uppercase tracking-wider font-mono text-zinc-500">Khi nào chạy</label>
+            <label class="text-xs text-zinc-500">Chọn kiểu lặp lại</label>
             <select x-model="schedulePreset" @change="applyPreset()"
-                    class="mt-2 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm
+                    class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm
                            focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
-              <option value="every_min">Mỗi vài phút</option>
-              <option value="every_hour">Mỗi vài giờ</option>
-              <option value="daily">Mỗi ngày (chọn giờ)</option>
-              <option value="weekly">Mỗi tuần (chọn ngày + giờ)</option>
-              <option value="cron">Tuỳ chỉnh (cron expression)</option>
+              <option value="every_min">Lặp lại mỗi vài phút</option>
+              <option value="every_hour">Lặp lại mỗi vài giờ</option>
+              <option value="daily">Mỗi ngày vào một giờ cố định</option>
+              <option value="weekly">Các ngày trong tuần (VD: T2 đến T6)</option>
+              <option value="cron">Tuỳ chỉnh nâng cao (biểu thức Cron)</option>
             </select>
           </div>
 
           <!-- Mỗi N phút -->
           <div x-show="schedulePreset === 'every_min'" class="flex items-center gap-2 text-sm">
-            <span>Mỗi</span>
+            <span>Cứ mỗi</span>
             <select x-model.number="presetMinutes" @change="applyPreset()"
                     class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm">
               <template x-for="n in [1,5,10,15,30]" :key="n">
                 <option :value="n" x-text="n"></option>
               </template>
             </select>
-            <span>phút</span>
+            <span>phút chạy một lần</span>
           </div>
 
           <!-- Mỗi N giờ -->
           <div x-show="schedulePreset === 'every_hour'" class="flex items-center gap-2 text-sm">
-            <span>Mỗi</span>
+            <span>Cứ mỗi</span>
             <select x-model.number="presetHours" @change="applyPreset()"
                     class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm">
               <template x-for="n in [1,2,3,4,6,8,12]" :key="n">
                 <option :value="n" x-text="n"></option>
               </template>
             </select>
-            <span>giờ</span>
+            <span>giờ chạy một lần</span>
           </div>
 
           <!-- Mỗi ngày lúc HH:MM -->
           <div x-show="schedulePreset === 'daily'" class="flex items-center gap-2 text-sm">
-            <span>Mỗi ngày lúc</span>
+            <span>Mỗi ngày vào lúc</span>
             <input type="time" x-model="presetTime" @change="applyPreset()"
                    class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono">
           </div>
@@ -144,7 +147,7 @@
           <!-- Mỗi tuần: ngày + giờ -->
           <div x-show="schedulePreset === 'weekly'" class="space-y-2">
             <div class="flex items-center gap-2 text-sm">
-              <span>Lúc</span>
+              <span>Vào lúc</span>
               <input type="time" x-model="presetTime" @change="applyPreset()"
                      class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono">
             </div>
@@ -167,17 +170,17 @@
                    class="w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono
                           focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
             <p class="text-[11px] text-zinc-500 mt-1.5 font-mono">
-              minute hour day month dow
+              Thứ tự 5 ô: phút · giờ · ngày · tháng · thứ (0=CN, 1=T2 ... 6=T7)
             </p>
           </div>
 
-          <!-- Preview cron thực tế gửi lên backend + dịch sang tiếng Việt -->
+          <!-- Preview dịch sang tiếng Việt -->
           <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-0.5">
-            <div class="text-[11px] font-mono text-zinc-500">
-              Cron: <code class="text-zinc-700 dark:text-zinc-300" x-text="cronStr || '(chưa đặt)'"></code>
+            <div class="text-xs font-medium text-accent-700 dark:text-accent-400"
+                 x-text="cronStr ? ('Sẽ chạy: ' + (window.cronToVi ? window.cronToVi(cronStr) : cronStr)) : ''"></div>
+            <div class="text-[11px] font-mono text-zinc-400">
+              Mã lịch: <code x-text="cronStr || '(chưa đặt)'"></code>
             </div>
-            <div class="text-[11px] text-accent-700 dark:text-accent-400"
-                 x-text="cronStr ? (window.cronToVi ? window.cronToVi(cronStr) : '') : ''"></div>
           </div>
         </div>
       </div>
@@ -185,8 +188,8 @@
       <!-- Enable -->
       <label class="flex items-center justify-between gap-3 cursor-pointer">
         <div>
-          <div class="font-medium text-sm">Enable ngay</div>
-          <div class="text-xs text-zinc-500 mt-0.5">Scheduler sẽ bắt đầu trigger theo cấu hình.</div>
+          <div class="font-medium text-sm">Bật hoạt động ngay</div>
+          <div class="text-xs text-zinc-500 mt-0.5">Nếu tắt, công việc sẽ tạm nghỉ cho đến khi bạn bật lại.</div>
         </div>
         <button type="button" @click="form.enabled = !form.enabled"
                 :class="form.enabled ? 'bg-accent-500' : 'bg-zinc-200 dark:bg-zinc-700'"
@@ -205,7 +208,7 @@
         <button type="submit"
                 class="press flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 text-sm font-medium
                        hover:bg-zinc-800 dark:hover:bg-white transition-colors">
-          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo activity'"></span>
+          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo công việc'"></span>
         </button>
       </div>
     </form>
@@ -214,31 +217,48 @@
 
 <script>
 function activityForm() {
+  const NAMED_DOW = { sun: 7, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+  function parseDowField(dowStr) {
+    if (!dowStr || dowStr === '*' || dowStr.includes('/')) return null;
+    const out = new Set();
+    for (const part of dowStr.toLowerCase().split(',')) {
+      if (!part) return null;
+      if (part.includes('-')) {
+        const [aRaw, bRaw] = part.split('-');
+        const a = NAMED_DOW[aRaw] ?? (aRaw === '0' ? 7 : Number(aRaw));
+        const b = NAMED_DOW[bRaw] ?? (bRaw === '0' ? 7 : Number(bRaw));
+        if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b > 7 || a > b) return null;
+        for (let d = a; d <= b; d++) out.add(d);
+      } else {
+        const n = NAMED_DOW[part] ?? (part === '0' ? 7 : Number(part));
+        if (!Number.isInteger(n) || n < 1 || n > 7) return null;
+        out.add(n);
+      }
+    }
+    return out.size ? Array.from(out).sort((x, y) => x - y) : null;
+  }
+
   return {
     open: false, editing: null,
     profiles: {{ profiles | tojson }},
     availableTools: [],
-    // New preset-based schedule UI
-    schedulePreset: 'daily',       // every_min | every_hour | daily | weekly | cron
+    schedulePreset: 'daily',
     presetMinutes: 15,
     presetHours: 1,
     presetTime: '09:00',
-    presetDays: [1, 2, 3, 4, 5],   // Mon..Fri
-    // Must stay consistent with the initial schedulePreset above — 'daily' = every day,
-    // not weekdays. The watcher below also re-syncs when the preset changes.
+    presetDays: [1, 2, 3, 4, 5],
     cronStr: '0 9 * * *',
     init() {
-      // Sync cronStr with the preset defaults at mount. openWith() and the per-input
-      // @change handlers keep it in sync afterwards.
       if (this.schedulePreset !== 'cron') this.applyPreset()
     },
-    // Legacy state (kept so loading old activities still works)
-    scheduleKind: 'cron',
-    intervalValue: 15,
-    intervalUnit: 'minutes',
     toggleDay(d) {
       const i = this.presetDays.indexOf(d)
-      if (i >= 0) this.presetDays.splice(i, 1); else this.presetDays.push(d)
+      if (i >= 0) {
+        if (this.presetDays.length > 1) this.presetDays.splice(i, 1)
+      } else {
+        this.presetDays.push(d)
+      }
       this.presetDays.sort()
     },
     applyPreset() {
@@ -248,15 +268,11 @@ function activityForm() {
         case 'every_hour': this.cronStr = `0 */${this.presetHours} * * *`; break
         case 'daily':      this.cronStr = `${m||0} ${h||0} * * *`; break
         case 'weekly': {
-          // Unix cron: 0 or 7 = Sunday. The backend (_translate_dow) converts this
-          // to APScheduler's 0=Monday convention before scheduling.
           const nums = [...this.presetDays].map(d => d === 7 ? 0 : d)
           const unique = new Set(nums)
-          // All 7 days selected → emit '*' to keep the expression canonical.
-          const dow = unique.size >= 7 ? '*' : nums.sort((a, b) => a - b).join(',') || '*'
+          const dow = unique.size >= 7 ? '*' : Array.from(unique).sort((a, b) => a - b).join(',') || '*'
           this.cronStr = `${m||0} ${h||0} * * ${dow}`; break
         }
-        // 'cron': leave cronStr as-is (user edits manually)
       }
     },
     form: {
@@ -275,7 +291,7 @@ function activityForm() {
         this.form = {
           profile_id: data.profile_id,
           name: data.name, prompt: data.prompt,
-          tools: data.tools || [],
+          tools: [...(data.tools || [])],
           trigger_type: data.trigger_type,
           trigger_config: data.trigger_config || {},
           enabled: data.enabled,
@@ -283,19 +299,17 @@ function activityForm() {
         if (data.trigger_type === 'schedule') {
           const cfg = data.trigger_config || {}
           if (cfg.type === 'interval') {
-            // Convert legacy interval → cron equivalent so the new UI can edit it
             let mins = cfg.minutes || Math.round((cfg.seconds || 0) / 60) || (cfg.hours || 0) * 60 || 15
             if (mins < 60) { this.schedulePreset = 'every_min'; this.presetMinutes = mins }
             else            { this.schedulePreset = 'every_hour'; this.presetHours = Math.round(mins/60) }
             this.applyPreset()
           } else if (cfg.type === 'cron') {
-            this.cronStr = `${cfg.minute||'*'} ${cfg.hour||'*'} ${cfg.day||'*'} ${cfg.month||'*'} ${cfg.day_of_week||'*'}`
+            this.cronStr = `${cfg.minute??'*'} ${cfg.hour??'*'} ${cfg.day??'*'} ${cfg.month??'*'} ${cfg.day_of_week??'*'}`
             this.schedulePreset = this.detectPreset(this.cronStr)
           }
         }
       } else {
         this.form = { profile_id: this.profiles[0]?.id, name:'', prompt:'', tools:[], trigger_type:'manual', trigger_config:{}, enabled:true }
-        // Reset schedule state so a previous edit doesn't bleed into the new form
         this.schedulePreset = 'daily'
         this.presetTime = '09:00'
         this.presetMinutes = 15
@@ -309,25 +323,39 @@ function activityForm() {
     detectPreset(cron) {
       const p = (cron || '').trim().split(/\s+/)
       if (p.length !== 5) return 'cron'
-      if (/^\*\/\d+$/.test(p[0]) && p.slice(1).every(x => x === '*')) { this.presetMinutes = +p[0].slice(2); return 'every_min' }
-      if (p[0] === '0' && /^\*\/\d+$/.test(p[1]) && p.slice(2).every(x => x === '*')) { this.presetHours = +p[1].slice(2); return 'every_hour' }
+      if (/^\*\/\d+$/.test(p[0]) && p.slice(1).every(x => x === '*')) {
+        const mins = +p[0].slice(2)
+        if ([1,5,10,15,30].includes(mins)) { this.presetMinutes = mins; return 'every_min' }
+        return 'cron'
+      }
+      if (p[0] === '0' && /^\*\/\d+$/.test(p[1]) && p.slice(2).every(x => x === '*')) {
+        const hrs = +p[1].slice(2)
+        if ([1,2,3,4,6,8,12].includes(hrs)) { this.presetHours = hrs; return 'every_hour' }
+        return 'cron'
+      }
       if (/^\d+$/.test(p[0]) && /^\d+$/.test(p[1]) && p[2]==='*' && p[3]==='*' && p[4]==='*') {
         this.presetTime = String(+p[1]).padStart(2,'0')+':'+String(+p[0]).padStart(2,'0'); return 'daily'
       }
       if (/^\d+$/.test(p[0]) && /^\d+$/.test(p[1]) && p[2]==='*' && p[3]==='*' && p[4]!=='*') {
-        this.presetTime = String(+p[1]).padStart(2,'0')+':'+String(+p[0]).padStart(2,'0')
-        this.presetDays = p[4].split(',').map(x => { const n = +x; return n === 0 ? 7 : n })
-        return 'weekly'
+        const days = parseDowField(p[4])
+        if (days) {
+          this.presetTime = String(+p[1]).padStart(2,'0')+':'+String(+p[0]).padStart(2,'0')
+          this.presetDays = days
+          return 'weekly'
+        }
       }
       return 'cron'
     },
     buildTriggerConfig() {
       if (this.form.trigger_type !== 'schedule') return {}
       const parts = (this.cronStr || '').trim().split(/\s+/)
-      if (parts.length !== 5) throw new Error('Cron phải có 5 trường')
+      if (parts.length !== 5) throw new Error('Mã lịch (Cron) phải gồm đúng 5 phần cách nhau bởi dấu cách')
       return { type:'cron', minute:parts[0], hour:parts[1], day:parts[2], month:parts[3], day_of_week:parts[4] }
     },
     async submit() {
+      if (!this.form.profile_id) {
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Vui lòng tạo Nhóm công việc trước'})); return
+      }
       let body
       try {
         body = { ...this.form, trigger_config: this.buildTriggerConfig() }
@@ -338,12 +366,13 @@ function activityForm() {
       const method = this.editing ? 'PATCH' : 'POST'
       const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
       if (r.ok) {
-        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu' : 'Đã tạo activity'}))
+        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu thay đổi' : 'Đã tạo công việc mới'}))
         this.close()
         setTimeout(() => location.reload(), 300)
       } else {
-        const err = await r.text()
-        window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + err.slice(0, 80)}))
+        const err = await r.json().catch(() => null)
+        const msg = (err && err.detail) ? (typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail)) : 'Không lưu được'
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + String(msg).slice(0, 90)}))
       }
     }
   }

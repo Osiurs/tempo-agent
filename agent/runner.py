@@ -6,10 +6,11 @@ import json
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from agent.errors import translate_llm_error
+from agent.errors import LLMError, translate_llm_error
 from agent.llm import get_llm
 from agent import tools as tool_registry
 from core import db
@@ -22,7 +23,8 @@ SYSTEM_PROMPT = """You are an automation agent that executes tasks on behalf of 
 Rules:
 - Use the available tools to accomplish the task.
 - Be concise. Don't explain what you're going to do unless asked.
-- If a tool fails, retry once with adjusted args, otherwise report the error.
+- Respond in the same language as the user's prompt (default to friendly, easy-to-understand Vietnamese when the prompt is in Vietnamese).
+- If a tool fails, retry once with adjusted args, otherwise report the error clearly.
 - When you have finished the task, respond with a short summary and stop.
 - Many tools accept an optional `connector_id` (for external accounts like
   Telegram, IMAP, Notion, ...) or `machine_id` (for a user's paired local
@@ -32,13 +34,27 @@ Rules:
 """
 
 
+def _current_system_prompt() -> str:
+    try:
+        tz = ZoneInfo(config.timezone)
+    except Exception:
+        tz = timezone.utc
+    now = datetime.now(tz)
+    iso_year, iso_week, _ = now.isocalendar()
+    time_line = (
+        f"\nCurrent local time: {now.strftime('%Y-%m-%d %H:%M:%S')} "
+        f"({now.strftime('%A')}, ISO week {iso_year}-W{iso_week:02d}, timezone {config.timezone}).\n"
+    )
+    return SYSTEM_PROMPT + time_line
+
+
 async def run_activity(activity_id: int, extra_context: dict | None = None) -> dict:
     """Execute a single activity end-to-end. Returns result dict."""
     activity = db.get_activity(activity_id)
     if activity is None:
         raise ValueError(f"Activity {activity_id} not found")
     if not activity["enabled"]:
-        return {"status": "skipped", "reason": "disabled"}
+        return {"status": "skipped", "reason": "Activity đang tắt"}
 
     execution_id = db.create_execution(activity_id, input_data=extra_context)
     logger.info("Running activity #%s '%s' (exec #%s)", activity_id, activity["name"], execution_id)
@@ -54,16 +70,18 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         )
         return {"status": "success", "execution_id": execution_id, **result}
     except asyncio.TimeoutError:
+        timeout_val = activity["timeout_seconds"] or config.default_timeout
+        user_msg = f"Tác vụ bị dừng vì chạy quá thời gian cho phép ({timeout_val} giây)."
         err = json.dumps(
             {
-                "user": "Activity bị dừng vì quá thời gian cho phép.",
-                "raw": f"asyncio.TimeoutError after {activity['timeout_seconds'] or config.default_timeout}s",
+                "user": user_msg,
+                "raw": f"asyncio.TimeoutError after {timeout_val}s",
             },
             ensure_ascii=False,
         )
         db.finish_execution(execution_id, "timeout", error=err)
         logger.warning("Activity #%s timed out", activity_id)
-        return {"status": "timeout", "execution_id": execution_id}
+        return {"status": "timeout", "execution_id": execution_id, "error": user_msg}
     except Exception as exc:  # noqa: BLE001
         translated = translate_llm_error(exc)
         err = json.dumps(translated.to_dict(), ensure_ascii=False)
@@ -111,10 +129,17 @@ async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | N
     messages: list[dict] = [{"role": "user", "content": user_prompt}]
     total_tokens = 0
     llm = get_llm()
+    sys_prompt = _current_system_prompt()
+    max_retries = activity.get("max_retries")
 
     for step in range(config.max_iterations):
         logger.debug("Agent step %s for exec #%s", step, execution_id)
-        response = await llm.chat(messages=messages, tools=schemas, system=SYSTEM_PROMPT)
+        response = await llm.chat(
+            messages=messages,
+            tools=schemas,
+            system=sys_prompt,
+            max_retries=max_retries,
+        )
         total_tokens += response.total_tokens
 
         # No tool calls → done
@@ -127,7 +152,7 @@ async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | N
             {
                 "id": tc["id"],
                 "type": "function",
-                "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"])},
+                "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"], ensure_ascii=False)},
             }
             for tc in response.tool_calls
         ]
@@ -138,10 +163,8 @@ async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | N
             start = time.monotonic()
             try:
                 result = await tool_registry.execute(tc["name"], tc["arguments"])
-                error = None
             except Exception as exc:  # noqa: BLE001
-                result = {"error": str(exc)}
-                error = str(exc)
+                result = {"ok": False, "error": str(exc)}
                 logger.warning("Tool %s failed: %s", tc["name"], exc)
             duration_ms = int((time.monotonic() - start) * 1000)
 
@@ -152,4 +175,8 @@ async def _agent_loop(activity: dict, execution_id: int, extra_context: dict | N
                 "content": json.dumps(result, ensure_ascii=False, default=str),
             })
 
-    raise RuntimeError(f"Max iterations ({config.max_iterations}) exceeded")
+    raise LLMError(
+        f"AI đã thực hiện tối đa {config.max_iterations} bước mà chưa hoàn thành công việc. "
+        f"Hãy viết yêu cầu (Prompt) ngắn gọn và cụ thể hơn.",
+        f"Max iterations ({config.max_iterations}) exceeded",
+    )

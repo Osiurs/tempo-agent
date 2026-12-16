@@ -1,18 +1,88 @@
-"""File operation tools."""
+"""File operation tools — sandboxed to the storage directory by default."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from agent.tools import tool
+from core.config import config
+
+
+def _storage_root() -> Path:
+    config.ensure_storage()
+    return Path(config.database_path).expanduser().resolve().parent
+
+
+def _protected_db_files() -> set[Path]:
+    db_file = Path(config.database_path).expanduser().resolve()
+    return {
+        db_file,
+        Path(f"{db_file}-wal"),
+        Path(f"{db_file}-shm"),
+        Path(f"{db_file}-journal"),
+    }
+
+
+def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
+    """Resolve `raw_path` and verify it stays inside allowed directories.
+
+    - Relative paths that aren't already rooted at an allowed folder (e.g. "notes.txt")
+      are placed neatly inside the storage folder so non-technical prompts work out of the box.
+    - Direct access to tempo.db* or .env files is always blocked.
+    """
+    raw = (raw_path or "").strip()
+    if not raw:
+        return None, "Thiếu đường dẫn file (path)."
+
+    storage_dir = _storage_root()
+    extra_raw = (config.file_allow_paths or "").strip()
+    unrestricted = extra_raw == "*"
+
+    allowed_roots = [storage_dir]
+    if extra_raw and not unrestricted:
+        for item in extra_raw.split(","):
+            item = item.strip()
+            if item:
+                allowed_roots.append(Path(os.path.expandvars(item)).expanduser().resolve())
+
+    expanded = Path(os.path.expandvars(raw)).expanduser()
+    try:
+        candidate = expanded.resolve()
+    except (OSError, RuntimeError) as exc:
+        return None, f"Đường dẫn không hợp lệ: {exc}"
+
+    def _inside_allowed(target: Path) -> bool:
+        if unrestricted:
+            return True
+        for root in allowed_roots:
+            if target == root or root in target.parents:
+                return True
+        return False
+
+    # Friendly convenience: if user/LLM passed a bare relative path like "notes/today.txt"
+    # (without "../" escaping), anchor it inside storage_dir automatically.
+    if not _inside_allowed(candidate) and not expanded.is_absolute() and ".." not in expanded.parts:
+        candidate = (storage_dir / expanded).resolve()
+
+    if candidate in _protected_db_files() or candidate.name.startswith(".env"):
+        return None, "Vì lý do bảo mật, không được đọc hoặc ghi đè lên file cơ sở dữ liệu hệ thống và file cấu hình mật (.env)."
+
+    if not _inside_allowed(candidate):
+        return (
+            None,
+            f"Vì lý do an toàn, chỉ cho phép thao tác file bên trong thư mục dữ liệu ({storage_dir}).",
+        )
+
+    return candidate, None
 
 
 @tool(
     name="read_file",
-    description="Read the contents of a text file. Returns the file's content as a string.",
+    description="Read the contents of a text file inside the storage directory. Returns content as a string.",
     parameters={
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Absolute or relative file path"},
+            "path": {"type": "string", "description": "File path (e.g. './storage/notes.txt' or 'notes.txt')"},
             "max_bytes": {"type": "integer", "description": "Max bytes to read (default 100000)",
                           "default": 100000},
         },
@@ -20,22 +90,26 @@ from agent.tools import tool
     },
 )
 def read_file(path: str, max_bytes: int = 100_000) -> dict:
-    p = Path(path).expanduser()
+    p, err = _resolve_safe_path(path)
+    if err or p is None:
+        return {"ok": False, "error": err}
     if not p.exists():
-        return {"ok": False, "error": f"File not found: {path}"}
+        return {"ok": False, "error": f"Không tìm thấy file: {path}"}
     if not p.is_file():
-        return {"ok": False, "error": f"Not a file: {path}"}
-    data = p.read_bytes()[:max_bytes]
-    try:
-        content = data.decode("utf-8")
-    except UnicodeDecodeError:
-        content = data.decode("utf-8", errors="replace")
-    return {"ok": True, "content": content, "bytes_read": len(data), "truncated": len(data) == max_bytes}
+        return {"ok": False, "error": f"Đường dẫn không phải là file: {path}"}
+    limit = max(1, min(int(max_bytes or 100_000), 500_000))
+    with p.open("rb") as f:
+        data = f.read(limit + 1)
+    truncated = len(data) > limit
+    if truncated:
+        data = data[:limit]
+    content = data.decode("utf-8", errors="replace")
+    return {"ok": True, "path": str(p), "content": content, "bytes_read": len(data), "truncated": truncated}
 
 
 @tool(
     name="write_file",
-    description="Write text to a file. Creates parent directories if needed. Overwrites existing.",
+    description="Write text to a file inside the storage directory. Creates parent directories if needed.",
     parameters={
         "type": "object",
         "properties": {
@@ -47,17 +121,20 @@ def read_file(path: str, max_bytes: int = 100_000) -> dict:
     },
 )
 def write_file(path: str, content: str, append: bool = False) -> dict:
-    p = Path(path).expanduser()
+    p, err = _resolve_safe_path(path)
+    if err or p is None:
+        return {"ok": False, "error": err}
     p.parent.mkdir(parents=True, exist_ok=True)
     mode = "a" if append else "w"
+    text = str(content or "")
     with p.open(mode, encoding="utf-8") as f:
-        f.write(content)
-    return {"ok": True, "path": str(p), "bytes_written": len(content.encode("utf-8"))}
+        f.write(text)
+    return {"ok": True, "path": str(p), "bytes_written": len(text.encode("utf-8"))}
 
 
 @tool(
     name="list_directory",
-    description="List files in a directory. Returns an array of entries with name, type, size.",
+    description="List files in a directory inside storage. Returns entries with name, type, size.",
     parameters={
         "type": "object",
         "properties": {
@@ -67,14 +144,20 @@ def write_file(path: str, content: str, append: bool = False) -> dict:
         "required": ["path"],
     },
 )
-def list_directory(path: str, pattern: str | None = None) -> dict:
-    p = Path(path).expanduser()
+def list_directory(path: str = ".", pattern: str | None = None) -> dict:
+    raw = "." if (path or "").strip() in ("", ".") else path
+    p, err = _resolve_safe_path(raw)
+    if err or p is None:
+        return {"ok": False, "error": err}
     if not p.exists() or not p.is_dir():
-        return {"ok": False, "error": f"Not a directory: {path}"}
+        return {"ok": False, "error": f"Không tìm thấy thư mục: {path}"}
+    protected = _protected_db_files()
     entries = p.glob(pattern) if pattern else p.iterdir()
     result = []
-    for e in sorted(entries):
+    for e in sorted(entries)[:500]:
         try:
+            if e.resolve() in protected or e.name.startswith(".env"):
+                continue
             result.append({
                 "name": e.name,
                 "type": "dir" if e.is_dir() else "file",
@@ -82,4 +165,4 @@ def list_directory(path: str, pattern: str | None = None) -> dict:
             })
         except OSError:
             continue
-    return {"ok": True, "entries": result, "count": len(result)}
+    return {"ok": True, "path": str(p), "entries": result, "count": len(result)}

@@ -10,10 +10,9 @@
         <i class="ph ph-desktop"></i>
         <span>MÁY CỦA TÔI</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Máy của tôi</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Máy tính cá nhân</h1>
       <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Ghép nối máy tính cá nhân của bạn với Tempo qua MCP. Máy được ghép sẽ
-        cung cấp tool (chạy shell, đọc/ghi file...) để agent gọi từ cloud.
+        Ghép nối máy tính cá nhân của bạn với Tempo để AI có thể đọc/ghi thư mục cho phép hoặc hiện thông báo trực tiếp trên màn hình máy tính của bạn.
       </p>
     </div>
     <button @click="openAdd()"
@@ -36,47 +35,56 @@
               <div class="flex items-center gap-2">
                 <h3 class="font-semibold tracking-tight truncate">{{ m.name }}</h3>
                 {% if m.online %}
-                  <span title="Online" class="inline-flex w-2 h-2 rounded-full bg-accent-500 animate-pulse"></span>
+                  <span title="Đang kết nối" class="inline-flex w-2 h-2 rounded-full bg-accent-500 animate-pulse"></span>
                 {% elif m.enabled %}
-                  <span title="Offline" class="inline-flex w-2 h-2 rounded-full bg-zinc-400"></span>
+                  <span title="Chưa kết nối" class="inline-flex w-2 h-2 rounded-full bg-zinc-400"></span>
                 {% else %}
-                  <span title="Tắt" class="inline-flex w-2 h-2 rounded-full bg-red-400"></span>
+                  <span title="Đã tạm tắt" class="inline-flex w-2 h-2 rounded-full bg-red-400"></span>
                 {% endif %}
               </div>
               <div class="text-[11px] font-mono text-zinc-500 mt-0.5 truncate">
-                {{ m.hostname or '—' }}{% if m.platform %} · {{ m.platform }}{% endif %}
+                {% if m.online %}Đang trực tuyến{% elif m.enabled %}Chưa mở kết nối{% else %}Đã tắt{% endif %}
+                {% if m.hostname %} · {{ m.hostname }}{% endif %}
               </div>
             </div>
           </div>
 
           {% if m.pair_code %}
-            <div class="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20">
-              <div class="text-[10.5px] font-mono uppercase text-amber-700 dark:text-amber-400 mb-1">Chờ ghép nối</div>
-              <div class="font-mono text-xl tracking-[0.2em] text-amber-900 dark:text-amber-200">{{ m.pair_code }}</div>
-              <div class="text-[11px] text-amber-700 dark:text-amber-300 mt-2">
-                Dán mã này vào `tempo-local pair` trên máy bạn muốn ghép.
+            {% set pair_cmd = 'tempo-local pair --server ' ~ ws_base ~ ' --code ' ~ m.pair_code %}
+            <div class="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[10.5px] font-mono uppercase text-amber-700 dark:text-amber-400 font-semibold">Mã ghép nối (15 phút)</span>
+                <span class="font-mono text-base font-bold tracking-[0.15em] text-amber-900 dark:text-amber-200">{{ m.pair_code }}</span>
               </div>
+              <div class="text-[11px] text-amber-800 dark:text-amber-300">
+                Chạy dòng lệnh đã điền sẵn mã dưới đây trên máy tính của bạn:
+              </div>
+              <pre class="p-2 rounded bg-white/80 dark:bg-zinc-950/70 font-mono text-[11px] overflow-x-auto select-all">{{ pair_cmd }}</pre>
+              <button type="button" @click='copyCmd({{ pair_cmd | tojson }})'
+                      class="press w-full py-1.5 rounded-md bg-amber-200/70 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 text-xs font-medium">
+                <i class="ph ph-copy"></i> Sao chép lệnh ghép máy
+              </button>
             </div>
           {% endif %}
 
           <div class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-500">
-            <span>Tools</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.tools|length }}</span>
-            <span>Lần cuối</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.last_seen_local or '—' }}</span>
+            <span>Số công cụ</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.tools|length }}</span>
+            <span>Hoạt động cuối</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.last_seen_local or '—' }}</span>
           </div>
 
           <div class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center gap-2 text-xs">
             <button @click="toggle({{ m.id }}, {{ 'false' if m.enabled else 'true' }})"
                     class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
               <i class="ph" :class="{{ 'true' if m.enabled else 'false' }} ? 'ph-pause' : 'ph-play'"></i>
-              {% if m.enabled %}Tắt{% else %}Bật{% endif %}
+              {% if m.enabled %}Tạm tắt{% else %}Bật lại{% endif %}
             </button>
             {% if m.tools %}
-              <button @click="showTools({{ m.id }}, {{ m.tools|tojson }})"
+              <button @click='showTools({{ m.id }}, {{ m.tools | tojson }})'
                       class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
-                <i class="ph ph-list-checks"></i> Tools
+                <i class="ph ph-list-checks"></i> Công cụ
               </button>
             {% endif %}
-            <button @click="remove({{ m.id }}, '{{ m.name|replace("'", "\\'") }}')"
+            <button @click='remove({{ m.id }}, {{ m.name | tojson }})'
                     class="press ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10">
               <i class="ph ph-trash"></i> Xoá
             </button>
@@ -87,57 +95,54 @@
   {% else %}
     <div class="card p-10 text-center text-zinc-500 mb-10">
       <i class="ph ph-desktop text-3xl mb-3 block"></i>
-      <p>Chưa ghép máy nào. Nhấn "Ghép máy mới" để bắt đầu.</p>
+      <p>Chưa có máy tính nào được ghép nối. Bấm <strong>"Ghép máy mới"</strong> nếu bạn muốn AI thao tác với máy cá nhân.</p>
     </div>
   {% endif %}
 
   <!-- Hướng dẫn cài tempo-local -->
   <div class="card p-6">
     <h2 class="font-semibold mb-3 flex items-center gap-2">
-      <i class="ph ph-terminal"></i> Cài companion <code class="font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800">tempo-local</code>
+      <i class="ph ph-terminal"></i> Hướng dẫn kết nối máy tính cá nhân
     </h2>
     <ol class="list-decimal pl-5 text-sm text-zinc-600 dark:text-zinc-400 space-y-2">
-      <li>Trên máy bạn muốn ghép, chạy:
-        <pre class="mt-1 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto">pip install -e tempo-local/   # từ clone của repo Tempo</pre>
+      <li>Cài phần mềm kết nối nhỏ gọn trên máy tính của bạn (chỉ làm 1 lần):
+        <pre class="mt-1 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto">pip install -e tempo-local/</pre>
       </li>
-      <li>Tạo pair code bằng nút "Ghép máy mới" ở trên.</li>
-      <li>Dán code vào lệnh:
-        <pre class="mt-1 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto">tempo-local pair --server {{ ws_base }} --code &lt;CODE&gt;</pre>
-      </li>
-      <li>Sau pair, chạy daemon: <code class="font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800">tempo-local run</code> — máy sẽ thành Online.</li>
+      <li>Bấm nút <strong>"Ghép máy mới"</strong> ở góc phải phía trên, đặt tên gợi nhớ (VD: <em>Laptop ở nhà</em>), rồi sao chép dòng lệnh hiện ra trên thẻ máy.</li>
+      <li>Sau khi ghép xong, gõ lệnh <code class="font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800">tempo-local run</code> để máy chuyển sang trạng thái trực tuyến màu xanh.</li>
     </ol>
   </div>
 
   <!-- Add machine modal -->
-  <div x-show="addOpen" x-cloak
+  <div x-show="addOpen" x-cloak style="display:none"
        class="fixed inset-0 z-40 bg-zinc-950/60 flex items-center justify-center p-4"
        @click.self="addOpen=false">
     <div class="w-full max-w-md card p-6">
-      <h3 class="text-lg font-semibold mb-4">Ghép máy mới</h3>
-      <label class="block text-xs font-medium text-zinc-500 mb-1">Tên máy</label>
-      <input x-model="addName" type="text" placeholder="MacBook ở nhà"
+      <h3 class="text-lg font-semibold mb-4">Ghép máy tính mới</h3>
+      <label class="block text-xs font-medium text-zinc-500 mb-1">Đặt tên gợi nhớ cho máy</label>
+      <input x-model="addName" type="text" placeholder="Ví dụ: Laptop ở nhà"
              class="w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-transparent focus:border-accent-500 outline-none mb-4"
              @keydown.enter="submitAdd()">
       <div class="flex items-center justify-end gap-2">
         <button @click="addOpen=false" class="press px-3 py-1.5 rounded-lg text-sm">Huỷ</button>
         <button @click="submitAdd()"
                 class="press px-4 py-1.5 rounded-lg text-sm bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 font-medium">
-          Tạo pair code
+          Tạo mã ghép máy
         </button>
       </div>
     </div>
   </div>
 
   <!-- Tools modal -->
-  <div x-show="toolsOpen" x-cloak
+  <div x-show="toolsOpen" x-cloak style="display:none"
        class="fixed inset-0 z-40 bg-zinc-950/60 flex items-center justify-center p-4"
        @click.self="toolsOpen=false">
     <div class="w-full max-w-lg card p-6 max-h-[80vh] overflow-y-auto">
-      <h3 class="text-lg font-semibold mb-4">Tools máy cung cấp</h3>
+      <h3 class="text-lg font-semibold mb-4">Các công cụ máy tính này hỗ trợ</h3>
       <ul class="space-y-2.5">
         <template x-for="t in toolsList" :key="t.name">
           <li class="p-3 rounded-lg bg-zinc-100 dark:bg-zinc-800">
-            <div class="font-mono text-sm" x-text="t.name"></div>
+            <div class="font-mono text-sm" x-text="'local_' + t.name"></div>
             <div class="text-xs text-zinc-500 mt-1" x-text="t.description || ''"></div>
           </li>
         </template>
@@ -162,15 +167,24 @@ function machinesPage() {
 
     openAdd() { this.addName = ''; this.addOpen = true; },
 
+    async copyCmd(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Đã sao chép lệnh ghép máy!'}));
+      } catch {
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Hãy bôi đen và copy dòng lệnh trên thẻ'}));
+      }
+    },
+
     async submitAdd() {
       const name = (this.addName || '').trim();
-      if (!name) { window.dispatchEvent(new CustomEvent('toast', {detail:'Nhập tên máy'})); return; }
+      if (!name) { window.dispatchEvent(new CustomEvent('toast', {detail:'Vui lòng nhập tên máy'})); return; }
       const r = await fetch('/api/machines', {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({name})
       });
       if (!r.ok) {
-        window.dispatchEvent(new CustomEvent('toast', {detail:'Tạo pair code thất bại'}));
+        window.dispatchEvent(new CustomEvent('toast', {detail:'Tạo mã ghép máy thất bại'}));
         return;
       }
       this.addOpen = false;
@@ -186,7 +200,7 @@ function machinesPage() {
     },
 
     async remove(id, name) {
-      if (!confirm(`Xoá "${name}"?`)) return;
+      if (!confirm(`Xoá máy "${name}" khỏi danh sách?`)) return;
       await fetch(`/api/machines/${id}`, {method:'DELETE'});
       window.location.reload();
     },

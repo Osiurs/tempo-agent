@@ -8,10 +8,21 @@ Profile is simply a group/category of activities. Time window is optional.
 """
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core import db
+from core.config import config
+
+
+def now_in_config_tz() -> datetime:
+    """Return current datetime localized to `config.timezone` (fallback UTC)."""
+    try:
+        tz = ZoneInfo(config.timezone)
+    except Exception:
+        tz = timezone.utc
+    return datetime.now(tz)
 
 
 def parse_time(s: str) -> time:
@@ -55,12 +66,12 @@ def is_profile_active(profile: dict, now: datetime | None = None) -> bool:
     """A profile is active iff enabled AND (no time_window OR now is inside it)."""
     if not profile.get("enabled"):
         return False
-    return is_in_window(now or datetime.now(), profile.get("time_window"))
+    return is_in_window(now or now_in_config_tz(), profile.get("time_window"))
 
 
 def get_active_profiles(now: datetime | None = None) -> list[dict]:
     """Return enabled profiles active at `now`."""
-    now = now or datetime.now()
+    now = now or now_in_config_tz()
     return [p for p in db.list_profiles(enabled_only=True) if is_in_window(now, p.get("time_window"))]
 
 

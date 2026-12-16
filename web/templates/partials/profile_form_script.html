@@ -142,8 +142,11 @@ function profileForm() {
     close() { this.open = false },
     toggleDay(d) {
       const idx = this.form.time_window.days.indexOf(d)
-      if (idx >= 0) this.form.time_window.days.splice(idx, 1)
-      else { this.form.time_window.days.push(d); this.form.time_window.days.sort() }
+      if (idx >= 0) {
+        if (this.form.time_window.days.length > 1) this.form.time_window.days.splice(idx, 1)
+      } else {
+        this.form.time_window.days.push(d); this.form.time_window.days.sort()
+      }
     },
     async submit() {
       const body = {

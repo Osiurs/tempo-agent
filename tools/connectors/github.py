@@ -56,8 +56,9 @@ def github_create_issue(creds: dict, title: str, body: str = "",
 
 def github_read_file(creds: dict, path: str, repo: str | None = None,
                      ref: str = "HEAD", max_chars: int = 8000) -> dict:
+    clean_path = (path or "").lstrip("/")
     r = httpx.get(
-        f"https://api.github.com/repos/{_repo(creds, repo)}/contents/{path}",
+        f"https://api.github.com/repos/{_repo(creds, repo)}/contents/{clean_path}",
         headers=_headers(creds), params={"ref": ref}, timeout=30,
     )
     if r.status_code != 200:

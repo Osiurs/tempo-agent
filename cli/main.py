@@ -169,6 +169,19 @@ def activity_add(
         trigger_type = "schedule"
         trigger_config = {"type": "interval", "seconds": interval_seconds}
 
+    if trigger_type == "schedule":
+        from scheduler.engine import _build_trigger
+        try:
+            if _build_trigger(trigger_config) is None:
+                raise ValueError("Invalid trigger type")
+        except Exception as exc:
+            console.print(f"[red]Invalid schedule config: {exc}[/red]")
+            raise typer.Exit(1)
+
+    if not db.get_profile(profile_id):
+        console.print(f"[red]Profile #{profile_id} not found[/red]")
+        raise typer.Exit(1)
+
     aid = db.create_activity(
         profile_id=profile_id, name=name, prompt=prompt,
         trigger_type=trigger_type, trigger_config=trigger_config,
@@ -207,7 +220,9 @@ def activity_delete(activity_id: int,
 @activity_app.command("run")
 def activity_run(activity_id: int):
     """Manually run an activity now (bypasses time-window check)."""
+    from core.config import load_db_overrides
     from agent import tools as tr
+    load_db_overrides()
     tr.load_builtin_tools()
     result = asyncio.run(run_activity(activity_id))
     console.print_json(data=result)
@@ -230,10 +245,10 @@ def exec_list(activity_id: int = typer.Option(None, "--activity", "-a"),
 
 @exec_app.command("show")
 def exec_show(execution_id: int):
-    rows = db.list_executions(limit=1000)
-    row = next((r for r in rows if r["id"] == execution_id), None)
+    row = db.get_execution(execution_id)
     if not row:
         console.print("[red]Not found[/red]"); raise typer.Exit(1)
+    row["actions"] = db.list_actions(execution_id)
     console.print_json(data=row)
 
 

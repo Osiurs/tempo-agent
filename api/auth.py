@@ -1,0 +1,187 @@
+"""Lightweight optional password protection for Web UI & REST API.
+
+Zero external dependencies (uses stdlib hmac/hashlib/base64).
+- When `config.app_password` is empty (default): disabled, zero friction.
+- When `config.app_password` is set (via `.env` or the Setup UI):
+  - Browser users sign in at `/login` (sets an HttpOnly HMAC-signed cookie).
+  - API clients can pass `Authorization: Bearer <password>` or Basic Auth.
+  -Changing the password automatically invalidates old session cookies.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+from urllib.parse import quote
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from core.config import config
+from core.connectors import get_secret_key_bytes
+
+COOKIE_NAME = "tempo_session"
+_PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
+_PUBLIC_EXACT = {"/login", "/logout", "/api/healthz", "/sw.js", "/manifest.json", "/favicon.ico"}
+
+
+def make_session_token(password: str) -> str:
+    secret = get_secret_key_bytes()
+    pwd_digest = hashlib.sha256(password.encode("utf-8")).hexdigest()
+    sig = hmac.new(secret, f"tempo-auth:{pwd_digest}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return sig
+
+
+def is_request_authenticated(request: Request) -> bool:
+    expected_pwd = (config.app_password or "").strip()
+    if not expected_pwd:
+        return True
+
+    expected_token = make_session_token(expected_pwd)
+    cookie_val = request.cookies.get(COOKIE_NAME) or ""
+    if cookie_val and hmac.compare_digest(cookie_val, expected_token):
+        return True
+
+    auth_header = (request.headers.get("authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        provided = auth_header[7:].strip()
+        if hmac.compare_digest(provided.encode("utf-8"), expected_pwd.encode("utf-8")):
+            return True
+    elif auth_header.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
+            _, _, provided = decoded.partition(":")
+            if hmac.compare_digest(provided.encode("utf-8"), expected_pwd.encode("utf-8")):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+class OptionalAuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        if not (config.app_password or "").strip():
+            return await call_next(request)
+
+        path = request.url.path
+        if path in _PUBLIC_EXACT or any(path.startswith(p) for p in _PUBLIC_PREFIXES):
+            return await call_next(request)
+
+        if is_request_authenticated(request):
+            return await call_next(request)
+
+        if request.headers.get("hx-request") == "true":
+            return JSONResponse(
+                {"detail": "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."},
+                status_code=401,
+                headers={"HX-Redirect": "/login"},
+            )
+
+        if path.startswith("/api/"):
+            return JSONResponse(
+                {"detail": "Yêu cầu mật khẩu truy cập (Authorization: Bearer <APP_PASSWORD>)."},
+                status_code=401,
+            )
+
+        next_url = quote(str(request.url.path), safe="/")
+        return RedirectResponse(url=f"/login?next={next_url}", status_code=303)
+
+
+router = APIRouter(include_in_schema=False)
+
+
+def _render_login_html(error: str = "", next_url: str = "/") -> str:
+    err_block = (
+        f'<div class="mb-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 '
+        f'dark:border-rose-500/20 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">{error}</div>'
+        if error
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="vi" class="h-full antialiased">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng nhập · Tempo</title>
+  <link rel="stylesheet" href="/static/vendor/ph-regular.css">
+  <link rel="stylesheet" href="/static/vendor/ph-fill.css">
+  <link rel="stylesheet" href="/static/app.tailwind.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script>
+    try {{
+      var s = localStorage.getItem('tempo-theme');
+      if (s === 'dark' || (!s && matchMedia('(prefers-color-scheme: dark)').matches))
+        document.documentElement.classList.add('dark');
+    }} catch (e) {{}}
+  </script>
+</head>
+<body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex items-center justify-center p-4">
+  <div class="w-full max-w-sm card p-6 md:p-8 shadow-lg">
+    <div class="flex items-center gap-2.5 mb-6">
+      <span class="inline-flex w-8 h-8 rounded-lg bg-accent-700 items-center justify-center">
+        <i class="ph-fill ph-waveform text-base text-white"></i>
+      </span>
+      <div>
+        <div class="font-semibold tracking-tight">Tempo Agent</div>
+        <div class="text-xs text-zinc-500">Trang quản trị được bảo vệ bằng mật khẩu</div>
+      </div>
+    </div>
+    {err_block}
+    <form method="post" action="/login" class="space-y-4">
+      <input type="hidden" name="next" value="{next_url}">
+      <div>
+        <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu truy cập</label>
+        <input type="password" name="password" required autofocus placeholder="Nhập mật khẩu..."
+               class="mt-1.5 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                      bg-white dark:bg-zinc-900 text-sm focus:border-zinc-900 dark:focus:border-zinc-100">
+      </div>
+      <button type="submit"
+              class="press w-full py-2.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors">
+        Mở trang quản trị
+      </button>
+    </form>
+  </div>
+</body>
+</html>"""
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    if not (config.app_password or "").strip() or is_request_authenticated(request):
+        return RedirectResponse(url="/", status_code=303)
+    safe_next = next if next.startswith("/") and not next.startswith("//") else "/"
+    return HTMLResponse(_render_login_html(next_url=safe_next))
+
+
+@router.post("/login")
+async def login_submit(request: Request):
+    # Parse urlencoded body manually so python-multipart isn't required as an extra dependency!
+    from urllib.parse import parse_qs
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    parsed = parse_qs(raw, keep_blank_values=True)
+    password = (parsed.get("password", [""])[0] or "").strip()
+    next_raw = parsed.get("next", ["/"])[0] or "/"
+    safe_next = next_raw if next_raw.startswith("/") and not next_raw.startswith("//") else "/"
+
+    expected = (config.app_password or "").strip()
+    if not expected or hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+        resp = RedirectResponse(url=safe_next, status_code=303)
+        if expected:
+            resp.set_cookie(
+                COOKIE_NAME,
+                make_session_token(expected),
+                httponly=True,
+                samesite="lax",
+                max_age=30 * 86400,
+            )
+        return resp
+    return HTMLResponse(_render_login_html(error="Mật khẩu chưa đúng, vui lòng thử lại.", next_url=safe_next), status_code=401)
+
+
+@router.post("/logout")
+@router.get("/logout")
+def logout():
+    resp = RedirectResponse(url="/login", status_code=303)
+    resp.delete_cookie(COOKIE_NAME)
+    return resp

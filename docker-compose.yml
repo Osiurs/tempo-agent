@@ -6,6 +6,8 @@ services:
     container_name: tempo-agent
     restart: unless-stopped
     env_file: .env
+    environment:
+      - API_HOST=0.0.0.0
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

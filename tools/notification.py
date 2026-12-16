@@ -25,6 +25,10 @@ def log_message(message: str, level: str = "info") -> dict:
     return {"ok": True}
 
 
+def _escape_applescript(s: str) -> str:
+    return (s or "").replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
 @tool(
     name="desktop_notify",
     description="Show a desktop notification. Works on Linux (notify-send), macOS (osascript), Windows (powershell).",
@@ -38,28 +42,39 @@ def log_message(message: str, level: str = "info") -> dict:
     },
 )
 def desktop_notify(title: str, body: str) -> dict:
+    import os
     import platform
     import shutil
     import subprocess
 
+    safe_title = str(title or "")[:200]
+    safe_body = str(body or "")[:500]
     system = platform.system()
     try:
         if system == "Linux" and shutil.which("notify-send"):
-            subprocess.run(["notify-send", title, body], check=False, timeout=5)
+            subprocess.run(["notify-send", safe_title, safe_body], check=False, timeout=5)
         elif system == "Darwin":
-            script = f'display notification "{body}" with title "{title}"'
+            script = (
+                f'display notification "{_escape_applescript(safe_body)}" '
+                f'with title "{_escape_applescript(safe_title)}"'
+            )
             subprocess.run(["osascript", "-e", script], check=False, timeout=5)
         elif system == "Windows":
+            env = {
+                **os.environ,
+                "TEMPO_NOTIFY_TITLE": safe_title,
+                "TEMPO_NOTIFY_BODY": safe_body,
+            }
             ps = (
-                f'[System.Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;'
-                f'$n = New-Object System.Windows.Forms.NotifyIcon;'
-                f'$n.Icon = [System.Drawing.SystemIcons]::Information;'
-                f'$n.Visible = $true;'
-                f'$n.ShowBalloonTip(5000, "{title}", "{body}", "Info");'
+                '[System.Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;'
+                '$n = New-Object System.Windows.Forms.NotifyIcon;'
+                '$n.Icon = [System.Drawing.SystemIcons]::Information;'
+                '$n.Visible = $true;'
+                '$n.ShowBalloonTip(5000, $env:TEMPO_NOTIFY_TITLE, $env:TEMPO_NOTIFY_BODY, "Info");'
             )
-            subprocess.run(["powershell", "-Command", ps], check=False, timeout=5)
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, check=False, timeout=5)
         else:
-            logger.info("[notify] %s: %s", title, body)
+            logger.info("[notify] %s: %s", safe_title, safe_body)
         return {"ok": True}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}

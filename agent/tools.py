@@ -4,6 +4,7 @@ Tools register themselves via @tool decorator. Discovery happens on import.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -52,13 +53,19 @@ def get_schemas(names: list[str] | None = None) -> list[dict]:
     ]
 
 
-async def execute(name: str, arguments: dict) -> Any:
+async def execute(name: str, arguments: dict | None = None) -> Any:
     spec = _registry.get(name)
     if spec is None:
         raise ValueError(f"Unknown tool: {name}")
+    if arguments is None:
+        kwargs: dict[str, Any] = {}
+    elif isinstance(arguments, dict):
+        kwargs = dict(arguments)
+    else:
+        raise ValueError(f"Tham số gọi công cụ '{name}' phải là đối tượng JSON (object).")
     if spec.is_async:
-        return await spec.handler(**arguments)
-    return spec.handler(**arguments)
+        return await spec.handler(**kwargs)
+    return await asyncio.to_thread(spec.handler, **kwargs)
 
 
 def load_builtin_tools() -> None:

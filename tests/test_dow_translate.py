@@ -8,9 +8,9 @@ would actually fire Tue-Sat.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
-import pytz
 from apscheduler.triggers.cron import CronTrigger
 
 from scheduler.engine import _translate_dow
@@ -52,8 +52,8 @@ def _next_fires(trigger, start, count=3):
 
 def test_sunday_actually_fires_sunday():
     """`day_of_week="0"` (Unix Sunday) must fire on Sunday after translation."""
-    tz = pytz.timezone("UTC")
-    base = tz.localize(datetime(2026, 12, 14, 0, 0))  # Mon
+    tz = ZoneInfo("UTC")
+    base = datetime(2026, 12, 14, 0, 0, tzinfo=tz)  # Mon
     dow = _translate_dow("0")
     trig = CronTrigger(hour=9, minute=0, day_of_week=dow, timezone=tz)
     fires = _next_fires(trig, base, count=3)
@@ -62,8 +62,8 @@ def test_sunday_actually_fires_sunday():
 
 def test_mon_to_fri_actually_fires_mon_to_fri():
     """`day_of_week="1-5"` (Unix Mon-Fri) must fire on weekdays after translation."""
-    tz = pytz.timezone("UTC")
-    base = tz.localize(datetime(2026, 12, 14, 0, 0))  # Mon
+    tz = ZoneInfo("UTC")
+    base = datetime(2026, 12, 14, 0, 0, tzinfo=tz)  # Mon
     dow = _translate_dow("1-5")
     trig = CronTrigger(hour=9, minute=0, day_of_week=dow, timezone=tz)
     fires = _next_fires(trig, base, count=5)
@@ -71,8 +71,8 @@ def test_mon_to_fri_actually_fires_mon_to_fri():
 
 
 def test_weekend_actually_fires_weekend():
-    tz = pytz.timezone("UTC")
-    base = tz.localize(datetime(2026, 12, 14, 0, 0))  # Mon
+    tz = ZoneInfo("UTC")
+    base = datetime(2026, 12, 14, 0, 0, tzinfo=tz)  # Mon
     dow = _translate_dow("0,6")  # Sun + Sat Unix
     trig = CronTrigger(hour=9, minute=0, day_of_week=dow, timezone=tz)
     fires = _next_fires(trig, base, count=4)
@@ -81,8 +81,8 @@ def test_weekend_actually_fires_weekend():
 
 def test_named_values_still_correct():
     """`mon-fri` (named) bypasses translation and must still fire Mon-Fri."""
-    tz = pytz.timezone("UTC")
-    base = tz.localize(datetime(2026, 12, 14, 0, 0))
+    tz = ZoneInfo("UTC")
+    base = datetime(2026, 12, 14, 0, 0, tzinfo=tz)
     dow = _translate_dow("mon-fri")
     trig = CronTrigger(hour=9, minute=0, day_of_week=dow, timezone=tz)
     fires = _next_fires(trig, base, count=5)
@@ -93,9 +93,9 @@ def test_build_trigger_translates_day_of_week():
     """Full `_build_trigger` integration: Unix '0' should fire Sunday."""
     from scheduler.engine import _build_trigger
 
-    tz = pytz.timezone("UTC")
+    tz = ZoneInfo("UTC")
     cfg = {"type": "cron", "hour": 9, "minute": 0, "day_of_week": "0"}
     trig = _build_trigger(cfg)
-    base = tz.localize(datetime(2026, 12, 14, 0, 0))
+    base = datetime(2026, 12, 14, 0, 0, tzinfo=tz)
     nxt = trig.get_next_fire_time(None, base)
     assert nxt.strftime("%a") == "Sun"

@@ -171,6 +171,7 @@ async def pair_once(server: str, code: str) -> dict[str, Any]:
                         "method": "client/hello",
                         "params": _hello_params(),
                     }))
+                    await asyncio.sleep(0.05)
                 except Exception:
                     pass
                 return {"ok": True, "token": token,

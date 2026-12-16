@@ -32,6 +32,9 @@ def connect() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(config.database_path, timeout=10.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA cache_size = -2000")  # Cap page cache ~2MB per connection
     try:
         yield conn
     finally:
@@ -221,16 +224,57 @@ def finish_execution(execution_id: int, status: str, output: Any = None,
         )
 
 
+def get_execution(execution_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM executions WHERE id = ?", (execution_id,)).fetchone()
+        return _row_to_dict(row) if row else None
+
+
 def list_executions(activity_id: int | None = None, limit: int = 50) -> list[dict]:
     with connect() as conn:
         q = "SELECT * FROM executions"
-        params = []
+        params: list[Any] = []
         if activity_id is not None:
             q += " WHERE activity_id = ?"
             params.append(activity_id)
-        q += " ORDER BY started_at DESC LIMIT ?"
+        q += " ORDER BY started_at DESC, id DESC LIMIT ?"
         params.append(limit)
         return [_row_to_dict(r) for r in conn.execute(q, params).fetchall()]
+
+
+def cleanup_stale_executions() -> int:
+    """Mark orphaned 'running' executions from a previous process crash as 'failed'."""
+    err = json.dumps(
+        {
+            "user": "Lần chạy này bị ngắt giữa chừng do hệ thống khởi động lại.",
+            "raw": "Orphaned execution in 'running' state on startup",
+            "status": None,
+        },
+        ensure_ascii=False,
+    )
+    with connect() as conn:
+        cur = conn.execute(
+            """UPDATE executions
+               SET finished_at = datetime('now'), status = 'failed', error = ?
+               WHERE status = 'running'""",
+            (err,),
+        )
+        return cur.rowcount
+
+
+def prune_executions(keep_last: int = 1000) -> int:
+    """Keep only the newest `keep_last` executions so SQLite stays small on weak machines."""
+    if keep_last <= 0:
+        return 0
+    with connect() as conn:
+        cur = conn.execute(
+            """DELETE FROM executions
+               WHERE id NOT IN (
+                   SELECT id FROM executions ORDER BY started_at DESC, id DESC LIMIT ?
+               )""",
+            (keep_last,),
+        )
+        return cur.rowcount
 
 
 def log_action(execution_id: int, tool_name: str, arguments: Any,
@@ -241,10 +285,47 @@ def log_action(execution_id: int, tool_name: str, arguments: Any,
                (execution_id, tool_name, arguments, result, duration_ms)
                VALUES (?, ?, ?, ?, ?)""",
             (execution_id, tool_name,
-             json.dumps(arguments) if arguments is not None else None,
-             json.dumps(result) if result is not None else None,
+             json.dumps(arguments, ensure_ascii=False, default=str) if arguments is not None else None,
+             json.dumps(result, ensure_ascii=False, default=str) if result is not None else None,
              duration_ms),
         )
+
+
+def _row_to_action(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    for key in ("arguments", "result"):
+        if key in d and isinstance(d[key], str) and d[key]:
+            try:
+                d[key] = json.loads(d[key])
+            except json.JSONDecodeError:
+                pass
+    return d
+
+
+def list_actions(execution_id: int) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM action_history WHERE execution_id = ? ORDER BY id ASC",
+            (execution_id,),
+        ).fetchall()
+        return [_row_to_action(r) for r in rows]
+
+
+def list_actions_for_executions(execution_ids: list[int]) -> dict[int, list[dict]]:
+    """Batch-load action_history rows for multiple executions in a single SQL query."""
+    if not execution_ids:
+        return {}
+    placeholders = ",".join("?" for _ in execution_ids)
+    out: dict[int, list[dict]] = {eid: [] for eid in execution_ids}
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM action_history WHERE execution_id IN ({placeholders}) ORDER BY id ASC",
+            list(execution_ids),
+        ).fetchall()
+        for r in rows:
+            item = _row_to_action(r)
+            out.setdefault(item["execution_id"], []).append(item)
+    return out
 
 
 # ---- settings (runtime-editable KV) ----

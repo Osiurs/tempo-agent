@@ -16,7 +16,7 @@ def _connect_imap(creds: dict) -> imaplib.IMAP4_SSL:
     host = creds.get("host", "imap.gmail.com")
     port = int(creds.get("port", 993))
     ctx = ssl.create_default_context()
-    m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
+    m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=20)
     m.login(creds["username"], creds["password"])
     return m
 
@@ -181,11 +181,11 @@ def smtp_send_mail(creds: dict, to: str, subject: str, body: str,
     port = int(creds.get("port", 587))
     if port == 465:
         ctx = ssl.create_default_context()
-        with smtplib.SMTP_SSL(host, port, context=ctx) as s:
+        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as s:
             s.login(creds["username"], creds["password"])
             s.send_message(msg, to_addrs=recipients)
     else:
-        with smtplib.SMTP(host, port) as s:
+        with smtplib.SMTP(host, port, timeout=20) as s:
             s.ehlo()
             s.starttls(context=ssl.create_default_context())
             s.ehlo()

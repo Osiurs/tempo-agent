@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -18,52 +19,79 @@ from scheduler.resolver import is_activity_active_now
 logger = logging.getLogger(__name__)
 
 
+def _resolve_tz():
+    try:
+        return ZoneInfo(config.timezone)
+    except Exception:
+        return timezone.utc
+
+
 def _translate_dow(dow: Any) -> Any:
     """Translate numeric day-of-week from Unix cron convention to APScheduler's.
 
     Unix cron: 0 or 7 = Sunday, 1 = Monday ... 6 = Saturday.
     APScheduler: 0 = Monday ... 6 = Sunday.
 
-    The UI, activity_templates and user-facing cron strings all use the Unix
-    convention, so without this translation `day_of_week="1-5"` (Mon-Fri Unix)
-    would fire Tue-Sat, and `"0"` (Sunday) would fire Monday — an off-by-one.
-
     Named values (mon, tue, …) and `*`/`?` pass through unchanged. Lists,
-    ranges and steps are translated component by component.
+    ranges (including Sunday-starting ranges like `0-5`) and steps are translated safely.
     """
     if dow is None:
         return dow
     s = str(dow).strip()
     if not s or s in ("*", "?"):
         return s
-    # Any non-digit character besides the separators/step/range means a named
-    # value is in play (e.g. "mon-fri") — leave it alone.
     if any(c.isalpha() for c in s):
         return s
 
     def map_num(tok: str) -> str:
         n = int(tok)
-        # Unix 0 and 7 → Sunday (APScheduler 6); 1..6 → 0..5
+        if n < 0 or n > 7:
+            raise ValueError(f"day_of_week out of range (0..7): {n}")
         if n in (0, 7):
             return "6"
         return str(n - 1)
 
-    def map_range(tok: str) -> str:
-        if "-" in tok:
-            a, b = tok.split("-", 1)
-            return f"{map_num(a)}-{map_num(b)}"
-        return map_num(tok)
+    def map_range(tok: str, step: str | None = None) -> str:
+        if "-" not in tok:
+            mapped = map_num(tok)
+            return f"{mapped}/{step}" if step else mapped
+
+        a_str, b_str = tok.split("-", 1)
+        ai, bi = int(a_str), int(b_str)
+        if not (0 <= ai <= 7 and 0 <= bi <= 7 and ai <= bi):
+            raise ValueError(f"Invalid day_of_week range: {tok}")
+
+        if ai == 0:
+            if bi in (6, 7):
+                return f"0-6/{step}" if step else "0-6"
+            if bi == 0:
+                return f"6/{step}" if step else "6"
+            if step:
+                st = int(step)
+                days = [0, *range(1, bi + 1)][::st]
+                return ",".join(map_num(str(d)) for d in days)
+            # Unix 0-bi (Sun + Mon..bi) → APScheduler 0..(bi-1) + 6
+            weekday_part = "0" if bi == 1 else f"0-{bi - 1}"
+            return f"{weekday_part},6"
+
+        ma = ai - 1
+        mb = 6 if bi == 7 else bi - 1
+        base_range = f"{ma}-{mb}" if ma <= mb else str(ma)
+        return f"{base_range}/{step}" if step else base_range
 
     out_parts: list[str] = []
     for comma_part in s.split(","):
-        if "/" in comma_part:
-            base, step = comma_part.split("/", 1)
+        part = comma_part.strip()
+        if not part:
+            continue
+        if "/" in part:
+            base, step = part.split("/", 1)
             if base in ("*", ""):
                 out_parts.append(f"*/{step}")
             else:
-                out_parts.append(f"{map_range(base)}/{step}")
+                out_parts.append(map_range(base, step=step))
         else:
-            out_parts.append(map_range(comma_part))
+            out_parts.append(map_range(part))
     return ",".join(out_parts)
 
 
@@ -77,7 +105,7 @@ def _build_trigger(config_: dict[str, Any]):
     """
     t = (config_ or {}).get("type")
     rest = {k: v for k, v in (config_ or {}).items() if k != "type"}
-    tz = config.timezone
+    tz = _resolve_tz()
 
     if t == "cron":
         if "day_of_week" in rest:
@@ -100,11 +128,18 @@ async def _dispatch(activity_id: int) -> None:
 
 class AgentScheduler:
     def __init__(self, reload_interval: int = 60):
-        self.scheduler = AsyncIOScheduler(timezone=config.timezone)
+        self._last_tz_name = config.timezone
+        self.scheduler = AsyncIOScheduler(timezone=_resolve_tz())
         self.reload_interval = reload_interval
         self.job_map: dict[int, str] = {}
+        self._reload_ticks = 0
+
+    @property
+    def running(self) -> bool:
+        return bool(self.scheduler.running)
 
     def start(self) -> None:
+        set_active_scheduler(self)
         self.reload()
         self.scheduler.add_job(
             self.reload, IntervalTrigger(seconds=self.reload_interval),
@@ -114,10 +149,17 @@ class AgentScheduler:
         logger.info("Scheduler started (timezone=%s)", config.timezone)
 
     def shutdown(self) -> None:
-        self.scheduler.shutdown(wait=False)
+        if _active_scheduler is self:
+            set_active_scheduler(None)
+        if self.scheduler.running:
+            self.scheduler.shutdown(wait=False)
 
     def reload(self) -> None:
         """Pull latest activities from DB and sync jobs."""
+        if config.timezone != self._last_tz_name:
+            self._last_tz_name = config.timezone
+            self.scheduler.timezone = _resolve_tz()
+
         activities = db.list_activities()
         scheduled = {a["id"]: a for a in activities
                      if a["enabled"] and a["trigger_type"] == "schedule"}
@@ -131,10 +173,25 @@ class AgentScheduler:
         for aid in current - wanted:
             self._remove(aid)
 
+        # Light hourly housekeeping to keep SQLite small on low-end storage
+        self._reload_ticks += 1
+        if self._reload_ticks % 60 == 1:
+            try:
+                db.prune_executions(keep_last=1000)
+            except Exception:
+                pass
+
     def _schedule(self, activity: dict) -> None:
-        trigger = _build_trigger(activity["trigger_config"] or {})
+        try:
+            trigger = _build_trigger(activity["trigger_config"] or {})
+        except Exception as exc:
+            logger.warning("Activity #%s has invalid trigger_config (%s): %s",
+                           activity["id"], activity.get("trigger_config"), exc)
+            self._remove(activity["id"])
+            return
         if trigger is None:
-            logger.warning("Activity #%s has invalid trigger_config", activity["id"])
+            logger.warning("Activity #%s has unsupported trigger_config", activity["id"])
+            self._remove(activity["id"])
             return
         job_id = f"activity_{activity['id']}"
         self.scheduler.add_job(
@@ -157,3 +214,28 @@ class AgentScheduler:
                     "next_run": job.next_run_time.isoformat(),
                 })
         return sorted(out, key=lambda x: x["next_run"])[:limit]
+
+
+_active_scheduler: AgentScheduler | None = None
+
+
+def set_active_scheduler(sched: AgentScheduler | None) -> None:
+    global _active_scheduler
+    _active_scheduler = sched
+
+
+def get_active_scheduler() -> AgentScheduler | None:
+    return _active_scheduler
+
+
+def is_scheduler_running() -> bool:
+    return bool(_active_scheduler and _active_scheduler.running)
+
+
+def notify_scheduler_reload() -> None:
+    """Trigger an immediate scheduler sync if a scheduler is active in this process."""
+    if _active_scheduler is not None:
+        try:
+            _active_scheduler.reload()
+        except Exception:
+            logger.exception("Immediate scheduler reload failed")

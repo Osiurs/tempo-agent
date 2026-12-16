@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Logs · Tempo{% endblock %}
+{% block title %}Nhật ký chạy · Tempo{% endblock %}
 
 {% block content %}
 <div class="space-y-6">
@@ -8,11 +8,11 @@
   <section>
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
       <i class="ph ph-list-magnifying-glass text-sm"></i>
-      <span>EXECUTION HISTORY</span>
+      <span>NHẬT KÝ HOẠT ĐỘNG</span>
     </div>
-    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Logs</h1>
+    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Nhật ký chạy</h1>
     <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
-      Lịch sử mỗi lần activity chạy, kèm output và lỗi (nếu có).
+      Xem lại chi tiết từng lần AI thực hiện công việc, các công cụ đã dùng, câu trả lời và thông báo lỗi (nếu có).
     </p>
   </section>
 
@@ -38,7 +38,7 @@
 
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-medium truncate">{{ e.activity_name or ('Activity #' ~ e.activity_id) }}</span>
+                <span class="font-medium truncate">{{ e.activity_name or ('Công việc #' ~ e.activity_id) }}</span>
                 <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-full
                              {% if badge[0] == 'accent' %}bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400
                              {% elif badge[0] == 'rose' %}bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400
@@ -59,6 +59,9 @@
             </div>
 
             <div class="hidden sm:flex items-center gap-3 text-xs font-mono text-zinc-500 shrink-0">
+              {% if e.actions %}
+                <span>{{ e.actions|length }} bước</span>
+              {% endif %}
               {% if e.tokens_used %}
                 <span class="num">{{ e.tokens_used }} tokens</span>
               {% endif %}
@@ -72,29 +75,47 @@
               {% set err_user = e.error|error_user %}
               {% set err_raw = e.error|error_raw %}
               <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Lỗi</div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Nguyên nhân lỗi</div>
                 <div class="bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200 p-3 rounded-lg text-sm leading-relaxed">
                   {{ err_user }}
                 </div>
                 {% if err_raw and err_raw != err_user %}
                   <details class="mt-1.5">
-                    <summary class="text-[11px] font-mono text-rose-600/80 dark:text-rose-400/80 cursor-pointer hover:text-rose-700 dark:hover:text-rose-300 select-none">
-                      Chi tiết kỹ thuật
+                    <summary class="text-[11px] font-mono text-rose-600/80 dark:text-rose-400/80 cursor-pointer hover:text-rose-700 dark:hover:text-red-300 select-none">
+                      Xem chi tiết kỹ thuật
                     </summary>
                     <pre class="mt-1.5 text-[11px] font-mono bg-rose-50/60 dark:bg-rose-500/5 text-rose-700/90 dark:text-rose-300/80 p-2.5 rounded-lg overflow-auto whitespace-pre-wrap">{{ err_raw }}</pre>
                   </details>
                 {% endif %}
               </div>
             {% endif %}
+
+            {% if e.actions %}
+              <div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Các công cụ AI đã thực hiện</div>
+                <div class="flex flex-wrap gap-1.5">
+                  {% for act in e.actions %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono text-xs">
+                      <i class="ph ph-wrench text-accent-600 text-[11px]"></i>
+                      <span>{{ act.tool_name }}</span>
+                      {% if act.duration_ms is not none %}
+                        <span class="text-zinc-400 text-[10px]">({{ act.duration_ms }}ms)</span>
+                      {% endif %}
+                    </span>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endif %}
+
             {% if e.output %}
               <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Output</div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Kết quả AI trả về</div>
                 <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto max-h-64 whitespace-pre-wrap">{{ e.output | tojson(indent=2) if e.output is mapping else e.output }}</pre>
               </div>
             {% endif %}
             {% if e.input %}
               <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Input</div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Thông tin đầu vào</div>
                 <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto whitespace-pre-wrap">{{ e.input | tojson(indent=2) if e.input is mapping else e.input }}</pre>
               </div>
             {% endif %}
@@ -105,9 +126,9 @@
   {% else %}
     <div class="card p-10 text-center">
       <i class="ph ph-list-magnifying-glass text-4xl text-zinc-400 dark:text-zinc-600"></i>
-      <h3 class="mt-4 font-semibold tracking-tight">Chưa có log nào</h3>
+      <h3 class="mt-4 font-semibold tracking-tight">Chưa có nhật ký nào</h3>
       <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto">
-        Khi activity chạy, log sẽ hiện ở đây với status, output và token count.
+        Khi công việc tự động chạy, kết quả và các bước thực hiện sẽ được ghi lại chi tiết ở đây.
       </p>
     </div>
   {% endif %}

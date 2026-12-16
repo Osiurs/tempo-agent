@@ -47,7 +47,7 @@ python -m cli.main activity add 1 "Tom tat email" \
 python main.py
 ```
 
-API served at `http://127.0.0.1:8000`. OpenAPI docs: `/docs`.
+Web UI & API served at `http://127.0.0.1:8000`. OpenAPI docs: `/api/docs`.
 
 ## Supported LLM providers
 
@@ -107,11 +107,11 @@ python -m cli.main tool list
 
 ## REST API
 
-- `GET  /profiles` / `POST /profiles` / `PATCH /profiles/{id}` / `DELETE /profiles/{id}`
-- `GET  /activities` / `POST /activities` / `PATCH /activities/{id}` / `DELETE /activities/{id}`
-- `POST /activities/{id}/run` — run immediately (bypasses time window)
-- `GET  /executions`
-- `GET  /tools`
+- `GET  /api/profiles` / `POST /api/profiles` / `PATCH /api/profiles/{id}` / `DELETE /api/profiles/{id}`
+- `GET  /api/activities` / `POST /api/activities` / `PATCH /api/activities/{id}` / `DELETE /api/activities/{id}`
+- `POST /api/activities/{id}/run` — run immediately (bypasses time window)
+- `GET  /api/executions`
+- `GET  /api/tools`
 
 ## Writing custom tools
 

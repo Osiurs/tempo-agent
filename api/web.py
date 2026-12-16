@@ -6,15 +6,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from agent import tools as tool_registry
+from agent.llm import is_local_endpoint
 from agent.runner import run_activity
 from core import db
 from core.config import config
-from scheduler.resolver import get_active_profiles
+from scheduler.engine import is_scheduler_running, notify_scheduler_reload
+from scheduler.resolver import is_in_window
 
 ROOT = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(ROOT / "web" / "templates"))
@@ -67,7 +69,7 @@ def _format_duration_vi(seconds) -> str:
 
 
 def _format_uptime(delta: timedelta) -> str:
-    total = int(delta.total_seconds())
+    total = max(0, int(delta.total_seconds()))
     d, rem = divmod(total, 86400)
     h, rem = divmod(rem, 3600)
     m, _ = divmod(rem, 60)
@@ -84,42 +86,78 @@ def _cron_from_cfg(cfg) -> str | None:
     return " ".join(str(cfg.get(k, "*")) for k in ("minute", "hour", "day", "month", "day_of_week"))
 
 
+_DOW_MAP = {
+    "0": "CN", "1": "T2", "2": "T3", "3": "T4", "4": "T5", "5": "T6", "6": "T7", "7": "CN",
+    "mon": "T2", "tue": "T3", "wed": "T4", "thu": "T5", "fri": "T6", "sat": "T7", "sun": "CN",
+}
+
+
+def _dow_to_vi(dow: str) -> str:
+    low = dow.strip().lower()
+    if low == "*":
+        return "hàng ngày"
+    parts = []
+    for seg in low.split(","):
+        if "-" in seg:
+            a, b = seg.split("-", 1)
+            parts.append(f"{_DOW_MAP.get(a, a)} đến {_DOW_MAP.get(b, b)}")
+        else:
+            parts.append(_DOW_MAP.get(seg, seg))
+    return ", ".join(parts)
+
+
 def _cron_to_vi(cron) -> str:
     if not cron:
         return ""
-    parts = cron.split()
+    parts = str(cron).strip().split()
     if len(parts) != 5:
-        return cron
+        return str(cron)
     mi, hr, dom, mon, dow = parts
-    DOW = {"0": "CN", "1": "T2", "2": "T3", "3": "T4", "4": "T5", "5": "T6", "6": "T7", "7": "CN"}
-    m = re.match(r"\*/(\d+)$", mi)
-    if m and hr == "*":
-        return f"mỗi {m.group(1)} phút"
-    m = re.match(r"\*/(\d+)$", hr)
-    if mi == "0" and m and dow == "*":
-        return f"mỗi {m.group(1)} giờ"
-    if mi.isdigit() and hr == "*" and dow == "*":
+
+    m = re.match(r"^\*/(\d+)$", mi)
+    if m and hr == "*" and dom == "*" and mon == "*":
+        prefix = "" if dow == "*" else f"{_dow_to_vi(dow)}, "
+        return f"{prefix}mỗi {m.group(1)} phút"
+
+    m = re.match(r"^\*/(\d+)$", hr)
+    if mi.isdigit() and m and dom == "*" and mon == "*":
+        prefix = "" if dow == "*" else f"{_dow_to_vi(dow)}, "
+        return f"{prefix}mỗi {m.group(1)} giờ"
+
+    m = re.match(r"^(\d+)-(\d+)/(\d+)$", hr)
+    if mi.isdigit() and m and dom == "*" and mon == "*":
+        prefix = "" if dow == "*" else f"{_dow_to_vi(dow)}, "
+        return f"{prefix}mỗi {m.group(3)} giờ ({int(m.group(1)):02d}h–{int(m.group(2)):02d}h)"
+
+    if mi.isdigit() and hr == "*" and dom == "*" and mon == "*" and dow == "*":
         return f"mỗi giờ, phút :{int(mi):02d}"
-    if mi.isdigit() and hr.isdigit() and dow == "*" and dom == "*":
-        return f"{int(hr):02d}:{int(mi):02d} hàng ngày"
-    if mi.isdigit() and hr.isdigit() and dow != "*" and dom == "*":
-        if "-" in dow:
-            a, b = dow.split("-")
-            label = f"{DOW.get(a, a)} đến {DOW.get(b, b)}"
-        elif "," in dow:
-            label = " ".join(DOW.get(x, x) for x in dow.split(","))
-        else:
-            label = DOW.get(dow, dow)
-        return f"{label} {int(hr):02d}:{int(mi):02d}"
-    return cron
+
+    if mi.isdigit() and hr.isdigit() and dom == "*" and mon == "*":
+        t_str = f"{int(hr):02d}:{int(mi):02d}"
+        if dow == "*":
+            return f"{t_str} hàng ngày"
+        return f"{_dow_to_vi(dow)} lúc {t_str}"
+
+    if mi.isdigit() and hr.isdigit() and dom.isdigit() and mon == "*" and dow == "*":
+        return f"ngày {int(dom)} hàng tháng lúc {int(hr):02d}:{int(mi):02d}"
+
+    return str(cron)
+
+
+def _interval_to_vi(cfg: dict) -> str:
+    if not cfg or cfg.get("type") != "interval":
+        return ""
+    if cfg.get("seconds"):
+        return f"mỗi {cfg['seconds']} giây"
+    if cfg.get("minutes"):
+        return f"mỗi {cfg['minutes']} phút"
+    if cfg.get("hours"):
+        return f"mỗi {cfg['hours']} giờ"
+    return "định kỳ"
 
 
 def _parse_error(err) -> dict:
-    """Return {'user': str, 'raw': str, 'status': int|None} from a stored error.
-
-    Newer executions store a JSON object with user/raw/status; older ones store a
-    plain string. The plain string is shown as both user and raw to stay readable.
-    """
+    """Return {'user': str, 'raw': str, 'status': int|None} from a stored error."""
     if not err:
         return {"user": "", "raw": "", "status": None}
     s = str(err)
@@ -155,6 +193,25 @@ templates.env.filters["error_raw"] = _error_raw
 router = APIRouter(include_in_schema=False)
 
 
+# ==================== PWA root Service Worker & Manifest ====================
+
+@router.get("/sw.js")
+def root_service_worker():
+    return FileResponse(
+        path=str(ROOT / "web" / "static" / "sw.js"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/manifest.json")
+def root_manifest():
+    return FileResponse(
+        path=str(ROOT / "web" / "static" / "manifest.json"),
+        media_type="application/manifest+json",
+    )
+
+
 # ==================== render helper + global ctx ====================
 
 def _nav_counts():
@@ -173,11 +230,19 @@ def _nav_counts():
 def _system_status() -> dict:
     try:
         from api.main import START_TIME
-        uptime = _format_uptime(datetime.utcnow() - START_TIME)
+        uptime = _format_uptime(datetime.now(timezone.utc) - START_TIME)
     except Exception:
         uptime = "—"
     model = (config.llm_model or "").split(":")[-1][:20] or None
-    return {"model": model, "timezone": config.timezone, "uptime": uptime}
+    llm_ok = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
+    return {
+        "model": model,
+        "timezone": config.timezone,
+        "uptime": uptime,
+        "scheduler_running": is_scheduler_running(),
+        "llm_configured": llm_ok,
+        "password_enabled": bool((config.app_password or "").strip()),
+    }
 
 
 def _tpl(request: Request, name: str, **ctx):
@@ -194,18 +259,85 @@ def _attach_profile_names(activities: list[dict], profiles: list[dict]) -> list[
 
 
 def _attach_activity_counts(profiles: list[dict]) -> list[dict]:
+    all_acts = db.list_activities()
+    counts: dict[int, int] = {}
+    for a in all_acts:
+        counts[a["profile_id"]] = counts.get(a["profile_id"], 0) + 1
     for p in profiles:
-        p["activity_count"] = len(db.list_activities(profile_id=p["id"]))
+        p["activity_count"] = counts.get(p["id"], 0)
     return profiles
 
 
-# ==================== dashboard data ====================
+# ==================== dashboard & schedule helpers ====================
 
 def _parse_hhmm(s) -> float:
     parts = str(s).split(":")
     h = int(parts[0])
     m = int(parts[1]) if len(parts) > 1 else 0
     return h + m / 60
+
+
+def _compute_window_bands(tw: dict | None, today_isoweekday: int) -> list[dict]:
+    """Return 0, 1, or 2 [start, end] hour segments on [0..24] for today's 24h timeline."""
+    if not tw:
+        return []
+    days = tw.get("days") or [1, 2, 3, 4, 5, 6, 7]
+    if today_isoweekday not in days:
+        return []
+    try:
+        start = max(0.0, min(24.0, _parse_hhmm(tw.get("start", "00:00"))))
+        end = max(0.0, min(24.0, _parse_hhmm(tw.get("end", "23:59"))))
+    except Exception:
+        return []
+    if start <= end:
+        return [{"start": start, "end": end}]
+    # Overnight window (e.g. 22:00 -> 06:00): split into [0..end] and [start..24]
+    bands = []
+    if end > 0:
+        bands.append({"start": 0.0, "end": end})
+    if start < 24:
+        bands.append({"start": start, "end": 24.0})
+    return bands
+
+
+def _next_fire_for_activity(activity: dict, profile: dict | None, now: datetime) -> tuple[datetime | None, str]:
+    """Compute the next fire datetime (respecting profile enabled & time_window) and human trigger label."""
+    if not activity.get("enabled") or activity.get("trigger_type") != "schedule":
+        return None, ""
+    if profile is not None and not profile.get("enabled"):
+        return None, ""
+
+    cfg = activity.get("trigger_config") or {}
+    window = profile.get("time_window") if profile else None
+    cron = _cron_from_cfg(cfg)
+
+    if cron:
+        label = _cron_to_vi(cron)
+        try:
+            from croniter import croniter
+            itr = croniter(cron, now)
+            for _ in range(60):
+                nxt = itr.get_next(datetime)
+                if nxt.tzinfo is None:
+                    nxt = nxt.replace(tzinfo=_tz())
+                if is_in_window(nxt, window):
+                    return nxt, label
+        except Exception:
+            return None, label
+        return None, label
+
+    if cfg.get("type") == "interval":
+        label = _interval_to_vi(cfg)
+        step = int(cfg.get("seconds") or (cfg.get("minutes") or 0) * 60 or (cfg.get("hours") or 0) * 3600)
+        if step > 0:
+            candidate = now + timedelta(seconds=step)
+            for _ in range(60):
+                if is_in_window(candidate, window):
+                    return candidate, label
+                candidate += timedelta(seconds=step)
+        return None, label
+
+    return None, ""
 
 
 def _build_timeline(activities, profiles, executions_today):
@@ -218,112 +350,88 @@ def _build_timeline(activities, profiles, executions_today):
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     tomorrow = midnight + timedelta(days=1)
 
-    fails_by_act = {}
+    execs_by_act: dict[int, list[tuple[float, str]]] = {}
     for e in executions_today:
-        if e.get("status") in ("failed", "timeout"):
-            try:
-                dt = datetime.fromisoformat(str(e["started_at"]).replace("Z", "+00:00"))
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                lt = dt.astimezone(_tz())
-                fails_by_act.setdefault(e["activity_id"], []).append(lt.hour + lt.minute / 60)
-            except Exception:
-                pass
+        try:
+            dt = datetime.fromisoformat(str(e["started_at"]).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            lt = dt.astimezone(_tz())
+            kind = "fail" if e.get("status") in ("failed", "timeout") else "ok"
+            execs_by_act.setdefault(e["activity_id"], []).append((lt.hour + lt.minute / 60, kind))
+        except Exception:
+            pass
 
     rows = []
     for a in activities:
         if not a.get("enabled") or a.get("trigger_type") != "schedule":
             continue
+        p = pmap.get(a["profile_id"])
+        if p and not p.get("enabled"):
+            continue
         cfg = a.get("trigger_config") or {}
         cron = _cron_from_cfg(cfg)
-        p = pmap.get(a["profile_id"])
         profile_name = p["name"] if p else "?"
-        band = None
-        if p and p.get("time_window"):
-            tw = p["time_window"]
-            try:
-                band = {
-                    "start": _parse_hhmm(tw.get("start", "0:0")),
-                    "end": _parse_hhmm(tw.get("end", "23:59")),
-                }
-            except Exception:
-                band = None
-        meta_cron = _cron_to_vi(cron)
-        meta = f"{profile_name} - {meta_cron}" if meta_cron else profile_name
-        marks = []
+        window = p.get("time_window") if p else None
+        bands = _compute_window_bands(window, now.isoweekday())
+
+        meta_sched = _cron_to_vi(cron) if cron else _interval_to_vi(cfg)
+        meta = f"{profile_name} · {meta_sched}" if meta_sched else profile_name
+
+        # Actual past runs today from DB
+        marks = [{"hour": hr, "kind": kind} for (hr, kind) in execs_by_act.get(a["id"], [])]
+
+        # Upcoming scheduled ticks from `now` until midnight
         if cron and croniter:
             try:
-                itr = croniter(cron, midnight)
-                while True:
+                itr = croniter(cron, now)
+                for _ in range(96):
                     nxt = itr.get_next(datetime)
                     if nxt >= tomorrow:
                         break
-                    h = nxt.hour + nxt.minute / 60
-                    kind = "ok" if nxt <= now else "next"
-                    marks.append({"hour": h, "kind": kind})
+                    if is_in_window(nxt, window):
+                        marks.append({"hour": nxt.hour + nxt.minute / 60, "kind": "next"})
             except Exception:
                 pass
         elif cfg.get("type") == "interval":
-            step = cfg.get("seconds") or (cfg.get("minutes") or 0) * 60 or (cfg.get("hours") or 0) * 3600
-            if step:
-                t = midnight
-                while t < tomorrow:
-                    h = t.hour + t.minute / 60
-                    kind = "ok" if t <= now else "next"
-                    marks.append({"hour": h, "kind": kind})
+            step = int(cfg.get("seconds") or (cfg.get("minutes") or 0) * 60 or (cfg.get("hours") or 0) * 3600)
+            if step >= 300:  # Only plot intervals >= 5 min so dots don't overlap into a solid bar
+                t = now + timedelta(seconds=step)
+                while t < tomorrow and len(marks) < 60:
+                    if is_in_window(t, window):
+                        marks.append({"hour": t.hour + t.minute / 60, "kind": "next"})
                     t += timedelta(seconds=step)
 
-        for fh in fails_by_act.get(a["id"], []):
-            replaced = False
-            for m in marks:
-                if abs(m["hour"] - fh) < 0.5 and m["kind"] == "ok":
-                    m["kind"] = "fail"
-                    replaced = True
-                    break
-            if not replaced:
-                marks.append({"hour": fh, "kind": "fail"})
-
-        rows.append({"id": a["id"], "name": a["name"], "meta": meta, "band": band, "marks": marks})
+        rows.append({"id": a["id"], "name": a["name"], "meta": meta, "bands": bands, "marks": marks})
         if len(rows) >= 6:
             break
     return rows
 
 
 def _build_queue(activities, profiles, limit=4):
-    try:
-        from croniter import croniter
-    except Exception:
-        return []
-    pmap = {p["id"]: p["name"] for p in profiles}
+    pmap = {p["id"]: p for p in profiles}
     now = _now_local()
     horizon = now + timedelta(hours=48)
     upcoming = []
     for a in activities:
-        if not a.get("enabled") or a.get("trigger_type") != "schedule":
-            continue
-        cfg = a.get("trigger_config") or {}
-        cron = _cron_from_cfg(cfg)
-        if not cron:
-            continue
-        try:
-            nxt = croniter(cron, now).get_next(datetime)
-            if nxt.tzinfo is None:
-                nxt = nxt.replace(tzinfo=_tz())
-            if nxt <= horizon:
-                upcoming.append((nxt, {
-                    "id": a["id"], "name": a["name"],
-                    "profile": pmap.get(a["profile_id"], "?"),
-                    "trigger": _cron_to_vi(cron),
-                    "at": nxt,
-                }))
-        except Exception:
-            pass
+        p = pmap.get(a["profile_id"])
+        nxt, label = _next_fire_for_activity(a, p, now)
+        if nxt and nxt <= horizon:
+            upcoming.append((nxt, {
+                "id": a["id"],
+                "name": a["name"],
+                "profile": p["name"] if p else "?",
+                "trigger": label or "theo lịch",
+                "at": nxt,
+            }))
     upcoming.sort(key=lambda x: x[0])
     out = []
     for dt, item in upcoming[:limit]:
         delta = dt - now
-        mins = int(delta.total_seconds() // 60)
-        if mins < 60:
+        mins = max(0, int(delta.total_seconds() // 60))
+        if mins < 1:
+            eta = "ngay bây giờ"
+        elif mins < 60:
             eta = f"sau {mins} phút"
         elif mins < 60 * 24:
             h, m = divmod(mins, 60)
@@ -352,15 +460,9 @@ def page_dashboard(request: Request):
     today = [e for e in all_execs if e["started_at"] >= utc_cutoff]
     prev_day = [e for e in all_execs if utc_prev <= e["started_at"] < utc_cutoff]
 
-    def _count_ok(items):
-        return sum(1 for e in items if e.get("status") == "success")
-
-    def _count_fail(items):
-        return sum(1 for e in items if e.get("status") in ("failed", "timeout"))
-
     runs_today = len(today)
-    ok_today = _count_ok(today)
-    fail_today = _count_fail(today)
+    ok_today = sum(1 for e in today if e.get("status") == "success")
+    fail_today = sum(1 for e in today if e.get("status") in ("failed", "timeout"))
     success_pct_val = (ok_today / runs_today * 100) if runs_today else None
     tokens_today = sum((e.get("tokens_used") or 0) for e in today)
 
@@ -379,7 +481,9 @@ def page_dashboard(request: Request):
     amap = {a["id"]: a["name"] for a in activities}
     pmap_name = {p["id"]: p["name"] for p in profiles}
     activity_profile = {a["id"]: a["profile_id"] for a in activities}
-    recent = db.list_executions(limit=8)
+    recent = all_execs[:8]
+    actions_by_exec = db.list_actions_for_executions([e["id"] for e in recent])
+
     recent_runs = []
     for e in recent:
         dur = None
@@ -390,16 +494,8 @@ def page_dashboard(request: Request):
                 dur = (f - s).total_seconds()
         except Exception:
             pass
-        tools_str = ""
-        try:
-            with db.connect() as con:
-                rows = con.execute(
-                    "SELECT tool_name FROM action_logs WHERE execution_id=? ORDER BY id LIMIT 3",
-                    (e["id"],),
-                ).fetchall()
-                tools_str = ", ".join(r["tool_name"] for r in rows)
-        except Exception:
-            pass
+        tool_names = list(dict.fromkeys(a["tool_name"] for a in actions_by_exec.get(e["id"], [])))
+        tools_str = ", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")
         recent_runs.append({
             "id": e["id"],
             "activity_id": e["activity_id"],
@@ -417,12 +513,13 @@ def page_dashboard(request: Request):
     for e in today:
         if e.get("status") in ("failed", "timeout") and e["activity_id"] not in seen:
             seen.add(e["activity_id"])
+            friendly_err = _error_user(e.get("error")).strip().split("\n")[0][:160]
             error_items.append({
                 "activity_id": e["activity_id"],
                 "execution_id": e["id"],
                 "name": amap.get(e["activity_id"], f"Activity #{e['activity_id']}"),
                 "at": _to_local(e["started_at"], "%H:%M"),
-                "error": (e.get("error") or "").strip().split("\n")[0][:120] or "Không có chi tiết lỗi",
+                "error": friendly_err or "Không có chi tiết lỗi",
             })
             if len(error_items) >= 3:
                 break
@@ -432,16 +529,23 @@ def page_dashboard(request: Request):
     next_minute_label = None
     if queue:
         try:
-            mins = int((queue[0].get("at") - now).total_seconds() // 60)
-            if mins < 0:
-                mins = 0
-            next_minute_label = f"{mins} phút"
+            mins = max(0, int((queue[0].get("at") - now).total_seconds() // 60))
+            next_minute_label = "ít hơn 1 phút" if mins == 0 else f"{mins} phút"
         except Exception:
             next_minute_label = queue[0].get("eta")
 
     runs_delta = runs_today - len(prev_day)
+    sys_status = _system_status()
+    onboarding = {
+        "has_llm": sys_status["llm_configured"],
+        "has_profile": len(profiles) > 0,
+        "has_activity": len(activities) > 0,
+    }
+    onboarding["all_done"] = onboarding["has_llm"] and onboarding["has_profile"] and onboarding["has_activity"]
 
     return _tpl(request, "dashboard.html",
+        status=sys_status,
+        onboarding=onboarding,
         date_label=_format_vn_date(now),
         now_hour=now.hour + now.minute / 60,
         runs_today=runs_today,
@@ -483,12 +587,14 @@ def page_activity_detail(request: Request, activity_id: int):
         raise HTTPException(404)
     profiles = db.list_profiles()
     pmap = {p["id"]: p for p in profiles}
-    a["profile_name"] = pmap.get(a["profile_id"], {}).get("name", "?")
+    parent_profile = pmap.get(a["profile_id"])
+    a["profile_name"] = parent_profile["name"] if parent_profile else "?"
 
     cron = _cron_from_cfg(a.get("trigger_config"))
-    schedule_vi = _cron_to_vi(cron) if cron else None
+    schedule_vi = _cron_to_vi(cron) if cron else _interval_to_vi(a.get("trigger_config") or {}) or None
 
     executions = db.list_executions(activity_id=activity_id, limit=20)
+    actions_by_exec = db.list_actions_for_executions([e["id"] for e in executions])
 
     ok = sum(1 for e in executions if e.get("status") == "success")
     fail = sum(1 for e in executions if e.get("status") in ("failed", "timeout"))
@@ -507,27 +613,12 @@ def page_activity_detail(request: Request, activity_id: int):
             pass
     avg_dur = (sum(durations) / len(durations)) if durations else None
 
-    next_run = None
-    if a.get("enabled") and cron:
-        try:
-            from croniter import croniter
-            nxt = croniter(cron, _now_local()).get_next(datetime)
-            if nxt.tzinfo is None:
-                nxt = nxt.replace(tzinfo=_tz())
-            next_run = nxt.strftime("%H:%M · %d/%m")
-        except Exception:
-            pass
+    nxt_dt, _ = _next_fire_for_activity(a, parent_profile, _now_local())
+    next_run = nxt_dt.strftime("%H:%M · %d/%m") if nxt_dt else None
 
     for e in executions:
-        try:
-            with db.connect() as con:
-                rows = con.execute(
-                    "SELECT tool_name FROM action_logs WHERE execution_id=? ORDER BY id LIMIT 3",
-                    (e["id"],),
-                ).fetchall()
-                e["tools_str"] = ", ".join(r["tool_name"] for r in rows) or "—"
-        except Exception:
-            e["tools_str"] = "—"
+        tool_names = list(dict.fromkeys(act["tool_name"] for act in actions_by_exec.get(e["id"], [])))
+        e["tools_str"] = (", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")) if tool_names else "—"
 
     return _tpl(request, "activity_detail.html",
         activity=a,
@@ -549,8 +640,10 @@ def page_executions(request: Request, activity: int | None = None):
     activities = db.list_activities()
     amap = {a["id"]: a["name"] for a in activities}
     executions = db.list_executions(activity_id=activity, limit=100)
+    actions_by_exec = db.list_actions_for_executions([e["id"] for e in executions])
     for e in executions:
         e["activity_name"] = amap.get(e["activity_id"])
+        e["actions"] = actions_by_exec.get(e["id"], [])
     return _tpl(request, "executions.html", executions=executions)
 
 
@@ -562,6 +655,7 @@ def htmx_toggle_profile(request: Request, profile_id: int):
     if not p:
         raise HTTPException(404)
     db.update_profile(profile_id, enabled=not p["enabled"])
+    notify_scheduler_reload()
     p = db.get_profile(profile_id)
     p["activity_count"] = len(db.list_activities(profile_id=profile_id))
     return _tpl(request, "partials/profile_card.html", profile=p)
@@ -570,6 +664,7 @@ def htmx_toggle_profile(request: Request, profile_id: int):
 @router.delete("/profiles/{profile_id}", response_class=HTMLResponse)
 def htmx_delete_profile(profile_id: int):
     db.delete_profile(profile_id)
+    notify_scheduler_reload()
     return HTMLResponse("")
 
 
@@ -579,6 +674,7 @@ def htmx_toggle_activity(request: Request, activity_id: int):
     if not a:
         raise HTTPException(404)
     db.update_activity(activity_id, enabled=not a["enabled"])
+    notify_scheduler_reload()
     a = db.get_activity(activity_id)
     p = db.get_profile(a["profile_id"])
     a["profile_name"] = p["name"] if p else "?"
@@ -588,6 +684,7 @@ def htmx_toggle_activity(request: Request, activity_id: int):
 @router.delete("/activities/{activity_id}", response_class=HTMLResponse)
 def htmx_delete_activity(activity_id: int):
     db.delete_activity(activity_id)
+    notify_scheduler_reload()
     return HTMLResponse("")
 
 
@@ -613,6 +710,7 @@ def page_setup(request: Request):
     }
     key = current["LLM_API_KEY"] or ""
     current["LLM_API_KEY_MASKED"] = ("•" * max(0, len(key) - 4) + key[-4:]) if key else ""
+    current["HAS_APP_PASSWORD"] = bool((config.app_password or "").strip())
     return _tpl(request, "setup.html", cfg=current)
 
 
@@ -654,7 +752,6 @@ def page_machines(request: Request):
             "online": mcp_bridge.get_session(m["id"]) is not None,
             "last_seen_local": _to_local(m.get("last_seen_at")) if m.get("last_seen_at") else "",
         })
-    # Public base URL for ws:// hint — fall back to the request's own host.
     ws_host = request.url.netloc
     ws_scheme = "wss" if request.url.scheme == "https" else "ws"
     ws_base = f"{ws_scheme}://{ws_host}"

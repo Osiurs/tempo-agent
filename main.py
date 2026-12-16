@@ -30,6 +30,7 @@ def _setup_logging() -> None:
 
 async def _serve(run_api: bool, run_sched: bool) -> None:
     db.init_db()
+    db.cleanup_stale_executions()
     from core.config import load_db_overrides
     load_db_overrides()
     tool_registry.load_builtin_tools()
@@ -83,6 +84,11 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
     if server:
         server.should_exit = True
         await asyncio.sleep(0.2)
+    try:
+        from agent.llm import get_llm
+        await get_llm().aclose()
+    except Exception:
+        pass
 
 
 def main() -> int:

@@ -216,12 +216,12 @@ async def mcp_endpoint(ws: WebSocket):
     )
     mcp_bridge.register_session(session)
 
+    import time as _time
+    last_touched = _time.monotonic()
+
     # Reader task: receive frames, hand to session.on_message for responses,
     # or process companion-initiated notifications (platform/hostname + tools list).
     try:
-        # Companion posts `client/hello` as a notification right after auth/ok,
-        # giving us platform + hostname. We don't block waiting; it comes in
-        # the main receive loop below.
         while True:
             raw = await ws.receive_text()
             try:
@@ -230,14 +230,19 @@ async def mcp_endpoint(ws: WebSocket):
                 log.warning("machine %s sent invalid JSON", machine_id)
                 continue
 
+            now_mono = _time.monotonic()
+            if now_mono - last_touched >= 30.0:
+                last_touched = now_mono
+                try:
+                    db.touch_machine(machine_id)
+                except Exception:
+                    pass
+
             method = frame.get("method")
             if method == "client/hello":
                 p = frame.get("params") or {}
                 platform = p.get("platform", "")
                 hostname = p.get("hostname", "")
-                # Always clear the pair code on the first successful hello —
-                # whether the companion authed via code OR via a token that was
-                # still attached to a row holding an unconsumed code.
                 fresh = db.get_machine(machine_id) or {}
                 if fresh.get("pair_code"):
                     db.consume_pair_code(machine_id, platform, hostname)
@@ -248,6 +253,7 @@ async def mcp_endpoint(ws: WebSocket):
                             "UPDATE machines SET platform = ?, hostname = ? WHERE id = ?",
                             (platform, hostname, machine_id),
                         )
+                last_touched = now_mono
                 # Kick off tool discovery asynchronously so we don't block the reader.
                 asyncio.create_task(_discover_tools(session))
             elif "id" in frame:

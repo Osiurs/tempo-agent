@@ -8,26 +8,53 @@ unrecoverable — users will have to re-enter them.
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from core import db
+from core.config import config
 
 
 _SETTINGS_KEY = "FERNET_KEY"
 _cipher: Fernet | None = None
+_cipher_scope: tuple[str, str] | None = None
+
+
+def get_secret_key_bytes() -> bytes:
+    """Return a stable secret key (for Fernet & session cookie signing)."""
+    _get_cipher()
+    return (_cipher_key_cache or "tempo-default").encode("utf-8")
+
+
+_cipher_key_cache: str = ""
 
 
 def _get_cipher() -> Fernet:
-    global _cipher
-    if _cipher is not None:
+    global _cipher, _cipher_scope, _cipher_key_cache
+    env_key = (os.getenv(_SETTINGS_KEY) or config.fernet_key or "").strip()
+    scope = (str(config.database_path), env_key)
+    if _cipher is not None and _cipher_scope == scope:
         return _cipher
-    key = db.get_setting(_SETTINGS_KEY)
+
+    key = env_key
+    if key:
+        try:
+            _cipher = Fernet(key.encode("ascii"))
+            _cipher_scope = scope
+            _cipher_key_cache = key
+            return _cipher
+        except (ValueError, TypeError):
+            pass
+
+    key = db.get_setting(_SETTINGS_KEY) or ""
     if not key:
         key = Fernet.generate_key().decode("ascii")
         db.set_settings({_SETTINGS_KEY: key})
     _cipher = Fernet(key.encode("ascii"))
+    _cipher_scope = scope
+    _cipher_key_cache = key
     return _cipher
 
 
