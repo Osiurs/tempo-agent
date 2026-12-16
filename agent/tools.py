@@ -70,3 +70,10 @@ def load_builtin_tools() -> None:
     # Connector-backed tools — register wrappers for every configured instance:
     from tools.connectors import loader
     loader.register_all()
+    # MCP machine tools — stubs from the last known cache, so the activity-form
+    # picker shows them even while a machine is offline.
+    try:
+        from agent import mcp_bridge
+        mcp_bridge.register_cached_tools_from_db()
+    except Exception:
+        pass

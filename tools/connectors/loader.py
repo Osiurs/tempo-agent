@@ -137,9 +137,13 @@ def _make_handler(func: Callable, connector_id: int) -> Callable[..., Any]:
 
 
 def _clear_previous() -> None:
-    """Drop every tool previously added by this loader (name contains '__')."""
+    """Drop every tool previously added by this loader (name contains '__').
+
+    Skip tools owned by other subsystems (MCP machine tools are `local_..__mN`;
+    their lifecycle is driven by agent/mcp_bridge.py, not this loader).
+    """
     for name in list(_registry.keys()):
-        if "__" in name:
+        if "__" in name and not name.startswith("local_"):
             _registry.pop(name, None)
 
 
