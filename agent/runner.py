@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -23,6 +24,11 @@ Rules:
 - Be concise. Don't explain what you're going to do unless asked.
 - If a tool fails, retry once with adjusted args, otherwise report the error.
 - When you have finished the task, respond with a short summary and stop.
+- Many tools accept an optional `connector_id` (for external accounts like
+  Telegram, IMAP, Notion, ...) or `machine_id` (for a user's paired local
+  computer). Leave them out if only one is configured — the system auto-picks.
+  If the tool errors with "Có N kết nối ... Thêm connector_id" or similar,
+  retry with the right id from the error message.
 """
 
 
@@ -70,19 +76,22 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         }
 
 
-def _migrate_legacy_mcp_names(names: list[str]) -> list[str]:
-    """Strip `__mN` from legacy per-machine MCP tool names.
+_LEGACY_SUFFIX = re.compile(r"__m?\d+$")
 
-    Earlier versions registered `local_shell_run__m2` etc; v2 uses a single
-    `local_shell_run` and routes by `machine_id` arg. Translate on the fly so
-    activities created on the old scheme still find their tool.
+
+def _migrate_legacy_mcp_names(names: list[str]) -> list[str]:
+    """Strip per-instance suffixes from legacy tool names.
+
+    v1 registered one tool per (capability, instance): `local_shell_run__m2`,
+    `telegram_send_message__3`, `imap_list_inbox__1`. v2 registers one tool
+    per capability and routes by a `machine_id` or `connector_id` arg.
+
+    Translate on the fly so activities created on the old scheme keep running
+    without manual re-ticking.
     """
     out = []
     for n in names:
-        if n.startswith("local_") and "__m" in n:
-            n = n.split("__m", 1)[0]
-        out.append(n)
-    # dedup while preserving order
+        out.append(_LEGACY_SUFFIX.sub("", n))
     seen, result = set(), []
     for n in out:
         if n not in seen:

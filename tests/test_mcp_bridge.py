@@ -210,14 +210,15 @@ def test_forget_machine_rebuilds_registry(machine_id):
 
 
 def test_legacy_mcp_name_migration():
-    """Old activities reference `local_shell_run__m2` — strip to `local_shell_run`."""
+    """v1 activities reference `local_shell_run__m2`, `telegram_send__3` —
+    both patterns are stripped to the base name."""
     out = _migrate_legacy_mcp_names([
         "local_shell_run__m2",
         "local_write_file__m2",
-        "telegram_send__3",   # connector tools keep their suffix
+        "telegram_send__3",
         "list_files",         # pure tools untouched
     ])
-    assert out == ["local_shell_run", "local_write_file", "telegram_send__3", "list_files"]
+    assert out == ["local_shell_run", "local_write_file", "telegram_send", "list_files"]
 
 
 def test_legacy_migration_dedups():

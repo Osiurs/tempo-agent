@@ -1,13 +1,15 @@
-"""Build and register @tool handlers for every configured connector instance.
+"""Build and register @tool handlers for the configured connectors.
 
-Strategy:
-- For each connector row in DB, we register one tool spec PER operation the
-  type supports, named like `telegram_send__3` (3 = connector id).
-- The tool's description includes the human-readable connector name so the
-  LLM can pick between e.g. "telegram_send__2" (personal bot) and
-  "telegram_send__3" (team bot).
-- The handler closes over the connector id and looks up credentials at
-  call time (so re-saved creds take effect without re-registering).
+Strategy (v2):
+- One tool per (type, operation) pair — NOT per connector instance. So the
+  LLM sees `telegram_send_message` once, regardless of how many Telegram
+  bots are configured.
+- Each tool takes an optional `connector_id` arg to pick which account to
+  use. If omitted and only one connector of that type is configured, the
+  bridge picks it automatically; with multiple it returns an error naming
+  the available ids.
+- The handler looks up credentials at call time so re-saved creds take
+  effect without re-registering tools.
 """
 from __future__ import annotations
 
@@ -127,8 +129,34 @@ _OPS: dict[str, list[tuple[str, Callable, str, dict]]] = {
 }
 
 
-def _make_handler(func: Callable, connector_id: int) -> Callable[..., Any]:
+def _inject_connector_id_prop(schema: dict) -> dict:
+    out = dict(schema or {"type": "object", "properties": {}})
+    props = dict(out.get("properties") or {})
+    if "connector_id" not in props:
+        props["connector_id"] = {
+            "type": "integer",
+            "description": "ID của kết nối muốn dùng (xem trong trang Connectors). "
+                           "Bỏ qua nếu chỉ có 1 kết nối của loại này — hệ thống tự chọn.",
+        }
+    out["properties"] = props
+    return out
+
+
+def _make_universal_handler(ctype: str, func: Callable) -> Callable[..., Any]:
     def handler(**kwargs):
+        connector_id = kwargs.pop("connector_id", None)
+        if connector_id is None:
+            matches = conn_db.list_by_type(ctype, enabled_only=True)
+            if len(matches) == 0:
+                return {"ok": False,
+                        "error": f"Chưa có kết nối '{ctype}' nào. Vào trang Connectors để thêm."}
+            if len(matches) == 1:
+                connector_id = matches[0]["id"]
+            else:
+                ids = [m["id"] for m in matches]
+                return {"ok": False,
+                        "error": f"Có {len(matches)} kết nối '{ctype}'. "
+                                 f"Thêm `connector_id` vào args để chọn (các id: {ids})."}
         creds = conn_db.get_credentials(connector_id)
         if not creds:
             return {"ok": False, "error": f"Connector #{connector_id} không có credentials"}
@@ -137,31 +165,38 @@ def _make_handler(func: Callable, connector_id: int) -> Callable[..., Any]:
 
 
 def _clear_previous() -> None:
-    """Drop every tool previously added by this loader (name contains '__').
+    """Drop every tool previously added by this loader.
 
-    Skip tools owned by other subsystems (MCP machine tools are `local_..__mN`;
-    their lifecycle is driven by agent/mcp_bridge.py, not this loader).
+    Tool names registered here are the base op names (`imap_list_inbox`,
+    `telegram_send_message`, ...). MCP machine tools (`local_*`) belong to a
+    different subsystem — leave them alone.
     """
+    all_op_names = {base for ops in _OPS.values() for (base, *_rest) in ops}
     for name in list(_registry.keys()):
-        if "__" in name and not name.startswith("local_"):
+        if name in all_op_names:
             _registry.pop(name, None)
+        # Legacy per-instance names from before the v2 refactor:
+        elif "__" in name and not name.startswith("local_"):
+            base = name.split("__", 1)[0]
+            if base in all_op_names:
+                _registry.pop(name, None)
 
 
 def register_all() -> None:
-    """Called at startup (and any time a connector is added/removed)."""
+    """Called at startup (and any time a connector is added/removed).
+
+    Registers one tool per (type, operation) across all configured connector
+    types. Even with zero configured connectors of a type, the tool is
+    registered — its handler will say "chưa có kết nối" at call time, so the
+    activity-form picker can offer the capability consistently.
+    """
     _clear_previous()
-    try:
-        rows = conn_db.list_connectors(enabled_only=True, include_credentials=False)
-    except Exception:
-        return
-    for c in rows:
-        ops = _OPS.get(c["type"], [])
+    for ctype, ops in _OPS.items():
         for base_name, func, desc, params in ops:
-            name = f"{base_name}__{c['id']}"
-            _registry[name] = ToolSpec(
-                name=name,
-                description=f"[{c['name']}] {desc}",
-                parameters=params,
-                handler=_make_handler(func, c["id"]),
+            _registry[base_name] = ToolSpec(
+                name=base_name,
+                description=desc,
+                parameters=_inject_connector_id_prop(params),
+                handler=_make_universal_handler(ctype, func),
                 is_async=False,
             )
