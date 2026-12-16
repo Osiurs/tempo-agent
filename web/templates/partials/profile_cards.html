@@ -7,16 +7,16 @@
 {% else %}
   <div class="col-span-full card p-10 text-center">
     <i class="ph ph-stack text-4xl text-zinc-400 dark:text-zinc-600"></i>
-    <h3 class="mt-4 font-semibold tracking-tight">Chưa có profile nào</h3>
+    <h3 class="mt-4 font-semibold tracking-tight">Chưa có nhóm nào</h3>
     <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto">
-      Profile đầu tiên có thể là "Work", "Personal", hay bất cứ nhóm công việc nào bạn muốn tự động.
+      Nhóm đầu tiên có thể là "Công việc", "Cá nhân", hay bất cứ chủ đề nào bạn muốn tự động hoá.
     </p>
     <button @click="$dispatch('open-profile-form', {})"
             class="mt-5 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
                    px-4 py-2 rounded-xl text-sm font-medium
                    hover:bg-zinc-800 dark:hover:bg-white transition-colors">
       <i class="ph-bold ph-plus text-sm"></i>
-      Tạo profile đầu tiên
+      Tạo nhóm đầu tiên
     </button>
   </div>
 {% endif %}

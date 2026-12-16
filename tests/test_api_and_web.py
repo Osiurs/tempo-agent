@@ -24,6 +24,34 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
+def test_security_headers_present_on_every_response(client):
+    """Baseline security headers must be set on every response (not just one path)."""
+    required = {
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    }
+    for path in ("/", "/activities", "/api/healthz", "/manifest.json"):
+        r = client.get(path)
+        for header, expected in required.items():
+            assert r.headers.get(header) == expected, f"{path} missing {header}"
+        assert "content-security-policy" in r.headers
+        assert "default-src 'self'" in r.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_hsts_only_on_https_requests(client):
+    # Plain HTTP (TestClient default) → no HSTS
+    r = client.get("/api/healthz")
+    assert "strict-transport-security" not in r.headers
+
+    # Simulated behind an HTTPS reverse proxy (ngrok / Caddy / nginx)
+    r2 = client.get("/api/healthz", headers={"X-Forwarded-Proto": "https"})
+    assert "strict-transport-security" in r2.headers
+    assert "max-age=15552000" in r2.headers["strict-transport-security"]
+
+
 def test_all_web_pages_and_pwa_endpoints_render_200(client):
     paths = [
         "/",

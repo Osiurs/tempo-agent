@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Profiles · Tempo{% endblock %}
+{% block title %}Nhóm công việc · Tempo{% endblock %}
 
 {% block content %}
 <div class="space-y-6">
@@ -9,11 +9,11 @@
     <div>
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-stack text-sm"></i>
-        <span>PROFILE MANAGEMENT</span>
+        <span>NHÓM CÔNG VIỆC</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Profiles</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Nhóm công việc</h1>
       <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Profile là nhóm activity bạn bật/tắt cùng lúc. Có thể đặt khung giờ nếu muốn, hoặc để chạy 24/7.
+        Nhóm là tập hợp các việc bạn bật/tắt cùng lúc. Có thể đặt khung giờ nếu muốn, hoặc để chạy cả ngày.
       </p>
     </div>
     <button @click="$dispatch('open-profile-form', {})"
@@ -21,7 +21,7 @@
                    px-4 py-2 rounded-xl text-sm font-medium
                    hover:bg-zinc-800 dark:hover:bg-white transition-colors">
       <i class="ph-bold ph-plus text-sm"></i>
-      <span>Tạo profile</span>
+      <span>Tạo nhóm</span>
     </button>
   </section>
 

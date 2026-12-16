@@ -23,7 +23,41 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.2.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+
+# Baseline security headers — safe defaults for a self-hosted single-tenant app.
+# CSP is permissive (self + inline) because templates ship inline Alpine/HTMX handlers.
+_SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "img-src 'self' data: blob:; "
+        "style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "font-src 'self' data:; "
+        "connect-src 'self' ws: wss:; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    ),
+}
+
+
+@app.middleware("http")
+async def _add_security_headers(request, call_next):
+    response = await call_next(request)
+    for k, v in _SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    # HSTS only when the request actually arrived over HTTPS (behind ngrok / reverse proxy).
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    if proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=15552000; includeSubDomains")
+    return response
+
 
 from api.auth import COOKIE_NAME, OptionalAuthMiddleware, make_session_token, router as auth_router  # noqa: E402
 app.add_middleware(OptionalAuthMiddleware)
