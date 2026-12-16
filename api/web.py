@@ -570,9 +570,25 @@ def page_profiles(request: Request):
     return _tpl(request, "profiles.html", profiles=profiles)
 
 
+def _ensure_default_profile() -> list[dict]:
+    """Return current profiles; if none exist, auto-create 'Mặc định' (24/7) so
+    the activity form never shows an empty profile dropdown."""
+    profiles = db.list_profiles()
+    if profiles:
+        return profiles
+    db.create_profile(
+        name="Mặc định",
+        description="Nhóm công việc tự động 24/7",
+        time_window=None,
+        enabled=True,
+    )
+    notify_scheduler_reload()
+    return db.list_profiles()
+
+
 @router.get("/activities", response_class=HTMLResponse)
 def page_activities(request: Request, profile: int | None = None):
-    profiles = db.list_profiles()
+    profiles = _ensure_default_profile()
     activities = db.list_activities(profile_id=profile)
     _attach_profile_names(activities, profiles)
     return _tpl(request, "activities.html",

@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.2.3", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.3.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -159,10 +159,24 @@ def api_list_activities(profile_id: int | None = None, enabled_only: bool = Fals
 
 @app.post("/api/activities", response_model=ActivityRead)
 def api_create_activity(data: ActivityCreate):
-    if not db.get_profile(data.profile_id):
-        raise HTTPException(404, "Nhóm công việc (Profile) đã chọn không tồn tại.")
-    _validate_schedule_trigger(data.trigger_type, data.trigger_config)
-    aid = db.create_activity(**data.model_dump())
+    payload = data.model_dump()
+    pid = payload.get("profile_id")
+    # If caller didn't send a valid profile_id, fall back to any existing one, or
+    # auto-create "Mặc định" (24/7). Non-tech users shouldn't be blocked by this.
+    if not pid or not db.get_profile(pid):
+        existing = db.list_profiles()
+        if existing:
+            pid = existing[0]["id"]
+        else:
+            pid = db.create_profile(
+                name="Mặc định",
+                description="Nhóm công việc tự động 24/7",
+                time_window=None,
+                enabled=True,
+            )
+        payload["profile_id"] = pid
+    _validate_schedule_trigger(payload.get("trigger_type"), payload.get("trigger_config"))
+    aid = db.create_activity(**payload)
     notify_scheduler_reload()
     return db.get_activity(aid)
 

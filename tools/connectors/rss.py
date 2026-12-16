@@ -9,14 +9,14 @@ from agent.tools import tool
 
 @tool(
     name="rss_fetch",
-    description="Fetch the latest N entries from an RSS/Atom feed. "
-                "Returns title, link, published, summary per entry.",
+    description="Lấy N bài mới nhất từ RSS/Atom feed. "
+                "Trả về tiêu đề, link, thời gian đăng, tóm tắt từng bài.",
     parameters={
         "type": "object",
         "properties": {
-            "url": {"type": "string", "description": "Feed URL (RSS or Atom)"},
+            "url": {"type": "string", "description": "Địa chỉ URL của RSS/Atom feed"},
             "limit": {"type": "integer", "default": 10,
-                      "description": "Max entries to return"},
+                      "description": "Số bài tối đa muốn lấy"},
         },
         "required": ["url"],
     },

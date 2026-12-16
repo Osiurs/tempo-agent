@@ -78,12 +78,12 @@ def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
 
 @tool(
     name="read_file",
-    description="Read the contents of a text file inside the storage directory. Returns content as a string.",
+    description="Đọc nội dung file văn bản trong thư mục dữ liệu của Tempo. Trả về nội dung dạng chuỗi.",
     parameters={
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "File path (e.g. './storage/notes.txt' or 'notes.txt')"},
-            "max_bytes": {"type": "integer", "description": "Max bytes to read (default 100000)",
+            "path": {"type": "string", "description": "Đường dẫn file (vd: './storage/notes.txt' hoặc 'notes.txt')"},
+            "max_bytes": {"type": "integer", "description": "Số byte tối đa đọc (mặc định 100000)",
                           "default": 100000},
         },
         "required": ["path"],
@@ -109,7 +109,7 @@ def read_file(path: str, max_bytes: int = 100_000) -> dict:
 
 @tool(
     name="write_file",
-    description="Write text to a file inside the storage directory. Creates parent directories if needed.",
+    description="Ghi văn bản vào một file trong thư mục dữ liệu của Tempo. Tự tạo thư mục cha nếu chưa có.",
     parameters={
         "type": "object",
         "properties": {
@@ -134,12 +134,12 @@ def write_file(path: str, content: str, append: bool = False) -> dict:
 
 @tool(
     name="list_directory",
-    description="List files in a directory inside storage. Returns entries with name, type, size.",
+    description="Liệt kê các file trong một thư mục dữ liệu của Tempo. Trả về tên, loại, kích thước.",
     parameters={
         "type": "object",
         "properties": {
             "path": {"type": "string"},
-            "pattern": {"type": "string", "description": "Optional glob pattern (e.g. '*.txt')"},
+            "pattern": {"type": "string", "description": "Mẫu lọc tên file tùy chọn (vd: '*.txt')"},
         },
         "required": ["path"],
     },

@@ -18,7 +18,7 @@ def _check_url(url: str) -> str | None:
 
 @tool(
     name="http_get",
-    description="Perform an HTTP GET request. Returns status + body text (truncated).",
+    description="Gọi HTTP GET tới một địa chỉ URL. Trả về mã trạng thái + nội dung (cắt ngắn nếu quá dài).",
     parameters={
         "type": "object",
         "properties": {
@@ -57,7 +57,7 @@ async def http_get(url: str, headers: dict | None = None, timeout: float = 15.0)
 
 @tool(
     name="http_post_json",
-    description="POST JSON payload. Returns status + response body.",
+    description="Gọi HTTP POST với dữ liệu JSON. Trả về mã trạng thái + nội dung phản hồi.",
     parameters={
         "type": "object",
         "properties": {

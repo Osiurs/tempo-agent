@@ -216,6 +216,32 @@ def test_dashboard_overnight_profile_window_has_no_negative_css_width(client):
     assert "width: -" not in html
 
 
+def test_activities_page_auto_creates_default_profile_when_empty(client):
+    """Regression for A1: loading /activities with 0 profiles must auto-create 'Mặc định'
+    so the form dropdown is never empty for non-tech users."""
+    assert db.list_profiles() == []
+    r = client.get("/activities")
+    assert r.status_code == 200
+    profiles = db.list_profiles()
+    assert len(profiles) == 1
+    assert profiles[0]["name"] == "Mặc định"
+    assert profiles[0]["enabled"] is True
+
+
+def test_create_activity_without_profile_id_falls_back_to_default(client):
+    """Regression for A1: POST /api/activities with no profile_id must not 404 —
+    it should pick existing or auto-create 'Mặc định'."""
+    r = client.post("/api/activities", json={
+        "name": "Test tự động",
+        "prompt": "Ghi log hello",
+        "tools": ["log_message"],
+    })
+    assert r.status_code == 200
+    created = r.json()
+    assert created["profile_id"] is not None
+    assert db.get_profile(created["profile_id"]) is not None
+
+
 def test_one_click_template_auto_creates_default_profile_when_empty(client):
     assert db.list_profiles() == []
     r = client.post("/api/activities/from-template", json={"template_id": "reminder-water"})

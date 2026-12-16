@@ -37,7 +37,7 @@ class ProfileRead(BaseModel):
 
 
 class ActivityCreate(BaseModel):
-    profile_id: int
+    profile_id: int | None = None   # None → backend auto-picks or creates "Mặc định"
     name: str
     description: str = ""
     trigger_type: Literal["schedule", "event", "manual"] = "manual"

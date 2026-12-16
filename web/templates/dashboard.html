@@ -53,30 +53,39 @@
       </div>
     </div>
     <div class="grid gap-3 md:grid-cols-3">
-      <a href="/setup" class="card p-4 flex items-start gap-3 hover:border-accent-500 transition-colors">
+      <a href="/setup" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_llm %}ph-check-circle text-accent-600{% else %}ph-number-circle-one text-amber-500{% endif %}"></i>
-        <div>
-          <div class="font-medium text-sm">1. Kết nối dịch vụ AI</div>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-sm flex items-center justify-between gap-2">
+            <span>1. Kết nối dịch vụ AI</span>
+            {% if not onboarding.has_llm %}<i class="ph ph-arrow-right text-xs text-accent-600 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
+          </div>
           <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Dán mã API Key (ChatGPT, Groq, Claude...) hoặc bật Ollama trên máy.{% endif %}
+            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Dán mã API Key (ChatGPT, Groq, Claude...) hoặc bật Ollama trên máy. <span class="text-accent-600 font-medium">Bấm để mở →</span>{% endif %}
           </p>
         </div>
       </a>
-      <a href="/profiles" class="card p-4 flex items-start gap-3 hover:border-accent-500 transition-colors">
+      <a href="/profiles" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_profile %}ph-check-circle text-accent-600{% else %}ph-number-circle-two text-zinc-400{% endif %}"></i>
-        <div>
-          <div class="font-medium text-sm">2. Tạo nhóm công việc</div>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-sm flex items-center justify-between gap-2">
+            <span>2. Tạo nhóm công việc</span>
+            {% if not onboarding.has_profile %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
+          </div>
           <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_profile %}Đã có nhóm công việc.{% else %}Ví dụ: "Giờ hành chính" hoặc để hệ thống tự tạo nhóm 24/7.{% endif %}
+            {% if onboarding.has_profile %}Đã có nhóm công việc.{% else %}Ví dụ: "Giờ hành chính" hoặc để hệ thống tự tạo nhóm 24/7. <span class="text-zinc-600 dark:text-zinc-400 font-medium">Bấm để mở →</span>{% endif %}
           </p>
         </div>
       </a>
-      <a href="/templates" class="card p-4 flex items-start gap-3 hover:border-accent-500 transition-colors">
+      <a href="/templates" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_activity %}ph-check-circle text-accent-600{% else %}ph-number-circle-three text-zinc-400{% endif %}"></i>
-        <div>
-          <div class="font-medium text-sm">3. Chọn mẫu tự động</div>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-sm flex items-center justify-between gap-2">
+            <span>3. Chọn mẫu tự động</span>
+            {% if not onboarding.has_activity %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
+          </div>
           <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_activity %}Đã có công việc tự động.{% else %}Chọn ngay từ thư viện mẫu tiếng Việt chỉ với 1 cú nhấp chuột.{% endif %}
+            {% if onboarding.has_activity %}Đã có công việc tự động.{% else %}Chọn ngay từ thư viện mẫu tiếng Việt chỉ với 1 cú nhấp chuột. <span class="text-zinc-600 dark:text-zinc-400 font-medium">Bấm để mở →</span>{% endif %}
           </p>
         </div>
       </a>

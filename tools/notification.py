@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     name="log_message",
-    description="Log a message to the server logs. Use for internal notes/debugging.",
+    description="Ghi một dòng thông báo vào log của server. Dùng cho ghi chú/debug nội bộ.",
     parameters={
         "type": "object",
         "properties": {
@@ -31,7 +31,7 @@ def _escape_applescript(s: str) -> str:
 
 @tool(
     name="desktop_notify",
-    description="Show a desktop notification. Works on Linux (notify-send), macOS (osascript), Windows (powershell).",
+    description="Hiện thông báo trên desktop. Chạy được trên Linux (notify-send), macOS (osascript), Windows (powershell).",
     parameters={
         "type": "object",
         "properties": {
