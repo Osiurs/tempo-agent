@@ -7,16 +7,25 @@
 {% else %}
   <div class="card p-10 text-center">
     <i class="ph ph-lightning text-4xl text-zinc-400 dark:text-zinc-600"></i>
-    <h3 class="mt-4 font-semibold tracking-tight">Chưa có activity nào</h3>
+    <h3 class="mt-4 font-semibold tracking-tight">Chưa có công việc nào</h3>
     <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
-      Thêm activity đầu tiên để Tempo bắt đầu tự động hóa. Có thể là một task đơn giản chạy tay, hoặc một cron job.
+      Tạo công việc đầu tiên để Tempo bắt đầu làm thay bạn. Có thể là việc chạy tay khi cần, hoặc hẹn giờ chạy đều đặn.
     </p>
-    <button @click="$dispatch('open-activity-form', {})"
-            class="mt-5 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
-                   px-4 py-2 rounded-xl text-sm font-medium
-                   hover:bg-zinc-800 dark:hover:bg-white transition-colors">
-      <i class="ph-bold ph-plus text-sm"></i>
-      Tạo activity đầu tiên
-    </button>
+    <div class="mt-5 flex items-center justify-center gap-2 flex-wrap">
+      <button @click="$dispatch('open-activity-form', {})"
+              class="press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                     px-4 py-2 rounded-xl text-sm font-medium
+                     hover:bg-zinc-800 dark:hover:bg-white transition-colors">
+        <i class="ph-bold ph-plus text-sm"></i>
+        Tạo công việc đầu tiên
+      </button>
+      <a href="/templates"
+         class="press inline-flex items-center gap-2 border border-zinc-200 dark:border-zinc-800
+                px-4 py-2 rounded-xl text-sm font-medium
+                hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+        <i class="ph ph-books text-sm"></i>
+        Hoặc chọn từ mẫu có sẵn
+      </a>
+    </div>
   </div>
 {% endif %}
