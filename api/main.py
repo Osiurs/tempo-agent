@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.4.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.5.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -275,7 +275,13 @@ async def api_run_now(activity_id: int):
     if not db.get_activity(activity_id):
         raise HTTPException(404, "Không tìm thấy Activity.")
     tool_registry.load_builtin_tools()
-    return await run_activity(activity_id)
+    res = await run_activity(activity_id)
+    # Surface a budget-block as HTTP 429 so the frontend toast can read it
+    # out of the normal {status: 'blocked', ...} shape just like the other
+    # end-states (success / failed / timeout / skipped).
+    if isinstance(res, dict) and res.get("status") == "blocked":
+        return JSONResponse(status_code=429, content=res)
+    return res
 
 
 @app.get("/api/executions", response_model=list[ExecutionRead])
@@ -348,6 +354,24 @@ async def api_health_llm(refresh: int = 0):
     return await _check_llm_health(force=bool(refresh))
 
 
+@app.get("/api/budget/status")
+def api_budget_status():
+    """Current token-budget usage snapshot. Used by Dashboard banner + tile."""
+    from core.token_budget import calculate_usage, get_config
+    cfg = get_config()
+    usage = calculate_usage(cfg)
+    usage["paused_ids"] = cfg["paused_ids"]
+    usage["paused_count"] = len(cfg["paused_ids"])
+    return usage
+
+
+@app.post("/api/budget/resume")
+def api_budget_resume():
+    """User-triggered: re-enable all activities auto-paused by the budget enforcer."""
+    from core.token_budget import resume_paused_activities
+    return resume_paused_activities()
+
+
 # ========== Settings (setup wizard) ==========
 
 class _SettingsUpdate(_BM):
@@ -362,6 +386,9 @@ class _SettingsUpdate(_BM):
     CLEAR_APP_PASSWORD: bool | None = None
     FAILURE_ALERT_CHANNEL: str | None = None
     FAILURE_ALERT_TO: str | None = None
+    TOKEN_BUDGET_LIMIT: str | None = None
+    TOKEN_BUDGET_PERIOD: str | None = None    # day | week | month
+    TOKEN_BUDGET_ACTION: str | None = None    # off | alert_only | auto_pause | block_new
 
 
 @app.post("/api/settings")
@@ -386,6 +413,24 @@ def api_save_settings(data: _SettingsUpdate):
         payload["FAILURE_ALERT_CHANNEL"] = (payload["FAILURE_ALERT_CHANNEL"] or "off").strip().lower()
     if "FAILURE_ALERT_TO" in payload:
         payload["FAILURE_ALERT_TO"] = (payload["FAILURE_ALERT_TO"] or "").strip()
+
+    # Token budget normalisation. Validate enums early so a typo in the UI
+    # doesn't silently disable enforcement.
+    if "TOKEN_BUDGET_LIMIT" in payload:
+        raw = str(payload["TOKEN_BUDGET_LIMIT"] or "").strip()
+        try:
+            n = int(raw) if raw else 0
+        except ValueError:
+            n = 0
+        payload["TOKEN_BUDGET_LIMIT"] = str(max(0, n))
+    if "TOKEN_BUDGET_PERIOD" in payload:
+        from core.token_budget import PERIODS as _PERIODS
+        v = (payload["TOKEN_BUDGET_PERIOD"] or "day").strip().lower()
+        payload["TOKEN_BUDGET_PERIOD"] = v if v in _PERIODS else "day"
+    if "TOKEN_BUDGET_ACTION" in payload:
+        from core.token_budget import ACTIONS as _ACTIONS
+        v = (payload["TOKEN_BUDGET_ACTION"] or "off").strip().lower()
+        payload["TOKEN_BUDGET_ACTION"] = v if v in _ACTIONS else "off"
 
     if not payload:
         return {"saved": 0}

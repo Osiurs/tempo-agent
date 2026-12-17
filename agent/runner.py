@@ -73,6 +73,18 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
     if not activity["enabled"]:
         return {"status": "skipped", "reason": "Activity đang tắt"}
 
+    # Token budget: if user chose 'block_new' and we're already over for this
+    # period, refuse here BEFORE creating an execution row. Keeps the DB clean
+    # and the UI message is surfaced directly to whoever triggered the run.
+    try:
+        from core.token_budget import should_block_new_run
+        blocked, reason = should_block_new_run()
+        if blocked:
+            logger.info("Activity #%s blocked by token budget", activity_id)
+            return {"status": "blocked", "reason": reason}
+    except Exception:  # noqa: BLE001
+        logger.exception("token budget pre-check failed; letting the run proceed")
+
     # Clean internal chain tracking metadata before exposing prompt context
     ctx = dict(extra_context) if isinstance(extra_context, dict) else {}
     chain_depth = int(ctx.pop("_chain_depth", 0) or 0)
@@ -92,6 +104,15 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
             execution_id, "success",
             output=result["output"], tokens_used=result["tokens"],
         )
+        # Token budget enforcement AFTER the run finishes (so this run's tokens
+        # are already counted). Sends one alert per period; pauses activities
+        # if configured. Never raises — budget bugs must not fail the run.
+        try:
+            from core.token_budget import check_and_enforce_after_execution
+            await check_and_enforce_after_execution(execution_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("token budget post-check failed")
+
         out_payload: dict[str, Any] = {"status": "success", "execution_id": execution_id, **result}
 
         # Optional Activity Chaining: run follow-up activity on success (bounded depth & cycle-safe)

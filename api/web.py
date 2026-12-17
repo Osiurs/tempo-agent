@@ -914,7 +914,15 @@ def page_setup(request: Request):
     key = current.pop("LLM_API_KEY", "") or ""
     current["LLM_API_KEY_MASKED"] = ("•" * max(0, len(key) - 4) + key[-4:]) if key else ""
     current["HAS_APP_PASSWORD"] = bool((config.app_password or "").strip())
-    return _tpl(request, "setup.html", cfg=current)
+
+    # Token budget snapshot for pre-filling the Setup form (and showing usage).
+    from core.token_budget import get_config as _get_budget_cfg, calculate_usage as _calc_usage
+    budget_cfg = _get_budget_cfg()
+    current["TOKEN_BUDGET_LIMIT"] = str(budget_cfg["limit"])
+    current["TOKEN_BUDGET_PERIOD"] = budget_cfg["period"]
+    current["TOKEN_BUDGET_ACTION"] = budget_cfg["action"]
+    budget_usage = _calc_usage(budget_cfg)
+    return _tpl(request, "setup.html", cfg=current, budget=budget_usage)
 
 
 # ==================== Template gallery ====================
