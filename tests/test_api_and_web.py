@@ -166,6 +166,54 @@ def test_all_web_pages_and_pwa_endpoints_render_200(client):
     assert sw.headers.get("service-worker-allowed") == "/"
 
 
+def test_activity_detail_live_partial_renders_stats_and_executions(client):
+    """GET /activities/{id}/live must return the stats + 20-run partial for HTMX polling."""
+    pid = db.create_profile("Work")
+    aid = db.create_activity(profile_id=pid, name="Say hi", prompt="Hello", tools=[])
+    db.create_execution(aid)  # one running execution
+    r = client.get(f"/activities/{aid}/live")
+    assert r.status_code == 200
+    body = r.text
+    assert 'id="activity-live"' in body
+    assert "20 lần chạy gần nhất" in body
+    assert "exec-running" in body, "must mark partial so poller keeps firing while a run is in flight"
+
+
+def test_activity_success_pct_excludes_running_executions(client):
+    """A single in-flight run must NOT make the success rate 0% — count only finished runs."""
+    pid = db.create_profile("Work")
+    aid = db.create_activity(profile_id=pid, name="Say hi", prompt="Hello", tools=[])
+    db.create_execution(aid)  # running, no finish
+    r = client.get(f"/activities/{aid}")
+    assert r.status_code == 200
+    # Should show '—' (no finished runs yet), not '0,0%'
+    assert "0,0" not in r.text or "chưa tính" in r.text
+    # And must mark the partial as 'exec-running' so poller stays active
+    assert "exec-running" in r.text
+
+
+def test_api_health_llm_endpoint_responds(client):
+    """/api/health/llm must respond with ok/error shape even when no key is configured."""
+    r = client.get("/api/health/llm")
+    assert r.status_code == 200
+    body = r.json()
+    assert "ok" in body
+    assert body["ok"] is False  # test fixture clears llm_api_key
+    assert body.get("error"), "must return a reason when not ok"
+
+
+def test_output_markdown_filter_renders_bold_without_breaking_html_escape():
+    """output_md must render **bold** + *italic* + `code` but still escape raw HTML."""
+    from api.web import _output_md
+    out = str(_output_md("**Xin chào** *bạn* với `code` và <script>evil</script>"))
+    assert "<strong>Xin chào</strong>" in out
+    assert "<em>bạn</em>" in out
+    assert "<code" in out
+    # Raw HTML must be escaped, never passed through
+    assert "<script>" not in out
+    assert "&lt;script&gt;" in out
+
+
 def test_setup_page_exposes_custom_endpoint_preset(client):
     """Users can pick a 'Custom endpoint (OpenAI-compatible)' preset on /setup
     so they do not have to open the Advanced accordion to type an API base URL."""

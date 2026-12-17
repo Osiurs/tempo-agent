@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.4.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.4.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -338,6 +338,14 @@ def api_parse_natural_cron(data: _NaturalCronIn):
 @app.get("/api/healthz")
 def api_healthz():
     return {"ok": True}
+
+
+@app.get("/api/health/llm")
+async def api_health_llm(refresh: int = 0):
+    """Ping LLM endpoint to catch dead key / dead server. Cached ~5 min.
+    `?refresh=1` forces a fresh ping (e.g. user clicked 'Thử lại kết nối')."""
+    from api.web import _check_llm_health
+    return await _check_llm_health(force=bool(refresh))
 
 
 # ========== Settings (setup wizard) ==========

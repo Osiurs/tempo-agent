@@ -94,10 +94,33 @@
   <!-- Actions -->
   <div class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center gap-1 flex-wrap">
     <button hx-post="/activities/{{ a.id }}/run" hx-swap="none"
+            hx-disabled-elt="this"
+            hx-on::before-request="window.dispatchEvent(new CustomEvent('toast', {detail: '⟳ Đang chạy việc...'}))"
+            hx-on::after-request="
+              const ok = event.detail.successful && event.detail.xhr && event.detail.xhr.status === 200;
+              try {
+                const body = ok ? JSON.parse(event.detail.xhr.responseText) : null;
+                const runOk = body && (body.status === 'success' || body.status === 'skipped');
+                if (runOk) {
+                  window.dispatchEvent(new CustomEvent('toast', {detail: '✓ Chạy xong — mở trang chi tiết để xem kết quả'}));
+                } else if (body && body.status === 'failed') {
+                  window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Lỗi: ' + (body.error || 'xem Nhật ký')}));
+                } else if (body && body.status === 'timeout') {
+                  window.dispatchEvent(new CustomEvent('toast', {detail: '⏱ Quá giờ — xem Nhật ký'}));
+                } else {
+                  window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Không chạy được — xem Nhật ký'}));
+                }
+              } catch (e) {
+                window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Lỗi khi chạy'}));
+              }
+              htmx.trigger(document.body, 'run-finished');"
             class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                   bg-accent-500 hover:bg-accent-600 text-white transition-colors">
-      <i class="ph-bold ph-play text-sm"></i>
-      Chạy ngay
+                   bg-accent-500 hover:bg-accent-600 text-white transition-colors
+                   disabled:opacity-60 disabled:cursor-wait">
+      <i class="ph-bold ph-play text-sm [.htmx-request_&]:hidden"></i>
+      <i class="ph ph-circle-notch text-sm animate-spin hidden [.htmx-request_&]:inline"></i>
+      <span class="[.htmx-request_&]:hidden">Chạy ngay</span>
+      <span class="hidden [.htmx-request_&]:inline">Đang chạy...</span>
     </button>
     <button @click='$dispatch("open-activity-form", {{ a | tojson }})'
             class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300

@@ -4,6 +4,68 @@
 {% block content %}
 <div class="space-y-7">
 
+  <!-- AI health banner: only shows when /api/health/llm reports a problem.
+       Polls once on mount and every 5 minutes. Does not block page render. -->
+  <div x-data="aiHealthBanner()" x-init="checkHealth()"
+       x-show="shouldShow" x-cloak x-transition
+       @click.outside=""
+       class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-3">
+    <i class="ph-fill ph-warning text-amber-600 dark:text-amber-400 text-xl mt-0.5 shrink-0"></i>
+    <div class="flex-1 min-w-0">
+      <div class="font-semibold text-amber-800 dark:text-amber-200 text-sm">
+        Kết nối AI đang lỗi — các việc tự động sẽ không chạy được
+      </div>
+      <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-300" x-text="errorMessage"></div>
+      <div class="mt-2 flex items-center gap-2">
+        <a href="/setup"
+           class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                  bg-amber-600 hover:bg-amber-700 text-white transition-colors">
+          <i class="ph ph-gear"></i> Mở Cài đặt để sửa
+        </a>
+        <button type="button" @click="checkHealth(true)"
+                :disabled="checking"
+                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                       border border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300
+                       hover:bg-amber-100 dark:hover:bg-amber-500/10 transition-colors disabled:opacity-50">
+          <i class="ph ph-arrow-clockwise" :class="checking ? 'animate-spin' : ''"></i>
+          <span x-text="checking ? 'Đang kiểm tra...' : 'Thử lại kết nối'"></span>
+        </button>
+      </div>
+    </div>
+    <button type="button" @click="dismissed = true"
+            class="p-1 rounded-md text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10 shrink-0"
+            title="Tạm ẩn (sẽ hiện lại khi kiểm tra tiếp theo)">
+      <i class="ph ph-x"></i>
+    </button>
+  </div>
+
+  <script>
+    window.aiHealthBanner = function () {
+      return {
+        ok: true, errorMessage: '', checking: false, dismissed: false,
+        get shouldShow() { return !this.ok && !this.dismissed; },
+        async checkHealth(force) {
+          this.checking = true;
+          try {
+            const url = '/api/health/llm' + (force ? '?refresh=1' : '');
+            const r = await fetch(url);
+            const data = await r.json();
+            this.ok = !!data.ok;
+            this.errorMessage = data.error || '';
+            if (this.ok) this.dismissed = false;
+          } catch (e) {
+            this.ok = false;
+            this.errorMessage = 'Không gọi được máy chủ Tempo để kiểm tra.';
+          } finally {
+            this.checking = false;
+          }
+          // Re-check every 5 minutes
+          setTimeout(() => this.checkHealth(), 5 * 60 * 1000);
+        }
+      };
+    };
+  </script>
+
   <!-- Header -->
   <header class="flex flex-wrap items-end justify-between gap-4">
     <div>

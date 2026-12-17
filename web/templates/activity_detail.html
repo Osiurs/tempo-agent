@@ -38,8 +38,31 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <button hx-post="/activities/{{ a.id }}/run" hx-swap="none"
-              class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors">
-        <i class="ph-bold ph-play"></i> Chạy ngay
+              hx-disabled-elt="this"
+              hx-on::before-request="window.dispatchEvent(new CustomEvent('toast', {detail: '⟳ Đang chạy việc...'}))"
+              hx-on::after-request="
+                const ok = event.detail.successful && event.detail.xhr && event.detail.xhr.status === 200;
+                try {
+                  const body = ok ? JSON.parse(event.detail.xhr.responseText) : null;
+                  if (body && (body.status === 'success' || body.status === 'skipped')) {
+                    window.dispatchEvent(new CustomEvent('toast', {detail: '✓ Chạy xong'}));
+                  } else if (body && body.status === 'failed') {
+                    window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Lỗi: ' + (body.error || 'xem bên dưới')}));
+                  } else if (body && body.status === 'timeout') {
+                    window.dispatchEvent(new CustomEvent('toast', {detail: '⏱ Quá giờ'}));
+                  } else {
+                    window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Không chạy được'}));
+                  }
+                } catch (e) {
+                  window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Lỗi khi chạy'}));
+                }
+                htmx.trigger(document.body, 'run-finished');"
+              class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors
+                     disabled:opacity-60 disabled:cursor-wait">
+        <i class="ph-bold ph-play [.htmx-request_&]:hidden"></i>
+        <i class="ph ph-circle-notch animate-spin hidden [.htmx-request_&]:inline"></i>
+        <span class="[.htmx-request_&]:hidden">Chạy ngay</span>
+        <span class="hidden [.htmx-request_&]:inline">Đang chạy...</span>
       </button>
       <button @click='$dispatch("open-activity-form", {{ a | tojson }})'
               class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-white dark:hover:bg-zinc-900 text-sm font-medium transition-colors">
@@ -54,34 +77,12 @@
     </div>
   </header>
 
-  <!-- Stats strip -->
-  <section class="grid grid-cols-2 md:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
-    <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500">Lần chạy (20 gần nhất)</div>
-      <div class="font-mono text-2xl font-semibold mt-1 num">{{ stats.total }}</div>
-    </div>
-    <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500">Tỉ lệ thành công</div>
-      <div class="font-mono text-2xl font-semibold mt-1 num
-                  {% if stats.success_pct != '—' and (stats.success_pct|replace(',', '.')|float) < 90 %}text-rose-600 dark:text-rose-400{% endif %}">
-        {{ stats.success_pct }}{% if stats.success_pct != '—' %}%{% endif %}
-      </div>
-      <div class="text-xs text-zinc-500 mt-0.5">{{ stats.ok }} / {{ stats.total }}</div>
-    </div>
-    <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500">Tổng token</div>
-      <div class="font-mono text-2xl font-semibold mt-1 num">{{ stats.tokens_total }}</div>
-    </div>
-    <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500">Thời gian TB</div>
-      <div class="font-mono text-2xl font-semibold mt-1 num">{{ stats.avg_dur }}</div>
-      {% if next_run %}<div class="text-xs text-zinc-500 mt-0.5">kế: {{ next_run }}</div>{% endif %}
-    </div>
-  </section>
+  <!-- Stats + Executions live panel (polls every 3s while any run is 'running') -->
+  {% include 'partials/activity_live.html' %}
 
-  <div class="grid gap-5 lg:grid-cols-5">
-    <!-- Left: config -->
-    <div class="lg:col-span-3 space-y-5">
+  <div class="grid gap-5 lg:grid-cols-2">
+    <!-- Config -->
+    <div class="lg:col-span-2 space-y-5">
       <!-- Prompt -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
         <div class="flex items-center justify-between mb-3">
@@ -150,51 +151,6 @@
       </section>
     </div>
 
-    <!-- Right: executions -->
-    <div class="lg:col-span-2">
-      <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
-        <div class="flex items-baseline justify-between mb-3">
-          <h2 class="font-semibold">20 lần chạy gần nhất</h2>
-          <a href="/executions?activity={{ a.id }}" class="text-xs text-zinc-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors">Tất cả</a>
-        </div>
-        {% if executions %}
-          <div class="divide-y divide-zinc-100 dark:divide-zinc-800 -my-3">
-            {% for e in executions %}
-              <div class="py-3 flex items-start gap-3">
-                <div class="mt-0.5 shrink-0">
-                  {% if e.status == 'success' %}
-                    <i class="ph-fill ph-check-circle text-accent-500 text-base"></i>
-                  {% elif e.status == 'failed' %}
-                    <i class="ph-fill ph-x-circle text-rose-500 text-base"></i>
-                  {% elif e.status == 'timeout' %}
-                    <i class="ph-fill ph-hourglass text-orange-500 text-base"></i>
-                  {% elif e.status == 'running' %}
-                    <i class="ph ph-circle-notch text-amber-500 text-base animate-spin"></i>
-                  {% else %}
-                    <i class="ph-fill ph-minus-circle text-zinc-400 text-base"></i>
-                  {% endif %}
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="font-mono text-xs text-zinc-500">{{ e.started_at|localtime("%H:%M:%S · %d/%m") }}</div>
-                  <div class="text-[11px] text-zinc-500 mt-0.5 truncate" title="{{ e.tools_str }}">{{ e.tools_friendly }}</div>
-                  {% if e.error %}
-                    <div class="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 rounded px-2 py-1 mt-1.5 block truncate" title="{{ e.error|error_raw }}">{{ e.error|error_user }}</div>
-                  {% endif %}
-                </div>
-                <div class="text-right shrink-0 font-mono text-[11px] text-zinc-500">
-                  {% if e.tokens_used %}{{ e.tokens_used }}t{% endif %}
-                </div>
-              </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="py-8 text-center text-sm text-zinc-500">
-            <i class="ph ph-waveform text-2xl text-zinc-400 dark:text-zinc-600"></i>
-            <p class="mt-1.5">Chưa có lần chạy nào.</p>
-          </div>
-        {% endif %}
-      </section>
-    </div>
   </div>
 </div>
 

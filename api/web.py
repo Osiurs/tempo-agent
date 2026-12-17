@@ -184,12 +184,38 @@ def _error_raw(err) -> str:
     return _parse_error(err)["raw"]
 
 
+_MD_BOLD = __import__("re").compile(r"\*\*([^*\n]+?)\*\*")
+_MD_ITALIC = __import__("re").compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
+_MD_CODE = __import__("re").compile(r"`([^`\n]+?)`")
+_MD_H = __import__("re").compile(r"^(#{1,6})\s+(.+)$", __import__("re").MULTILINE)
+_MD_LI = __import__("re").compile(r"^\s*[-*]\s+(.+)$", __import__("re").MULTILINE)
+
+
+def _output_md(text) -> "Markup":
+    """Render minimal markdown in a trusted-size AI output: bold, italic, inline
+    code, headings, bullets. HTML-escapes first. Returns Markup so Jinja2 does
+    not re-escape. Keeps surrounding whitespace / newlines intact."""
+    from markupsafe import Markup, escape
+    if text is None:
+        return Markup("")
+    t = escape(str(text))
+    # Convert markdown markers in the escaped string; because escape() only
+    # replaces <, >, &, ", ', the asterisks/backticks are preserved verbatim.
+    t = _MD_BOLD.sub(r"<strong>\1</strong>", t)
+    t = _MD_ITALIC.sub(r"<em>\1</em>", t)
+    t = _MD_CODE.sub(r'<code class="bg-zinc-200 dark:bg-zinc-800 rounded px-1 font-mono text-[11px]">\1</code>', t)
+    t = _MD_H.sub(lambda m: f'<div class="font-semibold text-zinc-800 dark:text-zinc-200 mt-2">{m.group(2)}</div>', t)
+    t = _MD_LI.sub(r'<div class="pl-3 before:content-[\'•\'] before:text-zinc-400 before:mr-1.5">\1</div>', t)
+    return Markup(t)
+
+
 templates.env.filters["localtime"] = _to_local
 templates.env.filters["duration_vi"] = _format_duration_vi
 templates.env.filters["cron_vi"] = _cron_to_vi
 templates.env.filters["error_user"] = _error_user
 templates.env.filters["error_raw"] = _error_raw
 templates.env.filters["tool_label"] = tool_registry.friendly_tool_label
+templates.env.filters["output_md"] = _output_md
 
 router = APIRouter(include_in_schema=False)
 
@@ -226,6 +252,69 @@ def _nav_counts():
         }
     except Exception:
         return None
+
+
+# ---------- LLM health check (cached ~5 minutes) ----------
+_LLM_HEALTH_CACHE: dict = {"ts": 0.0, "ok": True, "error": None, "code": None, "checked": False}
+_LLM_HEALTH_TTL = 300.0  # seconds
+
+
+async def _check_llm_health(force: bool = False) -> dict:
+    """Ping LLM endpoint with a minimal request to detect dead key / dead server.
+    Caches result for ~5 minutes. Returns {ok, error, code, checked_at_sec}."""
+    import time
+    now = time.time()
+    if not force and _LLM_HEALTH_CACHE["checked"] and (now - _LLM_HEALTH_CACHE["ts"]) < _LLM_HEALTH_TTL:
+        return _snapshot_llm_health(now)
+    base = (config.llm_api_base or "").strip().rstrip("/")
+    key = (config.llm_api_key or "").strip()
+    model = (config.llm_model or "").strip()
+    provider = (config.llm_provider or "openai").strip().lower()
+    if not base or not model:
+        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": "Chưa cài đặt endpoint hoặc model.", "code": None, "checked": True})
+        return _snapshot_llm_health(now)
+    if not key and not is_local_endpoint(base):
+        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": "Chưa có API Key.", "code": None, "checked": True})
+        return _snapshot_llm_health(now)
+    try:
+        import httpx
+        if provider == "anthropic":
+            anth_base = base[:-3] if base.endswith("/v1") else base
+            url = f"{anth_base}/v1/messages"
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+            body = {"model": model, "max_tokens": 4, "messages": [{"role": "user", "content": "ping"}]}
+        else:
+            url = f"{base}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            body = {"model": model, "max_tokens": 4, "messages": [{"role": "user", "content": "ping"}]}
+        async with httpx.AsyncClient(timeout=8) as c:
+            r = await c.post(url, headers=headers, json=body)
+        if r.status_code == 200:
+            _LLM_HEALTH_CACHE.update({"ts": now, "ok": True, "error": None, "code": 200, "checked": True})
+        else:
+            from agent.errors import translate_http_status
+            err = translate_http_status(r.status_code, body=r.text, url=url)
+            _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": err.user_message, "code": r.status_code, "checked": True})
+    except Exception as e:  # noqa: BLE001
+        from agent.errors import translate_llm_error
+        err = translate_llm_error(e)
+        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": err.user_message, "code": None, "checked": True})
+    return _snapshot_llm_health(now)
+
+
+def _snapshot_llm_health(now: float) -> dict:
+    import time as _t
+    ts = _LLM_HEALTH_CACHE.get("ts") or 0.0
+    age = max(0, int((now or _t.time()) - ts)) if ts else None
+    return {
+        "ok": bool(_LLM_HEALTH_CACHE.get("ok")),
+        "error": _LLM_HEALTH_CACHE.get("error"),
+        "code": _LLM_HEALTH_CACHE.get("code"),
+        "age_seconds": age,
+        "checked": bool(_LLM_HEALTH_CACHE.get("checked")),
+    }
 
 
 def _system_status() -> dict:
@@ -647,8 +736,12 @@ def page_activity_detail(request: Request, activity_id: int):
 
     ok = sum(1 for e in executions if e.get("status") == "success")
     fail = sum(1 for e in executions if e.get("status") in ("failed", "timeout"))
+    running = sum(1 for e in executions if e.get("status") == "running")
     total = len(executions)
-    success_pct = f"{(ok/total*100):.1f}".replace(".", ",") if total else "—"
+    # Tỉ lệ thành công: KHÔNG tính các lần đang chạy (chúng chưa có kết quả),
+    # nếu không, 1 lần vừa Chạy ngay sẽ hiện 0% màu đỏ trong lúc chờ.
+    finished = total - running
+    success_pct = f"{(ok/finished*100):.1f}".replace(".", ",") if finished else "—"
     tokens_total = sum((e.get("tokens_used") or 0) for e in executions)
 
     durations = []
@@ -666,10 +759,19 @@ def page_activity_detail(request: Request, activity_id: int):
     next_run = nxt_dt.strftime("%H:%M · %d/%m") if nxt_dt else None
 
     for e in executions:
-        tool_names = list(dict.fromkeys(act["tool_name"] for act in actions_by_exec.get(e["id"], [])))
+        acts = actions_by_exec.get(e["id"], [])
+        e["actions"] = acts
+        tool_names = list(dict.fromkeys(act["tool_name"] for act in acts))
         tool_labels = [tool_registry.friendly_tool_label(n) for n in tool_names[:3]]
         e["tools_str"] = (", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")) if tool_names else "—"
         e["tools_friendly"] = (", ".join(tool_labels) + ("…" if len(tool_names) > 3 else "")) if tool_labels else "—"
+
+    stats = {
+        "total": total, "ok": ok, "fail": fail, "running": running,
+        "success_pct": success_pct,
+        "tokens_total": f"{tokens_total:,}".replace(",", " "),
+        "avg_dur": _format_duration_vi(avg_dur) if avg_dur else "—",
+    }
 
     chain_choices = [{"id": item["id"], "name": item["name"]} for item in all_acts]
     return _tpl(request, "activity_detail.html",
@@ -678,14 +780,61 @@ def page_activity_detail(request: Request, activity_id: int):
         chain_choices=chain_choices,
         cron=cron, schedule_vi=schedule_vi,
         executions=executions,
-        stats={
-            "total": total, "ok": ok, "fail": fail,
-            "success_pct": success_pct,
-            "tokens_total": f"{tokens_total:,}".replace(",", " "),
-            "avg_dur": _format_duration_vi(avg_dur) if avg_dur else "—",
-        },
+        stats=stats,
         next_run=next_run,
     )
+
+
+@router.get("/activities/{activity_id}/live", response_class=HTMLResponse)
+def htmx_activity_live(request: Request, activity_id: int):
+    """Partial: stats + 20 lần chạy gần nhất.
+    Để trang chi tiết tự cập nhật qua HTMX polling mà không reload cả trang."""
+    a = db.get_activity(activity_id)
+    if not a:
+        raise HTTPException(404)
+    executions = db.list_executions(activity_id=activity_id, limit=20)
+    actions_by_exec = db.list_actions_for_executions([e["id"] for e in executions])
+
+    ok = sum(1 for e in executions if e.get("status") == "success")
+    fail = sum(1 for e in executions if e.get("status") in ("failed", "timeout"))
+    running = sum(1 for e in executions if e.get("status") == "running")
+    total = len(executions)
+    finished = total - running
+    success_pct = f"{(ok/finished*100):.1f}".replace(".", ",") if finished else "—"
+    tokens_total = sum((e.get("tokens_used") or 0) for e in executions)
+
+    durations = []
+    for e in executions:
+        try:
+            if e.get("finished_at"):
+                s = datetime.fromisoformat(str(e["started_at"]).replace("Z", "+00:00"))
+                f = datetime.fromisoformat(str(e["finished_at"]).replace("Z", "+00:00"))
+                durations.append((f - s).total_seconds())
+        except Exception:
+            pass
+    avg_dur = (sum(durations) / len(durations)) if durations else None
+
+    profiles = db.list_profiles()
+    pmap = {p["id"]: p for p in profiles}
+    nxt_dt, _ = _next_fire_for_activity(a, pmap.get(a["profile_id"]), _now_local())
+    next_run = nxt_dt.strftime("%H:%M · %d/%m") if nxt_dt else None
+
+    for e in executions:
+        acts = actions_by_exec.get(e["id"], [])
+        e["actions"] = acts
+        tool_names = list(dict.fromkeys(act["tool_name"] for act in acts))
+        tool_labels = [tool_registry.friendly_tool_label(n) for n in tool_names[:3]]
+        e["tools_str"] = (", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")) if tool_names else "—"
+        e["tools_friendly"] = (", ".join(tool_labels) + ("…" if len(tool_names) > 3 else "")) if tool_labels else "—"
+
+    stats = {
+        "total": total, "ok": ok, "fail": fail, "running": running,
+        "success_pct": success_pct,
+        "tokens_total": f"{tokens_total:,}".replace(",", " "),
+        "avg_dur": _format_duration_vi(avg_dur) if avg_dur else "—",
+    }
+    return _tpl(request, "partials/activity_live.html",
+        activity=a, executions=executions, stats=stats, next_run=next_run)
 
 
 @router.get("/executions", response_class=HTMLResponse)

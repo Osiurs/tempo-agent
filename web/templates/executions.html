@@ -112,7 +112,11 @@
             {% if e.output %}
               <div>
                 <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Kết quả AI trả về</div>
-                <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto max-h-64 whitespace-pre-wrap">{{ e.output | tojson(indent=2) if e.output is mapping else e.output }}</pre>
+                {% if e.output is mapping %}
+                  <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto max-h-64 whitespace-pre-wrap">{{ e.output | tojson(indent=2) }}</pre>
+                {% else %}
+                  <div class="text-sm bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto max-h-64 whitespace-pre-wrap leading-relaxed">{{ e.output | output_md }}</div>
+                {% endif %}
               </div>
             {% endif %}
             {% if e.input %}
