@@ -2,25 +2,23 @@
 {% block title %}Nhịp hôm nay · Tempo{% endblock %}
 
 {% block content %}
-<div class="space-y-7">
+<div class="space-y-7" x-data="dashboardHelpers()">
 
-  <!-- AI health banner: only shows when /api/health/llm reports a problem.
-       Polls once on mount and every 5 minutes. Does not block page render. -->
+  <!-- AI health banner -->
   <div x-data="aiHealthBanner()" x-init="checkHealth()"
        x-show="shouldShow" x-cloak x-transition
-       @click.outside=""
        class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-3">
     <i class="ph-fill ph-warning text-amber-600 dark:text-amber-400 text-xl mt-0.5 shrink-0"></i>
     <div class="flex-1 min-w-0">
       <div class="font-semibold text-amber-800 dark:text-amber-200 text-sm">
-        Kết nối AI đang lỗi — các việc tự động sẽ không chạy được
+        Kết nối AI chưa sẵn sàng — các công việc tự động đang chờ bạn cấu hình
       </div>
       <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-300" x-text="errorMessage"></div>
       <div class="mt-2 flex items-center gap-2">
         <a href="/setup"
            class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
                   bg-amber-600 hover:bg-amber-700 text-white transition-colors">
-          <i class="ph ph-gear"></i> Mở Cài đặt để sửa
+          <i class="ph ph-gear"></i> Mở Cài đặt để nhập API Key
         </a>
         <button type="button" @click="checkHealth(true)"
                 :disabled="checking"
@@ -34,12 +32,95 @@
     </div>
     <button type="button" @click="dismissed = true"
             class="p-1 rounded-md text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10 shrink-0"
-            title="Tạm ẩn (sẽ hiện lại khi kiểm tra tiếp theo)">
+            title="Tạm ẩn">
       <i class="ph ph-x"></i>
     </button>
   </div>
 
+  <!-- Pending Human-in-the-loop Approvals Banner -->
+  {% if pending_approvals %}
+  <div class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <i class="ph-fill ph-hand-palm text-amber-600 dark:text-amber-400 text-xl shrink-0"></i>
+      <div>
+        <div class="font-semibold text-sm text-amber-900 dark:text-amber-200">
+          Có {{ pending_approvals|length }} bản nháp tin nhắn/email đang chờ bạn duyệt trước khi gửi
+        </div>
+        <div class="text-xs text-amber-700 dark:text-amber-300">
+          {{ pending_approvals[0].activity_name or pending_approvals[0].tool_name }} · {{ pending_approvals[0].created_at | localtime("%H:%M") }}
+        </div>
+      </div>
+    </div>
+    <a href="/inbox#approvals"
+       class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">
+      <i class="ph ph-paper-plane-tilt"></i> Xem & Duyệt gửi →
+    </a>
+  </div>
+  {% endif %}
+
+  <!-- Global Vacation / Pause-All Banner when active -->
+  <div x-show="vacationPaused" x-cloak
+       class="rounded-2xl border border-sky-500/40 bg-sky-50 dark:bg-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <i class="ph-fill ph-umbrella text-sky-600 dark:text-sky-400 text-xl shrink-0"></i>
+      <div>
+        <div class="font-semibold text-sm text-sky-900 dark:text-sky-200">Đang bật Chế độ Tạm nghỉ</div>
+        <div class="text-xs text-sky-700 dark:text-sky-300">
+          Tất cả lịch chạy tự động đang tạm dừng nghỉ ngơi (bạn vẫn bấm "Chạy ngay" bằng tay được).
+        </div>
+      </div>
+    </div>
+    <button type="button" @click="setVacation(false, null)"
+            class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold">
+      <i class="ph ph-play"></i> Tiếp tục chạy tự động
+    </button>
+  </div>
+
   <script>
+    window.dashboardHelpers = function () {
+      return {
+        vacationPaused: {{ 'true' if status and status.vacation and status.vacation.paused else 'false' }},
+        diagnosingId: null,
+        diagnoses: {},
+        async setVacation(paused, hours) {
+          const r = await fetch('/api/vacation', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({paused, hours})
+          });
+          if (r.ok) {
+            const d = await r.json();
+            this.vacationPaused = !!d.paused;
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: this.vacationPaused ? '🏖 Đã tạm nghỉ các lịch tự động' : '✓ Đã bật lại lịch tự động!', kind: 'success' }
+            }));
+          }
+        },
+        async diagnoseError(execId) {
+          this.diagnosingId = execId;
+          try {
+            const r = await fetch('/api/executions/' + execId + '/diagnose', { method: 'POST' });
+            const d = await r.json();
+            if (r.ok && d.ok) {
+              this.diagnoses[execId] = d;
+            }
+          } finally {
+            this.diagnosingId = null;
+          }
+        },
+        async applyDoctorPatch(actId, patch) {
+          const r = await fetch('/api/activities/' + actId, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(patch)
+          });
+          if (r.ok) {
+            window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã áp dụng bản sửa tự động! Bạn có thể bấm Thử chạy lại.', kind: 'success' } }));
+          }
+        }
+      };
+    };
+
     window.aiHealthBanner = function () {
       return {
         ok: true, errorMessage: '', checking: false, dismissed: false,
@@ -59,7 +140,6 @@
           } finally {
             this.checking = false;
           }
-          // Re-check every 5 minutes
           setTimeout(() => this.checkHealth(), 5 * 60 * 1000);
         }
       };
@@ -96,7 +176,7 @@
             this.exceeded = !!d.exceeded;
             this.action = d.action || 'off';
             this.pausedCount = d.paused_count || 0;
-          } catch (e) { /* silent */ }
+          } catch (e) {}
           setTimeout(() => this.refresh(), 60 * 1000);
         },
         async resume() {
@@ -117,8 +197,7 @@
     };
   </script>
 
-  <!-- Token budget banner: only renders when a limit is set AND usage is ≥80%,
-       exceeded, or activities are currently auto-paused. Polls every 60s. -->
+  <!-- Token budget banner -->
   <div x-data="budgetBanner()" x-init="refresh()"
        x-show="shouldShow" x-cloak x-transition
        :class="severity === 'high'
@@ -164,7 +243,7 @@
     </div>
   </div>
 
-  <!-- One-prompt mode: say what you want, Tempo drafts the whole Activity -->
+  <!-- One-prompt mode -->
   {% include 'partials/one_prompt_bar.html' %}
 
   <!-- Header -->
@@ -191,6 +270,11 @@
       </p>
     </div>
     <div class="flex flex-wrap gap-2">
+      <button type="button" x-show="!vacationPaused" @click="setVacation(true, 24)"
+              title="Tạm nghỉ mọi lịch tự động trong 24 giờ"
+              class="press inline-flex items-center gap-1.5 h-11 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-white dark:hover:bg-zinc-900 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+        <i class="ph ph-umbrella"></i> Tạm nghỉ 24h
+      </button>
       <a href="/templates"
          class="press inline-flex items-center gap-2 h-11 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800
                 hover:bg-white dark:hover:bg-zinc-900 transition-colors text-sm font-medium">
@@ -206,13 +290,13 @@
     </div>
   </header>
 
-  <!-- Guided Quick Start for non-technical users -->
+  <!-- Guided Quick Start for non-technical users (streamlined 3 natural steps!) -->
   {% if onboarding and not onboarding.all_done %}
   <section class="card p-5 md:p-6 border-accent-500/40 bg-accent-50/40 dark:bg-accent-500/5">
     <div class="flex items-start justify-between gap-3 mb-4">
       <div>
         <div class="text-xs font-mono uppercase tracking-wider text-accent-700 dark:text-accent-400 font-semibold">Bắt đầu dễ dàng trong 3 bước</div>
-        <h2 class="font-semibold text-base mt-0.5">Chào mừng bạn đến với Tempo — không cần biết lập trình</h2>
+        <h2 class="font-semibold text-base mt-0.5">Chào mừng bạn đến với Tempo — trợ lý AI không cần biết lập trình</h2>
       </div>
     </div>
     <div class="grid gap-3 md:grid-cols-3">
@@ -224,34 +308,61 @@
             {% if not onboarding.has_llm %}<i class="ph ph-arrow-right text-xs text-accent-600 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
           </div>
           <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Dán mã API Key (ChatGPT, Groq, Claude...) hoặc bật Ollama trên máy. <span class="text-accent-600 font-medium">Bấm để mở →</span>{% endif %}
-          </p>
-        </div>
-      </a>
-      <a href="/profiles" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
-        <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_profile %}ph-check-circle text-accent-600{% else %}ph-number-circle-two text-zinc-400{% endif %}"></i>
-        <div class="flex-1 min-w-0">
-          <div class="font-medium text-sm flex items-center justify-between gap-2">
-            <span>2. Tạo nhóm công việc</span>
-            {% if not onboarding.has_profile %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
-          </div>
-          <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_profile %}Đã có nhóm công việc.{% else %}Ví dụ: "Giờ hành chính" hoặc để hệ thống tự tạo nhóm 24/7. <span class="text-zinc-600 dark:text-zinc-400 font-medium">Bấm để mở →</span>{% endif %}
+            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Dán API Key miễn phí (Google Gemini, Groq...) hoặc dùng Ollama trên máy. <span class="text-accent-600 font-medium">Bấm để mở →</span>{% endif %}
           </p>
         </div>
       </a>
       <a href="/templates" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
-        <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_activity %}ph-check-circle text-accent-600{% else %}ph-number-circle-three text-zinc-400{% endif %}"></i>
+        <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_activity %}ph-check-circle text-accent-600{% else %}ph-number-circle-two text-zinc-400{% endif %}"></i>
         <div class="flex-1 min-w-0">
           <div class="font-medium text-sm flex items-center justify-between gap-2">
-            <span>3. Chọn mẫu tự động</span>
+            <span>2. Chọn 1 mẫu dùng ngay</span>
             {% if not onboarding.has_activity %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
           </div>
           <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_activity %}Đã có công việc tự động.{% else %}Chọn ngay từ thư viện mẫu tiếng Việt chỉ với 1 cú nhấp chuột. <span class="text-zinc-600 dark:text-zinc-400 font-medium">Bấm để mở →</span>{% endif %}
+            {% if onboarding.has_activity %}Đã tạo công việc đầu tiên.{% else %}Chọn từ 22 mẫu sẵn dùng (Thời tiết, Điểm tin sáng, Ghi chú...) hoặc gõ 1 câu ở ô phía trên.{% endif %}
           </p>
         </div>
       </a>
+      <a href="/connectors" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
+        <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_connector_or_run %}ph-check-circle text-accent-600{% else %}ph-number-circle-three text-zinc-400{% endif %}"></i>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-sm flex items-center justify-between gap-2">
+            <span>3. Đọc kết quả hoặc nối Telegram</span>
+            {% if not onboarding.has_connector_or_run %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
+          </div>
+          <p class="text-xs text-zinc-500 mt-0.5">
+            {% if onboarding.has_connector_or_run %}Đã sẵn sàng hoạt động.{% else %}Đọc kết quả ngay tại mục Hộp thư & Tệp, hoặc kết nối Telegram/Email để nhận về điện thoại.{% endif %}
+          </p>
+        </div>
+      </a>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- NEW Assistant Feed: Latest readable AI outputs right on Dashboard! -->
+  {% if latest_results %}
+  <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 space-y-4">
+    <div class="flex items-baseline justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <i class="ph-fill ph-sparkle text-accent-600"></i>
+        <h2 class="font-semibold text-base">Kết quả mới nhất từ Trợ lý</h2>
+      </div>
+      <a href="/inbox" class="text-xs text-accent-700 dark:text-accent-400 font-medium hover:underline">Mở Hộp thư & Tủ tệp đầy đủ →</a>
+    </div>
+    <div class="grid gap-3 {% if latest_results|length == 1 %}md:grid-cols-1{% elif latest_results|length == 2 %}md:grid-cols-2{% else %}md:grid-cols-3{% endif %}">
+      {% for item in latest_results %}
+        <article class="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/60 p-4 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <a href="/activities/{{ item.activity_id }}" class="font-semibold text-zinc-900 dark:text-zinc-100 truncate hover:text-accent-700 dark:hover:text-accent-400">{{ item.name }}</a>
+            <span class="font-mono text-zinc-400 shrink-0">{{ item.at }}</span>
+          </div>
+          <div class="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap line-clamp-5">{{ item.output | output_md }}</div>
+          <div class="mt-auto pt-1">
+            <a href="/inbox" class="text-[11px] font-medium text-accent-700 dark:text-accent-400 hover:underline">Đọc toàn bộ →</a>
+          </div>
+        </article>
+      {% endfor %}
     </div>
   </section>
   {% endif %}
@@ -271,7 +382,6 @@
     {% if timeline_rows %}
       <div class="overflow-x-auto">
         <div class="min-w-[760px]">
-          <!-- Hour axis -->
           <div class="flex pl-[168px]">
             <div class="flex-1 flex justify-between font-mono text-[11px] text-zinc-500 pb-2 select-none">
               {% for h in [0, 3, 6, 9, 12, 15, 18, 21, 24] %}<span>{{ "%02d" | format(h) }}</span>{% endfor %}
@@ -283,7 +393,7 @@
               <div class="flex items-center h-[52px] border-t border-zinc-100 dark:border-zinc-800">
                 <div class="w-[168px] flex-none pr-3">
                   <a href="/activities/{{ row.id }}" class="block text-sm font-semibold truncate hover:text-accent-700 dark:hover:text-accent-400 transition-colors">{{ row.name }}</a>
-                  <div class="font-mono text-[11px] text-zinc-500 truncate">{{ row.meta }}</div>
+                  <div class="text-[11px] text-zinc-500 truncate">{{ row.meta }}</div>
                 </div>
                 <div class="flex-1 relative h-[52px]">
                   {% for b in row.bands %}
@@ -306,7 +416,6 @@
               </div>
             {% endfor %}
 
-            <!-- Now indicator -->
             <div class="absolute -top-6 bottom-0 w-[2px] bg-accent-700"
                  style="left: calc(168px + (100% - 168px) * {{ (now_hour/24)|round(4) }});">
               <div class="absolute -top-0 left-1/2 -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold text-white bg-accent-700 whitespace-nowrap">
@@ -321,7 +430,7 @@
         <i class="ph ph-calendar-blank text-3xl text-zinc-400 dark:text-zinc-600"></i>
         {% if manual_only_count and manual_only_count > 0 %}
           <p class="font-medium text-zinc-700 dark:text-zinc-300">Bạn đang có {{ manual_only_count }} công việc chế độ "Khi bấm nút".</p>
-          <p class="text-xs max-w-md mx-auto">Mở một công việc, bấm <strong>Sửa → Tự động theo lịch</strong> (có thể gõ tiếng Việt như <em>"7h30 sáng thứ 2 đến thứ 6"</em>) để công việc tự chạy trên trục 24 giờ này.</p>
+          <p class="text-xs max-w-md mx-auto">Mở một công việc, bấm <strong>Sửa → Tự động hẹn giờ</strong> (có thể gõ tiếng Việt như <em>"7h30 sáng thứ 2 đến thứ 6"</em>) để công việc tự chạy trên trục 24 giờ này.</p>
           <div class="pt-1 flex flex-wrap justify-center gap-2">
             <a href="/activities" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium">
               <i class="ph ph-sliders"></i> Mở danh sách công việc
@@ -332,10 +441,10 @@
           </div>
         {% else %}
           <p class="font-medium text-zinc-700 dark:text-zinc-300">Chưa có công việc nào đang hẹn giờ tự động.</p>
-          <p class="text-xs max-w-md mx-auto">Gợi ý nhanh: chọn một mẫu điểm tin RSS, nhắc việc Telegram hoặc ghi chú sáng từ Thư viện mẫu chỉ với 1 cú nhấp chuột.</p>
+          <p class="text-xs max-w-md mx-auto">Gợi ý nhanh: chọn một mẫu dự báo thời tiết, điểm tin RSS hoặc ghi chú sáng từ Thư viện mẫu chỉ với 1 cú nhấp chuột.</p>
           <div class="pt-1">
             <a href="/templates" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent-700 text-white text-xs font-medium hover:bg-accent-600 transition-colors">
-              <i class="ph ph-sparkle"></i> Khám phá 19 mẫu có sẵn →
+              <i class="ph ph-sparkle"></i> Khám phá 22 mẫu có sẵn →
             </a>
           </div>
         {% endif %}
@@ -363,9 +472,9 @@
       <div class="text-xs text-zinc-500 mt-0.5">{{ ok_today }} / {{ runs_today }} lần</div>
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500 dark:text-zinc-400">Lượng từ AI đã dùng (Token)</div>
+      <div class="text-xs text-zinc-500 dark:text-zinc-400">Lượng từ AI đã dùng</div>
       <div class="font-mono text-2xl md:text-3xl font-semibold mt-1 num">{{ tokens_today }}</div>
-      <div class="text-xs text-zinc-500 mt-0.5">trong hôm nay</div>
+      <div class="text-xs text-zinc-500 mt-0.5">token trong hôm nay</div>
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
       <div class="text-xs text-zinc-500 dark:text-zinc-400">Thời gian xử lý TB</div>
@@ -376,7 +485,7 @@
     </div>
   </section>
 
-  <!-- Sắp chạy + Cần xem -->
+  <!-- Sắp chạy + Cần kiểm tra (with AI Error Doctor!) -->
   <section class="grid gap-5 lg:grid-cols-2">
     <!-- Sắp chạy -->
     <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
@@ -406,7 +515,7 @@
       {% endif %}
     </div>
 
-    <!-- Cần xem -->
+    <!-- Cần kiểm tra + AI Error Doctor -->
     <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
       <div class="flex items-baseline justify-between mb-3">
         <h2 class="font-semibold">Cần kiểm tra</h2>
@@ -425,14 +534,39 @@
                 <span class="font-mono text-xs text-zinc-500 shrink-0">{{ err.at }}</span>
               </div>
               <div class="text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-500/10 rounded-lg px-3 py-2 leading-relaxed">{{ err.error }}</div>
-              <div class="flex gap-2">
+
+              <!-- AI Error Doctor result card -->
+              <template x-if="diagnoses[{{ err.execution_id }}]">
+                <div class="rounded-xl border border-accent-500/40 bg-accent-50/60 dark:bg-accent-500/10 p-3 text-xs space-y-1.5">
+                  <div class="font-semibold text-accent-800 dark:text-accent-300" x-text="'🩺 Chẩn đoán: ' + diagnoses[{{ err.execution_id }}].summary"></div>
+                  <div class="text-zinc-700 dark:text-zinc-300" x-text="diagnoses[{{ err.execution_id }}].fix_steps"></div>
+                  <div class="pt-1 flex flex-wrap gap-2">
+                    <template x-if="diagnoses[{{ err.execution_id }}].action_url">
+                      <a :href="diagnoses[{{ err.execution_id }}].action_url"
+                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-700 text-white font-semibold"
+                         x-text="diagnoses[{{ err.execution_id }}].action_label || 'Mở để sửa'"></a>
+                    </template>
+                    <template x-if="diagnoses[{{ err.execution_id }}].suggested_patch">
+                      <button type="button" @click="applyDoctorPatch({{ err.activity_id }}, diagnoses[{{ err.execution_id }}].suggested_patch)"
+                              class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-700 text-white font-semibold">
+                        <i class="ph ph-magic-wand"></i> Áp dụng sửa tự động
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <div class="flex flex-wrap gap-2">
                 <button hx-post="/activities/{{ err.activity_id }}/run" hx-swap="none"
-                        class="press inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
+                        class="press inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
                   <i class="ph ph-arrow-counter-clockwise"></i> Thử chạy lại
                 </button>
-                <a href="/activities/{{ err.activity_id }}" class="press inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
-                  <i class="ph ph-magnifying-glass"></i> Xem chi tiết
-                </a>
+                <button type="button" @click="diagnoseError({{ err.execution_id }})"
+                        :disabled="diagnosingId === {{ err.execution_id }}"
+                        class="press inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 border border-accent-500/30">
+                  <i class="ph ph-first-aid-kit"></i>
+                  <span x-text="diagnosingId === {{ err.execution_id }} ? 'Đang chẩn đoán...' : 'Nhờ AI tìm cách sửa'"></span>
+                </button>
               </div>
             </div>
           {% endfor %}
@@ -442,14 +576,14 @@
           <i class="ph ph-check-circle text-2xl text-accent-500"></i>
           <p>Không có lỗi nào trong hôm nay.</p>
           {% if status and status.failure_alert_channel in ('', 'off') %}
-            <p class="text-xs text-zinc-400">Mẹo: Bật <strong>Báo tin khi lịch chạy bị lỗi</strong> trong <a href="/setup" class="underline text-accent-700 dark:text-accent-400">Cài đặt</a> để nhận thông báo qua Telegram/Email/Màn hình.</p>
+            <p class="text-xs text-zinc-400">Mẹo: Bật <strong>Báo tin khi lịch chạy bị lỗi</strong> trong <a href="/setup" class="underline text-accent-700 dark:text-accent-400">Cài đặt</a> để nhận thông báo qua Telegram/Email/Trình duyệt.</p>
           {% endif %}
         </div>
       {% endif %}
     </div>
   </section>
 
-  <!-- Lần chạy gần nhất -->
+  <!-- Các lần chạy gần nhất -->
   <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
     <div class="flex items-baseline justify-between px-5 py-4">
       <h2 class="font-semibold">Các lần chạy gần nhất</h2>
@@ -462,7 +596,7 @@
             <tr class="text-left text-xs text-zinc-500 border-t border-zinc-200 dark:border-zinc-800">
               <th class="font-medium px-5 py-2.5">Công việc</th>
               <th class="font-medium px-3 py-2.5">Thời điểm</th>
-              <th class="font-medium px-3 py-2.5">Công cụ AI đã dùng</th>
+              <th class="font-medium px-3 py-2.5">Khả năng đã dùng</th>
               <th class="font-medium px-3 py-2.5 text-right">Thời lượng</th>
               <th class="font-medium px-3 py-2.5 text-right">Token</th>
               <th class="font-medium px-5 py-2.5">Kết quả</th>
@@ -517,7 +651,7 @@
           {% if total_activities and total_activities > 0 %}
             Bạn đã tạo {{ total_activities }} công việc — hãy vào trang <a href="/activities" class="underline text-accent-700 dark:text-accent-400 font-medium">Công việc</a> và bấm <strong>▶ Chạy ngay</strong> để xem kết quả đầu tiên!
           {% else %}
-            Bạn có thể bấm <strong>Chạy thử xem trước</strong> ngay trong cửa sổ tạo công việc để kiểm tra kết quả trước khi lưu.
+            Bạn có thể bấm <strong>Chạy thử 1 lần</strong> ngay trong ô tạo công việc để kiểm tra kết quả trước khi lưu.
           {% endif %}
         </p>
       </div>
@@ -526,7 +660,5 @@
 
 </div>
 
-{# Activity form modal — registered so the One-prompt bar's "Chỉnh lại thủ công"
-   button can dispatch 'open-activity-form' with the proposal as seed. #}
 {% include 'partials/activity_form_script.html' %}
 {% endblock %}

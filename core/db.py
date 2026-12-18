@@ -230,16 +230,40 @@ def get_execution(execution_id: int) -> dict | None:
         return _row_to_dict(row) if row else None
 
 
-def list_executions(activity_id: int | None = None, limit: int = 50) -> list[dict]:
+def list_executions(activity_id: int | None = None, limit: int = 50,
+                    status: str | None = None) -> list[dict]:
     with connect() as conn:
         q = "SELECT * FROM executions"
+        where: list[str] = []
         params: list[Any] = []
         if activity_id is not None:
-            q += " WHERE activity_id = ?"
+            where.append("activity_id = ?")
             params.append(activity_id)
+        if status:
+            if status == "error":
+                where.append("status IN ('failed', 'timeout')")
+            else:
+                where.append("status = ?")
+                params.append(status)
+        if where:
+            q += " WHERE " + " AND ".join(where)
         q += " ORDER BY started_at DESC, id DESC LIMIT ?"
         params.append(limit)
         return [_row_to_dict(r) for r in conn.execute(q, params).fetchall()]
+
+
+def get_latest_executions_by_activity() -> dict[int, dict]:
+    """Return {activity_id: latest_execution_dict} across all activities in one query."""
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT e.* FROM executions e
+               INNER JOIN (
+                   SELECT activity_id, MAX(id) AS max_id
+                   FROM executions
+                   GROUP BY activity_id
+               ) latest ON e.id = latest.max_id"""
+        ).fetchall()
+        return {r["activity_id"]: _row_to_dict(r) for r in rows}
 
 
 def cleanup_stale_executions() -> int:
@@ -469,3 +493,327 @@ def delete_machine(machine_id: int) -> bool:
     with connect() as conn:
         cur = conn.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
         return cur.rowcount > 0
+
+
+# ---- activity_memory (per-activity short-term memory) ----
+
+_MAX_MEMORY_CHARS = 4000
+
+
+def get_activity_memory(activity_id: int) -> dict | None:
+    if not activity_id or activity_id <= 0:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM activity_memory WHERE activity_id = ?", (activity_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def set_activity_memory(activity_id: int, content: str, append: bool = False) -> dict:
+    if not activity_id or activity_id <= 0:
+        return {"activity_id": 0, "content": ""}
+    clean = str(content or "").strip()
+    if append:
+        prev = get_activity_memory(activity_id)
+        if prev and prev.get("content"):
+            clean = f"{prev['content']}\n{clean}".strip()
+    if len(clean) > _MAX_MEMORY_CHARS:
+        clean = clean[-_MAX_MEMORY_CHARS:]
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO activity_memory (activity_id, content, updated_at)
+               VALUES (?, ?, datetime('now'))
+               ON CONFLICT(activity_id) DO UPDATE SET content = excluded.content,
+                                                      updated_at = excluded.updated_at""",
+            (activity_id, clean),
+        )
+    return get_activity_memory(activity_id) or {"activity_id": activity_id, "content": clean}
+
+
+def clear_activity_memory(activity_id: int) -> bool:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM activity_memory WHERE activity_id = ?", (activity_id,))
+        return cur.rowcount > 0
+
+
+# ---- pending_approvals (Human-in-the-loop draft approvals) ----
+
+def _row_to_approval(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    for key in ("arguments", "result"):
+        if key in d and isinstance(d[key], str) and d[key]:
+            try:
+                d[key] = json.loads(d[key])
+            except json.JSONDecodeError:
+                pass
+    return d
+
+
+def create_pending_approval(
+    activity_id: int,
+    tool_name: str,
+    arguments: dict | None,
+    preview_text: str,
+    execution_id: int | None = None,
+) -> int:
+    with connect() as conn:
+        cur = conn.execute(
+            """INSERT INTO pending_approvals
+               (activity_id, execution_id, tool_name, arguments, preview_text, status)
+               VALUES (?, ?, ?, ?, ?, 'pending')""",
+            (
+                activity_id,
+                execution_id,
+                tool_name,
+                json.dumps(arguments or {}, ensure_ascii=False),
+                (preview_text or "")[:4000],
+            ),
+        )
+        return cur.lastrowid
+
+
+def get_pending_approval(approval_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM pending_approvals WHERE id = ?", (approval_id,)
+        ).fetchone()
+        return _row_to_approval(row) if row else None
+
+
+def list_pending_approvals(status: str | None = "pending", limit: int = 50) -> list[dict]:
+    with connect() as conn:
+        q = """SELECT pa.*, a.name AS activity_name
+               FROM pending_approvals pa
+               LEFT JOIN activities a ON a.id = pa.activity_id"""
+        params: list[Any] = []
+        if status:
+            q += " WHERE pa.status = ?"
+            params.append(status)
+        q += " ORDER BY pa.id DESC LIMIT ?"
+        params.append(limit)
+        return [_row_to_approval(r) for r in conn.execute(q, params).fetchall()]
+
+
+def resolve_pending_approval(
+    approval_id: int,
+    status: str,
+    result: Any = None,
+    arguments: dict | None = None,
+) -> bool:
+    with connect() as conn:
+        if arguments is not None:
+            cur = conn.execute(
+                """UPDATE pending_approvals
+                   SET status = ?, result = ?, arguments = ?, decided_at = datetime('now')
+                   WHERE id = ?""",
+                (
+                    status,
+                    json.dumps(result, ensure_ascii=False, default=str) if result is not None else None,
+                    json.dumps(arguments, ensure_ascii=False, default=str),
+                    approval_id,
+                ),
+            )
+        else:
+            cur = conn.execute(
+                """UPDATE pending_approvals
+                   SET status = ?, result = ?, decided_at = datetime('now')
+                   WHERE id = ?""",
+                (
+                    status,
+                    json.dumps(result, ensure_ascii=False, default=str) if result is not None else None,
+                    approval_id,
+                ),
+            )
+        return cur.rowcount > 0
+
+
+# ---- notifications (Web / PWA notification center) ----
+
+def create_notification(
+    title: str,
+    body: str = "",
+    level: str = "info",
+    source: str = "agent",
+    activity_id: int | None = None,
+) -> int:
+    with connect() as conn:
+        safe_aid: int | None = None
+        if activity_id and activity_id > 0:
+            exists = conn.execute("SELECT 1 FROM activities WHERE id = ?", (activity_id,)).fetchone()
+            if exists:
+                safe_aid = activity_id
+        cur = conn.execute(
+            """INSERT INTO notifications (title, body, level, source, activity_id, is_read)
+               VALUES (?, ?, ?, ?, ?, 0)""",
+            (
+                str(title or "Thông báo")[:200],
+                str(body or "")[:1000],
+                level if level in ("info", "success", "warning", "error") else "info",
+                source[:40],
+                safe_aid,
+            ),
+        )
+        nid = cur.lastrowid
+        # Auto-prune older notifications beyond 200 rows so DB stays tiny
+        conn.execute(
+            """DELETE FROM notifications
+               WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 200)"""
+        )
+        return nid
+
+
+def list_notifications(unread_only: bool = False, since_id: int = 0, limit: int = 30) -> list[dict]:
+    with connect() as conn:
+        q = "SELECT * FROM notifications"
+        where: list[str] = []
+        params: list[Any] = []
+        if unread_only:
+            where.append("is_read = 0")
+        if since_id > 0:
+            where.append("id > ?")
+            params.append(since_id)
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        q += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(q, params).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_read"] = bool(d.get("is_read"))
+            out.append(d)
+        return out
+
+
+def count_unread_notifications() -> int:
+    with connect() as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM notifications WHERE is_read = 0").fetchone()
+        return int(row["c"] or 0) if row else 0
+
+
+def mark_notifications_read(notification_id: int | None = None) -> int:
+    with connect() as conn:
+        if notification_id is not None:
+            cur = conn.execute(
+                "UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,)
+            )
+        else:
+            cur = conn.execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
+        return cur.rowcount
+
+
+# ---- Convenience: duplicate activity & backup/restore ----
+
+def duplicate_activity(activity_id: int) -> int | None:
+    orig = get_activity(activity_id)
+    if not orig:
+        return None
+    copy_name = f"{orig['name']} (Bản sao)"
+    return create_activity(
+        profile_id=orig["profile_id"],
+        name=copy_name[:80],
+        description=orig.get("description") or "",
+        trigger_type=orig["trigger_type"],
+        trigger_config=orig.get("trigger_config") or {},
+        prompt=orig["prompt"],
+        tools=orig.get("tools") or [],
+        conditions=orig.get("conditions") or {},
+        enabled=False,  # Start paused so user can tweak before enabling
+        max_retries=orig.get("max_retries", 3),
+        timeout_seconds=orig.get("timeout_seconds", 300),
+    )
+
+
+def export_backup_data() -> dict:
+    """Export user profiles, activities, and non-secret settings as portable JSON."""
+    profiles = list_profiles()
+    activities = list_activities()
+    raw_settings = get_settings()
+    safe_keys = {
+        "LLM_PROVIDER", "LLM_API_BASE", "LLM_MODEL", "LLM_MAX_TOKENS",
+        "LLM_TEMPERATURE", "TIMEZONE", "FAILURE_ALERT_CHANNEL", "FAILURE_ALERT_TO",
+        "TOKEN_BUDGET_LIMIT", "TOKEN_BUDGET_PERIOD", "TOKEN_BUDGET_ACTION",
+    }
+    safe_settings = {k: v for k, v in raw_settings.items() if k in safe_keys}
+    return {
+        "tempo_backup_version": 1,
+        "profiles": profiles,
+        "activities": activities,
+        "settings": safe_settings,
+    }
+
+
+def import_backup_data(data: dict) -> dict:
+    """Import profiles & activities from a backup dict without wiping existing data."""
+    if not isinstance(data, dict):
+        raise ValueError("Dữ liệu sao lưu không hợp lệ.")
+    if isinstance(data.get("backup"), dict) and "activities" not in data:
+        data = data["backup"]
+    profiles_in = data.get("profiles") or []
+    activities_in = data.get("activities") or []
+    settings_in = data.get("settings") or {}
+
+    old_to_new_profile: dict[int, int] = {}
+    created_profiles = 0
+    for p in profiles_in:
+        if not isinstance(p, dict) or not p.get("name"):
+            continue
+        existing = get_profile_by_name(str(p["name"]).strip())
+        if existing:
+            old_to_new_profile[int(p.get("id", 0))] = existing["id"]
+        else:
+            new_pid = create_profile(
+                name=str(p["name"]).strip(),
+                time_window=p.get("time_window"),
+                description=str(p.get("description") or ""),
+                enabled=bool(p.get("enabled", True)),
+            )
+            old_to_new_profile[int(p.get("id", 0))] = new_pid
+            created_profiles += 1
+
+    # Ensure at least one fallback profile exists
+    fallback_profiles = list_profiles()
+    fallback_pid = fallback_profiles[0]["id"] if fallback_profiles else create_profile("Mặc định")
+
+    created_activities = 0
+    for a in activities_in:
+        if not isinstance(a, dict) or not a.get("name") or not a.get("prompt"):
+            continue
+        target_pid = old_to_new_profile.get(int(a.get("profile_id", 0)), fallback_pid)
+        raw_conds = a.get("conditions") if isinstance(a.get("conditions"), dict) else {}
+        safe_conds = {"require_approval": True} if raw_conds.get("require_approval") else {}
+        create_activity(
+            profile_id=target_pid,
+            name=str(a["name"]).strip(),
+            description=str(a.get("description") or ""),
+            trigger_type=str(a.get("trigger_type") or "manual"),
+            trigger_config=a.get("trigger_config") if isinstance(a.get("trigger_config"), dict) else {},
+            prompt=str(a["prompt"]),
+            tools=a.get("tools") if isinstance(a.get("tools"), list) else [],
+            conditions=safe_conds,  # Reset chain IDs to avoid dangling ID references
+            enabled=bool(a.get("enabled", False)),
+            max_retries=int(a.get("max_retries") or 3),
+            timeout_seconds=int(a.get("timeout_seconds") or 300),
+        )
+        created_activities += 1
+
+    safe_keys = {
+        "LLM_PROVIDER", "LLM_API_BASE", "LLM_MODEL", "LLM_MAX_TOKENS",
+        "LLM_TEMPERATURE", "TIMEZONE", "FAILURE_ALERT_CHANNEL", "FAILURE_ALERT_TO",
+        "TOKEN_BUDGET_LIMIT", "TOKEN_BUDGET_PERIOD", "TOKEN_BUDGET_ACTION",
+    }
+    filtered_settings = {
+        str(k): str(v) for k, v in settings_in.items()
+        if k in safe_keys and v is not None
+    } if isinstance(settings_in, dict) else {}
+    if filtered_settings:
+        set_settings(filtered_settings)
+
+    return {
+        "ok": True,
+        "profiles_created": created_profiles,
+        "activities_created": created_activities,
+        "settings_restored": len(filtered_settings),
+    }
+

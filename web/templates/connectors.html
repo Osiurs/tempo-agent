@@ -4,24 +4,56 @@
 {% block content %}
 <section x-data="connectorsPage()" x-init="init()">
 
-  <div class="mb-8 flex items-start justify-between gap-4">
+  <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
     <div>
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-plugs"></i>
         <span>DỊCH VỤ KẾT NỐI</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Dịch vụ đã kết nối</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Kết nối ứng dụng của bạn</h1>
       <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Kết nối Email, Telegram, Slack, Discord, Notion hoặc GitHub để AI có thể đọc thông tin và gửi báo cáo cho bạn. Mật khẩu luôn được mã hoá an toàn.
+        Kết nối Telegram, Email, Notion, Slack, Discord hoặc GitHub để trợ lý AI có thể đọc thông tin và gửi báo cáo về tận tay bạn. Toàn bộ mật khẩu được mã hoá an toàn.
       </p>
     </div>
-    <button @click="openPicker()"
-            class="shrink-0 press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
-                   px-4 py-2 rounded-xl text-sm font-medium">
-      <i class="ph-bold ph-plus text-sm"></i>
-      Thêm kết nối
-    </button>
+    <div class="flex flex-wrap gap-2 shrink-0">
+      <button type="button" @click="openQuickEmail()"
+              class="press inline-flex items-center gap-2 border border-accent-600/40 bg-accent-50/70 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400
+                     px-4 py-2 rounded-xl text-sm font-semibold hover:bg-accent-100 dark:hover:bg-accent-500/20 transition-colors">
+        <i class="ph-fill ph-envelope-simple"></i>
+        Kết nối nhanh Gmail / Email
+      </button>
+      <button type="button" @click="openPicker()"
+              class="press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
+                     px-4 py-2 rounded-xl text-sm font-medium">
+        <i class="ph-bold ph-plus text-sm"></i>
+        Thêm kết nối
+      </button>
+    </div>
   </div>
+
+  <!-- Telegram 2-way assistant banner when Telegram is connected -->
+  {% set has_tg = (connectors | selectattr("type", "equalto", "telegram") | list | length) > 0 %}
+  {% if has_tg %}
+    <div class="mb-6 rounded-2xl border border-accent-500/30 bg-accent-50/50 dark:bg-accent-500/5 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-start gap-3">
+        <div class="w-9 h-9 rounded-xl bg-accent-100 dark:bg-accent-500/20 flex items-center justify-center shrink-0">
+          <i class="ph-fill ph-telegram-logo text-accent-700 dark:text-accent-400 text-lg"></i>
+        </div>
+        <div>
+          <div class="font-semibold text-sm">Trò chuyện & Ra lệnh 2 chiều qua Telegram</div>
+          <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+            Khi bật, bạn có thể nhắn thẳng cho Bot Telegram (VD: <em>"Tối 20h nhắc mình đóng tiền điện"</em>, <code>/list</code>, <code>/run 1</code>) để giao việc mọi lúc mọi nơi.
+          </p>
+        </div>
+      </div>
+      <button type="button" @click="toggleTelegramTwoWay()"
+              :class="tgTwoWay ? 'bg-accent-700 text-white' : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'"
+              class="press inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors">
+        <i class="ph" :class="tgTwoWay ? 'ph-check-circle' : 'ph-power'"></i>
+        <span x-text="tgTwoWay ? 'Đang bật Chat 2 chiều' : 'Bật Chat 2 chiều'"></span>
+      </button>
+    </div>
+  {% endif %}
 
   <!-- Existing connectors -->
   {% if connectors %}
@@ -42,10 +74,10 @@
                   <span title="Đang tắt" class="inline-flex w-2 h-2 rounded-full bg-zinc-400"></span>
                 {% endif %}
               </div>
-              <div class="text-[11px] font-mono text-zinc-500 mt-0.5 truncate">
+              <div class="text-xs text-zinc-500 mt-0.5 truncate">
                 {{ t.label if t else c.type }}
-                {% if c.credentials and (c.credentials.username or c.credentials.default_repo) %}
-                  · {{ c.credentials.username or c.credentials.default_repo }}
+                {% if c.credentials and (c.credentials.username or c.credentials.default_repo or c.credentials.default_chat_id) %}
+                  · {{ c.credentials.username or c.credentials.default_repo or ('Chat ' ~ c.credentials.default_chat_id) }}
                 {% endif %}
               </div>
             </div>
@@ -70,11 +102,96 @@
       {% endfor %}
     </div>
   {% else %}
-    <div class="mb-10 p-8 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 text-center">
-      <i class="ph ph-plugs text-3xl text-zinc-400 mb-2 inline-block"></i>
-      <p class="text-zinc-500">Chưa có dịch vụ nào được kết nối. Bấm <strong>"Thêm kết nối"</strong> để bắt đầu.</p>
+    <div class="mb-10 p-8 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 text-center space-y-3">
+      <i class="ph ph-plugs text-3xl text-zinc-400 inline-block"></i>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">Chưa có dịch vụ ngoài nào được kết nối. Bạn vẫn dùng được ngay các mẫu Thời tiết, Điểm tin RSS, Ghi chú trên Web!</p>
+      <div class="flex flex-wrap justify-center gap-2 pt-1">
+        <button type="button" @click="startAdd('telegram')"
+                class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent-700 text-white text-xs font-semibold">
+          <i class="ph ph-telegram-logo"></i> Kết nối Telegram nhận tin trên điện thoại
+        </button>
+        <button type="button" @click="openQuickEmail()"
+                class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium">
+          <i class="ph ph-envelope-simple"></i> Kết nối nhanh Gmail / Outlook
+        </button>
+      </div>
     </div>
   {% endif %}
+
+  <!-- ============ Quick Unified Email Modal (1-step IMAP + SMTP) ============ -->
+  <div x-show="quickEmailOpen" x-cloak style="display:none"
+       class="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+       @click.self="quickEmailOpen = false">
+    <div class="bg-white dark:bg-zinc-950 rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto border border-zinc-200 dark:border-zinc-800 shadow-2xl">
+      <div class="sticky top-0 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 px-6 py-4 flex items-center justify-between">
+        <div>
+          <div class="text-[10.5px] font-mono uppercase tracking-wider text-accent-700 dark:text-accent-400 font-semibold">KẾT NỐI NHANH 1 BƯỚC</div>
+          <h2 class="font-semibold tracking-tight mt-0.5">Kết nối tài khoản Email (Đọc & Gửi)</h2>
+        </div>
+        <button @click="quickEmailOpen = false" class="p-1.5 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i class="ph ph-x"></i>
+        </button>
+      </div>
+
+      <form @submit.prevent="saveQuickEmail()" class="p-6 space-y-4">
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">1. Chọn nhà cung cấp Email của bạn</label>
+          <div class="mt-1.5 grid grid-cols-3 gap-2 text-xs">
+            <template x-for="p in emailPresets" :key="p.id">
+              <button type="button" @click="selectEmailPreset(p)"
+                      :class="quickEmail.provider === p.id ? 'border-accent-600 bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 font-semibold' : 'border-zinc-200 dark:border-zinc-800'"
+                      class="press py-2 px-3 rounded-xl border text-center transition-colors"
+                      x-text="p.label"></button>
+            </template>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">2. Địa chỉ Email</label>
+          <input type="email" x-model="quickEmail.username" required placeholder="ban@gmail.com"
+                 class="mt-1 w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm">
+        </div>
+
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">3. Mật khẩu ứng dụng (App Password)</label>
+          <input type="password" x-model="quickEmail.password" required placeholder="VD: abcd efgh ijkl mnop (16 ký tự)"
+                 class="mt-1 w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm font-mono">
+          <details class="mt-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 p-3 text-xs text-zinc-600 dark:text-zinc-400">
+            <summary class="cursor-pointer font-medium text-accent-700 dark:text-accent-400">
+              💡 Cách lấy Mật khẩu ứng dụng Gmail trong 30 giây (không dùng mật khẩu đăng nhập thường)
+            </summary>
+            <ol class="list-decimal pl-4 mt-2 space-y-1">
+              <li>Mở trang <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener" class="underline font-medium">Google App Passwords</a> (cần bật Xác minh 2 bước trước).</li>
+              <li>Gõ tên ứng dụng là <strong>Tempo</strong> rồi bấm <strong>Tạo (Create)</strong>.</li>
+              <li>Copy chuỗi 16 chữ cái hiện ra trên ô màu vàng và dán vào ô trên (có dấu cách cũng được, Tempo tự xử lý!).</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="space-y-2 pt-1 text-xs">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" x-model="quickEmail.enable_imap" class="w-4 h-4 accent-accent-600">
+            <span>Cho phép AI <strong>đọc & tóm tắt hộp thư đến</strong> (IMAP)</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" x-model="quickEmail.enable_smtp" class="w-4 h-4 accent-accent-600">
+            <span>Cho phép AI <strong>gửi báo cáo qua Email</strong> (SMTP)</span>
+          </label>
+        </div>
+
+        <div class="flex gap-2 pt-2">
+          <button type="button" @click="quickEmailOpen = false"
+                  class="px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-medium">
+            Huỷ
+          </button>
+          <button type="submit" :disabled="quickEmailSaving"
+                  class="press flex-1 px-4 py-2.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold disabled:opacity-50">
+            <span x-text="quickEmailSaving ? 'Đang thiết lập...' : 'Lưu kết nối Email'"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- ============ Picker modal (chọn type) ============ -->
   <div x-show="pickerOpen" x-cloak style="display:none"
@@ -139,7 +256,7 @@
 
         <div>
           <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Tên gợi nhớ</label>
-          <input x-model="form.name" required placeholder="Ví dụ: Gmail cá nhân"
+          <input x-model="form.name" required placeholder="Ví dụ: Telegram cá nhân"
                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
                         bg-white dark:bg-zinc-900 text-sm
                         focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
@@ -147,7 +264,30 @@
 
         <template x-for="field in currentType?.fields || []" :key="field.name">
           <div>
-            <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400" x-text="field.label"></label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400" x-text="field.label"></label>
+
+              <!-- 1-click Telegram Chat ID auto-discovery -->
+              <template x-if="currentType?.type === 'telegram' && field.name === 'default_chat_id'">
+                <button type="button" @click="detectTelegramChat()" :disabled="detectingChat"
+                        class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 border border-accent-500/30 text-[11px] font-semibold disabled:opacity-50">
+                  <i class="ph ph-magnifying-glass" x-show="!detectingChat"></i>
+                  <i class="ph ph-circle-notch animate-spin" x-show="detectingChat"></i>
+                  <span x-text="detectingChat ? 'Đang tìm...' : 'Tự tìm Chat ID của tôi'"></span>
+                </button>
+              </template>
+
+              <!-- 1-click Notion Shared Pages picker -->
+              <template x-if="currentType?.type === 'notion' && field.name === 'default_parent_page_id'">
+                <button type="button" @click="loadNotionPages()" :disabled="loadingNotionPages"
+                        class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 border border-accent-500/30 text-[11px] font-semibold disabled:opacity-50">
+                  <i class="ph ph-folder-open" x-show="!loadingNotionPages"></i>
+                  <i class="ph ph-circle-notch animate-spin" x-show="loadingNotionPages"></i>
+                  <span x-text="loadingNotionPages ? 'Đang tải...' : 'Chọn trang đã chia sẻ'"></span>
+                </button>
+              </template>
+            </div>
+
             <input :type="field.kind === 'password' ? 'password' : (field.kind === 'number' ? 'number' : (field.kind === 'url' ? 'url' : (field.kind === 'email' ? 'email' : 'text')))"
                    :required="field.required && !editingId"
                    :placeholder="editingId && (field.kind === 'password' || field.name.includes('webhook')) ? '(Để trống = giữ nguyên thông tin cũ)' : field.placeholder"
@@ -157,6 +297,27 @@
                           focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
             <template x-if="field.help">
               <p class="mt-1 text-[11px] text-zinc-500" x-text="field.help"></p>
+            </template>
+
+            <!-- Detected Telegram chat feedback -->
+            <template x-if="currentType?.type === 'telegram' && field.name === 'default_chat_id' && detectChatMsg">
+              <p class="mt-1.5 text-xs px-2.5 py-1.5 rounded-lg"
+                 :class="detectChatOk ? 'bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400' : 'bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300'"
+                 x-text="detectChatMsg"></p>
+            </template>
+
+            <!-- Notion shared pages dropdown -->
+            <template x-if="currentType?.type === 'notion' && field.name === 'default_parent_page_id' && notionPages.length > 0">
+              <div class="mt-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-2 space-y-1 max-h-40 overflow-y-auto">
+                <div class="text-[11px] text-zinc-500 px-1">Bấm chọn trang gốc:</div>
+                <template x-for="pg in notionPages" :key="pg.id">
+                  <button type="button" @click="form.credentials.default_parent_page_id = pg.id"
+                          class="w-full text-left px-2.5 py-1.5 rounded-md text-xs hover:bg-accent-50 dark:hover:bg-accent-500/10 flex items-center justify-between gap-2">
+                    <span class="font-medium truncate" x-text="pg.title"></span>
+                    <span class="font-mono text-[10px] text-zinc-400 shrink-0" x-text="pg.kind"></span>
+                  </button>
+                </template>
+              </div>
             </template>
           </div>
         </template>
@@ -208,13 +369,66 @@
 function connectorsPage() {
   return {
     types: {{ types | tojson }},
+    tgTwoWay: {{ 'true' if telegram_two_way else 'false' }},
     pickerOpen: false, formOpen: false,
+    quickEmailOpen: false, quickEmailSaving: false,
+    emailPresets: [
+      { id: 'gmail', label: 'Gmail', imap_host: 'imap.gmail.com', imap_port: 993, smtp_host: 'smtp.gmail.com', smtp_port: 587 },
+      { id: 'outlook', label: 'Outlook / Office', imap_host: 'outlook.office365.com', imap_port: 993, smtp_host: 'smtp.office365.com', smtp_port: 587 },
+      { id: 'yahoo', label: 'Yahoo Mail', imap_host: 'imap.mail.yahoo.com', imap_port: 993, smtp_host: 'smtp.mail.yahoo.com', smtp_port: 587 },
+    ],
+    quickEmail: { provider: 'gmail', username: '', password: '', enable_imap: true, enable_smtp: true },
     currentType: null, editingId: null,
     form: { name: '', credentials: {} },
     saving: false, testing: false, testResult: null,
+    detectingChat: false, detectChatMsg: '', detectChatOk: false,
+    loadingNotionPages: false, notionPages: [],
 
     init() {},
     openPicker() { this.pickerOpen = true },
+    openQuickEmail() {
+      this.quickEmail = { provider: 'gmail', username: '', password: '', enable_imap: true, enable_smtp: true }
+      this.quickEmailOpen = true
+    },
+    selectEmailPreset(p) {
+      this.quickEmail.provider = p.id
+    },
+    async saveQuickEmail() {
+      if (!this.quickEmail.enable_imap && !this.quickEmail.enable_smtp) {
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Hãy tích ít nhất Đọc hoặc Gửi Email'})); return
+      }
+      this.quickEmailSaving = true
+      try {
+        const r = await fetch('/api/connectors/quick-email', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(this.quickEmail)
+        })
+        const d = await r.json().catch(() => ({}))
+        if (r.ok && d.ok) {
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✓ Đã kết nối Email thành công!', kind: 'success'}}))
+          setTimeout(() => location.reload(), 350)
+        } else {
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: 'Lỗi: ' + (d.detail || d.error || r.status), kind: 'error'}}))
+        }
+      } finally {
+        this.quickEmailSaving = false
+      }
+    },
+
+    async toggleTelegramTwoWay() {
+      const next = !this.tgTwoWay
+      const r = await fetch('/api/connectors/telegram/two-way', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({enabled: next})
+      })
+      if (r.ok) {
+        const d = await r.json()
+        this.tgTwoWay = !!d.enabled
+        window.dispatchEvent(new CustomEvent('toast', {
+          detail: { message: this.tgTwoWay ? '✓ Đã bật Chat 2 chiều qua Telegram!' : 'Đã tắt Chat 2 chiều Telegram', kind: 'success' }
+        }))
+      }
+    },
 
     startAdd(type) {
       this.currentType = this.types.find(t => t.type === type)
@@ -224,6 +438,8 @@ function connectorsPage() {
         if (f.default != null) this.form.credentials[f.name] = f.default
       }
       this.testResult = null
+      this.detectChatMsg = ''
+      this.notionPages = []
       this.pickerOpen = false
       this.formOpen = true
     },
@@ -235,14 +451,68 @@ function connectorsPage() {
       const maskedCreds = conn.credentials || {}
       for (const f of (this.currentType?.fields || [])) {
         const val = maskedCreds[f.name]
-        // Keep non-masked values (host, port, username, default_chat_id, default_repo...)
         if (val != null && !(typeof val === 'string' && val.includes('•'))) {
           prefilled[f.name] = val
         }
       }
       this.form = { name: conn.name, credentials: prefilled }
       this.testResult = null
+      this.detectChatMsg = ''
+      this.notionPages = []
       this.formOpen = true
+    },
+
+    async detectTelegramChat() {
+      this.detectingChat = true
+      this.detectChatMsg = ''
+      try {
+        const payload = {
+          bot_token: this.form.credentials.bot_token || '',
+          connector_id: this.editingId
+        }
+        const r = await fetch('/api/connectors/telegram/detect-chat', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        })
+        const d = await r.json()
+        if (d.ok && d.chat_id) {
+          this.form.credentials.default_chat_id = d.chat_id
+          this.detectChatOk = true
+          this.detectChatMsg = '✓ Đã tìm thấy khung chat: ' + (d.chat_label || d.chat_id)
+        } else {
+          this.detectChatOk = false
+          this.detectChatMsg = d.error || 'Chưa tìm thấy tin nhắn nào.'
+        }
+      } catch (e) {
+        this.detectChatOk = false
+        this.detectChatMsg = 'Lỗi kết nối: ' + e.message
+      } finally {
+        this.detectingChat = false
+      }
+    },
+
+    async loadNotionPages() {
+      this.loadingNotionPages = true
+      try {
+        const r = await fetch('/api/connectors/notion/pages', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            integration_token: this.form.credentials.integration_token || '',
+            connector_id: this.editingId
+          })
+        })
+        const d = await r.json()
+        if (d.ok) {
+          this.notionPages = d.items || []
+          if (!this.notionPages.length) {
+            window.dispatchEvent(new CustomEvent('toast', {detail: 'Chưa thấy trang nào — nhớ vào trang Notion bấm ... → Connections để cấp quyền cho Integration nhé!'}))
+          }
+        } else {
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: d.error || 'Không tải được trang Notion', kind: 'error'}}))
+        }
+      } finally {
+        this.loadingNotionPages = false
+      }
     },
 
     async test() {

@@ -18,6 +18,11 @@ FRIENDLY_TOOL_LABELS: dict[str, tuple[str, str]] = {
     "http_get":               ("Truy cập trang web / API", "Web & Tin tức"),
     "http_post_json":         ("Gửi dữ liệu Web (POST)", "Web & Tin tức"),
     "rss_fetch":              ("Đọc tin tức RSS", "Web & Tin tức"),
+    "web_read_page":          ("Đọc nội dung trang web", "Web & Tin tức"),
+    "web_search":             ("Tìm kiếm thông tin trên mạng", "Web & Tin tức"),
+    "weather_forecast":       ("Xem dự báo thời tiết", "Đời sống"),
+    "remember_info":          ("Ghi nhớ thông tin cho lần sau", "Trí nhớ"),
+    "recall_info":            ("Xem lại thông tin đã nhớ", "Trí nhớ"),
     "log_message":            ("Ghi chú vào nhật ký", "Hệ thống"),
     "desktop_notify":         ("Hiện thông báo màn hình", "Thông báo"),
     # Email (IMAP / SMTP)
@@ -41,6 +46,7 @@ FRIENDLY_TOOL_LABELS: dict[str, tuple[str, str]] = {
     "local_read_file":        ("Đọc file trên máy cá nhân", "Máy cá nhân"),
     "local_write_file":       ("Ghi file trên máy cá nhân", "Máy cá nhân"),
     "local_list_dir":         ("Xem thư mục máy cá nhân", "Máy cá nhân"),
+    "local_desktop_notify":   ("Hiện thông báo trên máy cá nhân", "Máy cá nhân"),
     "local_notify":           ("Báo thông báo máy cá nhân", "Máy cá nhân"),
 }
 
@@ -139,7 +145,7 @@ async def execute(name: str, arguments: dict | None = None) -> Any:
 def load_builtin_tools() -> None:
     """Import built-in tools to trigger @tool decoration. Call once at startup."""
     # Lazy imports keep memory low until needed
-    from tools import file_ops, notification, http_tools  # noqa: F401
+    from tools import file_ops, notification, http_tools, memory, everyday  # noqa: F401
     # Pure tools that need no connector configuration:
     from tools.connectors import rss  # noqa: F401
     # Connector-backed tools — register wrappers for every configured instance:

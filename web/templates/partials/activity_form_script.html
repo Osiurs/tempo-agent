@@ -16,7 +16,7 @@
     <div class="sticky top-0 z-10 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
       <div>
         <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'CHỈNH SỬA CÔNG VIỆC' : 'CÔNG VIỆC TỰ ĐỘNG MỚI'"></div>
-        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa công việc' : 'Tạo công việc tự động'"></h2>
+        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa công việc' : 'Thiết lập công việc cho trợ lý AI'"></h2>
       </div>
       <button type="button" @click="close()" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
         <i class="ph ph-x text-lg"></i>
@@ -51,18 +51,18 @@
       <!-- Prompt + Smart Tool Suggestion (#A2) -->
       <div>
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Việc bạn muốn AI làm (viết bằng tiếng Việt tự nhiên)</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Lời dặn cho trợ lý AI (viết bằng tiếng Việt tự nhiên)</label>
           <button type="button" @click="suggestTools()" :disabled="suggesting"
                   class="press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium
                          bg-accent-50 text-accent-700 hover:bg-accent-100 dark:bg-accent-500/10 dark:text-accent-400
                          border border-accent-500/30 disabled:opacity-50 transition-colors">
             <i class="ph ph-sparkle" x-show="!suggesting"></i>
             <i class="ph ph-circle-notch animate-spin" x-show="suggesting"></i>
-            <span x-text="suggesting ? 'Đang phân tích...' : 'Tự chọn công cụ theo yêu cầu'"></span>
+            <span x-text="suggesting ? 'Đang chọn...' : 'Tự chọn công cụ phù hợp'"></span>
           </button>
         </div>
         <textarea x-model="form.prompt" required rows="4"
-                  placeholder="VD: Đọc tin mới từ RSS VnExpress, chọn ra 5 tin quan trọng nhất và gửi bản tóm tắt ngắn gọn qua Telegram cho tôi."
+                  placeholder="VD: Xem thời tiết Hà Nội hôm nay, nếu khả năng mưa cao thì hiện thông báo nhắc tôi mang áo mưa."
                   class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed
                          focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors"></textarea>
 
@@ -75,31 +75,32 @@
             <template x-if="missingConnectors.length > 0">
               <div class="text-[11px] text-amber-700 dark:text-amber-300 pl-5">
                 Bạn chưa kết nối: <strong x-text="missingConnectors.join(', ')"></strong>.
-                <a href="/connectors" class="underline font-medium">Mở trang Kết nối ngoài →</a>
+                <a href="/connectors" class="underline font-medium">Mở Kết nối ứng dụng →</a>
               </div>
             </template>
           </div>
         </template>
       </div>
 
-      <!-- Tools with Friendly Vietnamese Labels -->
+      <!-- Tools with Friendly Non-Tech Vietnamese Labels (no scary function identifiers!) -->
       <div>
         <div class="flex items-center justify-between">
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Công cụ AI được phép dùng</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Khả năng AI được phép dùng</label>
           <div class="flex items-center gap-2 text-[11px]">
-            <span class="font-mono text-zinc-400" x-text="`${form.tools.length} đã bật`"></span>
+            <span class="font-medium text-accent-700 dark:text-accent-400" x-text="`${form.tools.length} khả năng đã bật`"></span>
             <button type="button" @click="form.tools = []" x-show="form.tools.length > 0"
                     class="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 underline">Bỏ chọn hết</button>
           </div>
         </div>
         <div class="mt-1.5 max-h-44 overflow-auto border border-zinc-200 dark:border-zinc-800 rounded-xl p-2 space-y-0.5">
           <template x-for="t in availableTools" :key="t.name">
-            <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors">
+            <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+                   :title="'Mã kỹ thuật: ' + t.name">
               <input type="checkbox" :value="t.name" x-model="form.tools" class="mt-0.5 w-4 h-4 accent-accent-500">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-xs font-semibold text-zinc-900 dark:text-zinc-100" x-text="t.label || t.name"></span>
-                  <span class="font-mono text-[10.5px] text-zinc-400" x-text="t.name"></span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500" x-text="t.category || ''"></span>
                 </div>
                 <div class="text-[11px] text-zinc-500 line-clamp-2" x-text="t.description"></div>
               </div>
@@ -108,7 +109,7 @@
         </div>
       </div>
 
-      <!-- Trigger type + Natural Language Cron -->
+      <!-- Trigger type + Natural Language Schedule (Cron + One-Time DateTrigger) -->
       <div>
         <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Khi nào công việc này chạy?</label>
         <div class="mt-1.5 grid grid-cols-2 gap-2">
@@ -118,7 +119,7 @@
                     : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
                   class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
             <i class="ph ph-hand-pointing"></i>
-            Khi bấm nút
+            Khi tôi bấm nút
           </button>
           <button type="button" @click="form.trigger_type = 'schedule'"
                   :class="form.trigger_type === 'schedule'
@@ -126,7 +127,7 @@
                     : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'"
                   class="flex items-center gap-2 px-3 py-2.5 border rounded-xl text-sm font-medium transition-colors">
             <i class="ph ph-calendar"></i>
-            Tự động theo lịch
+            Tự động hẹn giờ
           </button>
         </div>
 
@@ -135,12 +136,12 @@
           <div class="rounded-lg bg-zinc-50 dark:bg-zinc-800/50 p-3 space-y-1.5">
             <label class="text-xs font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
               <i class="ph ph-magic-wand text-accent-600"></i>
-              <span>Đặt lịch nhanh bằng câu tiếng Việt bình thường</span>
+              <span>Gõ thời gian bằng tiếng Việt tự nhiên (cả lặp lại lẫn nhắc 1 lần)</span>
             </label>
             <div class="flex gap-2">
               <input type="text" x-model="naturalCronInput"
                      @keydown.enter.prevent="applyNaturalCron()"
-                     placeholder="VD: 7h30 sáng thứ 2 đến thứ 6, mỗi 30 phút, 20h tối chủ nhật..."
+                     placeholder="VD: 7h30 sáng thứ 2 đến thứ 6, mỗi 30 phút, chiều nay 16h, sau 20 phút nữa..."
                      class="flex-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-1.5 text-xs
                             focus:border-zinc-900 dark:focus:border-zinc-100">
               <button type="button" @click="applyNaturalCron()"
@@ -154,16 +155,25 @@
           </div>
 
           <div>
-            <label class="text-xs text-zinc-500">Hoặc chọn kiểu lặp lại có sẵn</label>
+            <label class="text-xs text-zinc-500">Hoặc chọn kiểu hẹn giờ có sẵn</label>
             <select x-model="schedulePreset" @change="applyPreset()"
                     class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm
                            focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
-              <option value="every_min">Lặp lại mỗi vài phút</option>
-              <option value="every_hour">Lặp lại mỗi vài giờ</option>
               <option value="daily">Mỗi ngày vào một giờ cố định</option>
               <option value="weekly">Các ngày trong tuần (VD: T2 đến T6)</option>
+              <option value="every_min">Lặp lại mỗi vài phút</option>
+              <option value="every_hour">Lặp lại mỗi vài giờ</option>
+              <option value="once">Chạy đúng 1 lần duy nhất (Nhắc việc)</option>
               <option value="cron">Tuỳ chỉnh nâng cao (biểu thức Cron)</option>
             </select>
+          </div>
+
+          <!-- Chạy 1 lần duy nhất -->
+          <div x-show="schedulePreset === 'once'" class="space-y-1">
+            <label class="text-xs text-zinc-600 dark:text-zinc-400">Chọn ngày và giờ chạy:</label>
+            <input type="datetime-local" x-model="onceDateTime"
+                   class="w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-[11px] text-zinc-500">Sau khi chạy xong 1 lần này, công việc sẽ tự nghỉ để không lặp lại.</p>
           </div>
 
           <!-- Mỗi N phút -->
@@ -230,15 +240,12 @@
           <!-- Preview dịch sang tiếng Việt -->
           <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-0.5">
             <div class="text-xs font-medium text-accent-700 dark:text-accent-400"
-                 x-text="cronStr ? ('Sẽ chạy: ' + (window.cronToVi ? window.cronToVi(cronStr) : cronStr)) : ''"></div>
-            <div class="text-[11px] font-mono text-zinc-400">
-              Mã lịch: <code x-text="cronStr || '(chưa đặt)'"></code>
-            </div>
+                 x-text="scheduleSummaryVi()"></div>
           </div>
         </div>
       </div>
 
-      <!-- Activity Chaining (Phụ 3) -->
+      <!-- Activity Chaining -->
       <div x-show="chainOptions().length > 0">
         <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Chạy nối tiếp công việc khác sau khi xong (Tuỳ chọn)</label>
         <select x-model="chainTargetId"
@@ -249,8 +256,23 @@
             <option :value="String(c.id)" x-text="'↪ Chạy tiếp: ' + c.name" class="bg-white dark:bg-zinc-900"></option>
           </template>
         </select>
-        <p class="mt-1 text-[11px] text-zinc-500">Kết quả của việc này sẽ được gửi sang làm thông tin đầu vào cho việc tiếp theo.</p>
       </div>
+
+      <!-- Human-in-the-loop Approval Toggle -->
+      <label class="flex items-center justify-between gap-3 cursor-pointer rounded-xl border border-zinc-200 dark:border-zinc-800 p-3">
+        <div>
+          <div class="font-medium text-sm flex items-center gap-1.5">
+            <i class="ph ph-hand-palm text-amber-500"></i>
+            <span>Hỏi ý kiến tôi trước khi gửi ra ngoài</span>
+          </div>
+          <div class="text-xs text-zinc-500 mt-0.5">AI sẽ soạn bản nháp để bạn duyệt trong Hộp thư trước khi gửi Email / Telegram / Slack.</div>
+        </div>
+        <button type="button" @click="requireApproval = !requireApproval"
+                :class="requireApproval ? 'bg-amber-500' : 'bg-zinc-200 dark:bg-zinc-700'"
+                class="switch shrink-0">
+          <span :style="`transform: translateX(${requireApproval ? '1.125rem' : '0.1875rem'})`"></span>
+        </button>
+      </label>
 
       <!-- Enable -->
       <label class="flex items-center justify-between gap-3 cursor-pointer">
@@ -265,49 +287,64 @@
         </button>
       </label>
 
-      <!-- Dry-Run Preview Result Box (TB3) -->
-      <template x-if="dryRunning || dryResult">
-        <div class="rounded-xl border p-4 space-y-2.5 text-xs"
-             :class="dryRunning
-               ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/40'
-               : (dryResult && dryResult.ok
-                 ? 'border-accent-500/40 bg-accent-50/50 dark:bg-accent-500/5'
-                 : 'border-rose-300 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10')">
-          <div class="flex items-center justify-between gap-2">
-            <div class="font-semibold flex items-center gap-1.5">
-              <i x-show="dryRunning" class="ph ph-circle-notch animate-spin text-amber-500 text-sm"></i>
-              <i x-show="!dryRunning && dryResult && dryResult.ok" class="ph-fill ph-check-circle text-accent-600 text-sm"></i>
-              <i x-show="!dryRunning && dryResult && !dryResult.ok" class="ph-fill ph-warning-circle text-rose-500 text-sm"></i>
-              <span x-text="dryRunning ? 'Đang chạy thử với AI (không lưu rác vào lịch sử)...' : (dryResult.ok ? 'Kết quả chạy thử thành công' : 'Chạy thử gặp lỗi')"></span>
-            </div>
-            <template x-if="!dryRunning && dryResult">
-              <span class="font-mono text-[11px] text-zinc-500"
-                    x-text="`${((dryResult.duration_ms || 0)/1000).toFixed(1)}s` + (dryResult.tokens ? ` · ${dryResult.tokens} tok` : '')"></span>
-            </template>
-          </div>
+      <!-- Safe Dry-Run Toggle + Preview Result Box -->
+      <div class="pt-1 space-y-2">
+        <label class="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
+          <input type="checkbox" x-model="safeDryRun" class="w-4 h-4 accent-accent-600 rounded">
+          <span>Chế độ chạy thử an toàn (chỉ xem trước tin nhắn/email sẽ gửi, không bắn tin thật ra ngoài)</span>
+        </label>
 
-          <template x-if="!dryRunning && dryResult && dryResult.actions && dryResult.actions.length">
-            <div class="flex flex-wrap gap-1.5">
-              <template x-for="(act, idx) in dryResult.actions" :key="idx">
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px]">
-                  <i class="ph ph-wrench text-accent-600"></i>
-                  <span x-text="act.tool_label || act.tool_name"></span>
-                  <span class="font-mono text-zinc-400" x-text="`(${act.duration_ms}ms)`"></span>
-                </span>
+        <template x-if="dryRunning || dryResult">
+          <div class="rounded-xl border p-4 space-y-2.5 text-xs"
+               :class="dryRunning
+                 ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/40'
+                 : (dryResult && dryResult.ok
+                   ? 'border-accent-500/40 bg-accent-50/50 dark:bg-accent-500/5'
+                   : 'border-rose-300 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10')">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold flex items-center gap-1.5">
+                <i x-show="dryRunning" class="ph ph-circle-notch animate-spin text-amber-500 text-sm"></i>
+                <i x-show="!dryRunning && dryResult && dryResult.ok" class="ph-fill ph-check-circle text-accent-600 text-sm"></i>
+                <i x-show="!dryRunning && dryResult && !dryResult.ok" class="ph-fill ph-warning-circle text-rose-500 text-sm"></i>
+                <span x-text="dryRunning ? 'Đang chạy thử với AI...' : (dryResult.ok ? 'Kết quả chạy thử thành công' : 'Chạy thử gặp lỗi')"></span>
+              </div>
+              <template x-if="!dryRunning && dryResult">
+                <span class="font-mono text-[11px] text-zinc-500"
+                      x-text="`${((dryResult.duration_ms || 0)/1000).toFixed(1)}s`"></span>
               </template>
             </div>
-          </template>
 
-          <template x-if="!dryRunning && dryResult && dryResult.ok">
-            <pre class="whitespace-pre-wrap font-mono text-xs bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 max-h-48 overflow-auto text-zinc-800 dark:text-zinc-200"
-                 x-text="dryResult.output || '(AI hoàn tất không kèm văn bản trả về)'"></pre>
-          </template>
+            <template x-if="!dryRunning && dryResult && dryResult.actions && dryResult.actions.length">
+              <div class="flex flex-wrap gap-1.5">
+                <template x-for="(act, idx) in dryResult.actions" :key="idx">
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px]">
+                    <i class="ph ph-wrench text-accent-600"></i>
+                    <span x-text="(act.tool_label || act.tool_name) + (act.simulated ? ' (mô phỏng)' : '')"></span>
+                  </span>
+                </template>
+              </div>
+            </template>
 
-          <template x-if="!dryRunning && dryResult && !dryResult.ok">
-            <div class="text-rose-800 dark:text-rose-200 leading-relaxed" x-text="dryResult.error || 'Không thể chạy thử.'"></div>
-          </template>
-        </div>
-      </template>
+            <template x-if="!dryRunning && dryResult && dryResult.simulated_previews && dryResult.simulated_previews.length">
+              <div class="space-y-1.5">
+                <template x-for="(pv, pidx) in dryResult.simulated_previews" :key="pidx">
+                  <div class="rounded-lg border border-amber-500/40 bg-white dark:bg-zinc-900 p-2.5 whitespace-pre-wrap text-zinc-800 dark:text-zinc-200"
+                       x-text="'🛡 Xem trước nội dung dự kiến gửi:\n' + pv"></div>
+                </template>
+              </div>
+            </template>
+
+            <template x-if="!dryRunning && dryResult && dryResult.ok">
+              <div class="whitespace-pre-wrap text-sm bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 max-h-48 overflow-auto text-zinc-800 dark:text-zinc-200 leading-relaxed"
+                   x-text="dryResult.output || '(AI hoàn tất không kèm văn bản trả về)'"></div>
+            </template>
+
+            <template x-if="!dryRunning && dryResult && !dryResult.ok">
+              <div class="text-rose-800 dark:text-rose-200 leading-relaxed" x-text="dryResult.error || 'Không thể chạy thử.'"></div>
+            </template>
+          </div>
+        </template>
+      </div>
 
       <!-- Actions -->
       <div class="flex flex-wrap gap-2 pt-2">
@@ -358,6 +395,12 @@ function activityForm() {
     return out.size ? Array.from(out).sort((x, y) => x - y) : null;
   }
 
+  function defaultOnceLocal() {
+    const d = new Date(Date.now() + 30 * 60 * 1000);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   return {
     open: false, editing: null,
     profiles: {{ (profiles | default([])) | tojson }},
@@ -369,20 +412,30 @@ function activityForm() {
     presetTime: '09:00',
     presetDays: [1, 2, 3, 4, 5],
     cronStr: '0 9 * * *',
+    onceDateTime: defaultOnceLocal(),
     naturalCronInput: '',
     naturalCronMsg: '',
     naturalCronErr: false,
     suggesting: false,
     suggestNote: '',
     missingConnectors: [],
+    safeDryRun: true,
     dryRunning: false,
     dryResult: null,
     chainTargetId: '',
+    requireApproval: false,
+
     init() {
-      if (this.schedulePreset !== 'cron') this.applyPreset()
+      if (this.schedulePreset !== 'cron' && this.schedulePreset !== 'once') this.applyPreset()
     },
     chainOptions() {
       return (this.allActivities || []).filter(a => a.id !== this.editing)
+    },
+    scheduleSummaryVi() {
+      if (this.schedulePreset === 'once') {
+        return this.onceDateTime ? ('Sẽ chạy 1 lần duy nhất lúc: ' + this.onceDateTime.replace('T', ' ')) : 'Hãy chọn ngày giờ chạy 1 lần';
+      }
+      return this.cronStr ? ('Sẽ chạy: ' + (window.cronToVi ? window.cronToVi(this.cronStr) : this.cronStr)) : '';
     },
     toggleDay(d) {
       const i = this.presetDays.indexOf(d)
@@ -394,6 +447,7 @@ function activityForm() {
       this.presetDays.sort()
     },
     applyPreset() {
+      if (this.schedulePreset === 'once') return;
       const [h, m] = (this.presetTime || '09:00').split(':').map(Number)
       switch (this.schedulePreset) {
         case 'every_min':  this.cronStr = `*/${this.presetMinutes} * * * *`; break
@@ -409,7 +463,7 @@ function activityForm() {
     },
     form: {
       profile_id: {{ profiles[0].id if profiles else 'null' }},
-      name: '', prompt: '', tools: [], trigger_type: 'manual',
+      name: '', description: '', prompt: '', tools: [], trigger_type: 'manual',
       trigger_config: {}, conditions: {}, enabled: true,
     },
     async loadTools() {
@@ -419,7 +473,7 @@ function activityForm() {
     async suggestTools() {
       const promptText = (this.form.prompt || '').trim()
       if (!promptText) {
-        window.dispatchEvent(new CustomEvent('toast', {detail: 'Hãy nhập nội dung yêu cầu cho AI trước nhé'})); return
+        window.dispatchEvent(new CustomEvent('toast', {detail: 'Hãy nhập lời dặn cho AI trước nhé'})); return
       }
       this.suggesting = true
       this.suggestNote = ''
@@ -457,10 +511,14 @@ function activityForm() {
           body: JSON.stringify({text})
         })
         const data = await r.json()
-        if (data.ok && data.cron) {
+        if (data.ok && data.kind === 'date' && data.run_date) {
+          this.schedulePreset = 'once'
+          this.onceDateTime = data.run_date.slice(0, 16)
+          this.naturalCronMsg = '✓ Đã đặt nhắc 1 lần: ' + (data.human_vi || data.run_date)
+        } else if (data.ok && data.cron) {
           this.cronStr = data.cron
           this.schedulePreset = this.detectPreset(data.cron)
-          this.naturalCronMsg = '✓ Đã đặt lịch: ' + (data.human_vi || data.cron)
+          this.naturalCronMsg = '✓ Đã đặt lịch lặp lại: ' + (data.human_vi || data.cron)
         } else {
           this.naturalCronErr = true
           this.naturalCronMsg = data.error || 'Chưa hiểu câu mô tả lịch này.'
@@ -485,7 +543,8 @@ function activityForm() {
             name: this.form.name || 'Chạy thử xem trước',
             prompt: promptText,
             tools: this.form.tools || [],
-            timeout_seconds: 60
+            timeout_seconds: 60,
+            safe_mode: this.safeDryRun
           })
         })
         this.dryResult = await r.json()
@@ -505,21 +564,28 @@ function activityForm() {
       this.naturalCronMsg = ''
       this.naturalCronErr = false
       this.editing = data && data.id ? data.id : null
-      if (this.editing) {
+      const hasSeed = Boolean(data && (data.id || data.name || data.prompt || (data.tools && data.tools.length)));
+      if (hasSeed) {
         const conds = (data.conditions && typeof data.conditions === 'object') ? {...data.conditions} : {}
         this.chainTargetId = conds.on_success_activity_id ? String(conds.on_success_activity_id) : ''
+        this.requireApproval = Boolean(conds.require_approval)
         this.form = {
-          profile_id: data.profile_id,
-          name: data.name, prompt: data.prompt,
+          profile_id: data.profile_id ?? (this.profiles[0]?.id ?? null),
+          name: data.name || '',
+          description: data.description || '',
+          prompt: data.prompt || '',
           tools: [...(data.tools || [])],
-          trigger_type: data.trigger_type,
+          trigger_type: data.trigger_type || 'manual',
           trigger_config: data.trigger_config || {},
           conditions: conds,
-          enabled: data.enabled,
+          enabled: data.enabled !== undefined ? Boolean(data.enabled) : true,
         }
-        if (data.trigger_type === 'schedule') {
-          const cfg = data.trigger_config || {}
-          if (cfg.type === 'interval') {
+        if (this.form.trigger_type === 'schedule') {
+          const cfg = this.form.trigger_config || {}
+          if (cfg.type === 'date' && cfg.run_date) {
+            this.schedulePreset = 'once'
+            this.onceDateTime = String(cfg.run_date).slice(0, 16)
+          } else if (cfg.type === 'interval') {
             let mins = cfg.minutes || Math.round((cfg.seconds || 0) / 60) || (cfg.hours || 0) * 60 || 15
             if (mins < 60) { this.schedulePreset = 'every_min'; this.presetMinutes = mins }
             else            { this.schedulePreset = 'every_hour'; this.presetHours = Math.round(mins/60) }
@@ -531,9 +597,10 @@ function activityForm() {
         }
       } else {
         this.chainTargetId = ''
+        this.requireApproval = false
         this.form = {
           profile_id: this.profiles[0]?.id ?? null,
-          name:'', prompt:'', tools:[], trigger_type:'manual',
+          name:'', description:'', prompt:'', tools:[], trigger_type:'manual',
           trigger_config:{}, conditions:{}, enabled:true
         }
         this.schedulePreset = 'daily'
@@ -541,6 +608,7 @@ function activityForm() {
         this.presetMinutes = 15
         this.presetHours = 1
         this.presetDays = [1, 2, 3, 4, 5]
+        this.onceDateTime = defaultOnceLocal()
         this.applyPreset()
       }
       this.open = true
@@ -574,6 +642,11 @@ function activityForm() {
     },
     buildTriggerConfig() {
       if (this.form.trigger_type !== 'schedule') return {}
+      if (this.schedulePreset === 'once') {
+        if (!this.onceDateTime) throw new Error('Vui lòng chọn ngày và giờ cho lịch nhắc 1 lần.')
+        const iso = this.onceDateTime.length === 16 ? (this.onceDateTime + ':00') : this.onceDateTime
+        return { type: 'date', run_date: iso }
+      }
       const parts = (this.cronStr || '').trim().split(/\s+/)
       if (parts.length !== 5) throw new Error('Mã lịch (Cron) phải gồm đúng 5 phần cách nhau bởi dấu cách')
       return { type:'cron', minute:parts[0], hour:parts[1], day:parts[2], month:parts[3], day_of_week:parts[4] }
@@ -587,6 +660,11 @@ function activityForm() {
         } else {
           delete nextConds.on_success_activity_id
         }
+        if (this.requireApproval) {
+          nextConds.require_approval = true
+        } else {
+          delete nextConds.require_approval
+        }
         body = {
           ...this.form,
           profile_id: this.form.profile_id || null,
@@ -594,19 +672,19 @@ function activityForm() {
           trigger_config: this.buildTriggerConfig()
         }
       } catch (e) {
-        window.dispatchEvent(new CustomEvent('toast', {detail: e.message})); return
+        window.dispatchEvent(new CustomEvent('toast', {detail: {message: e.message, kind: 'error'}})); return
       }
       const url = this.editing ? `/api/activities/${this.editing}` : '/api/activities'
       const method = this.editing ? 'PATCH' : 'POST'
       const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
       if (r.ok) {
-        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu thay đổi' : 'Đã tạo công việc mới'}))
+        window.dispatchEvent(new CustomEvent('toast', {detail: {message: this.editing ? '✓ Đã lưu thay đổi' : '✓ Đã tạo công việc mới', kind: 'success'}}))
         this.close()
         setTimeout(() => location.reload(), 300)
       } else {
         const err = await r.json().catch(() => null)
         const msg = (err && err.detail) ? (typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail)) : 'Không lưu được'
-        window.dispatchEvent(new CustomEvent('toast', {detail: 'Lỗi: ' + String(msg).slice(0, 110)}))
+        window.dispatchEvent(new CustomEvent('toast', {detail: {message: 'Lỗi: ' + String(msg).slice(0, 110), kind: 'error'}}))
       }
     }
   }

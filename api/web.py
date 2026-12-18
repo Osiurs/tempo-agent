@@ -132,6 +132,12 @@ def _cron_to_vi(cron) -> str:
     if mi.isdigit() and hr == "*" and dom == "*" and mon == "*" and dow == "*":
         return f"mỗi giờ, phút :{int(mi):02d}"
 
+    if mi.isdigit() and re.match(r"^\d+(,\d+)+$", hr) and dom == "*" and mon == "*":
+        times = ", ".join(f"{int(h):02d}:{int(mi):02d}" for h in hr.split(","))
+        if dow == "*":
+            return f"mỗi ngày lúc {times}"
+        return f"{_dow_to_vi(dow)} lúc {times}"
+
     if mi.isdigit() and hr.isdigit() and dom == "*" and mon == "*":
         t_str = f"{int(hr):02d}:{int(mi):02d}"
         if dow == "*":
@@ -145,7 +151,15 @@ def _cron_to_vi(cron) -> str:
 
 
 def _interval_to_vi(cfg: dict) -> str:
-    if not cfg or cfg.get("type") != "interval":
+    if not cfg:
+        return ""
+    if cfg.get("type") == "date" and cfg.get("run_date"):
+        try:
+            dt = datetime.fromisoformat(str(cfg["run_date"]).replace("Z", "+00:00"))
+            return f"1 lần lúc {dt.strftime('%H:%M · %d/%m/%Y')}"
+        except Exception:
+            return f"1 lần ({cfg.get('run_date')})"
+    if cfg.get("type") != "interval":
         return ""
     if cfg.get("seconds"):
         return f"mỗi {cfg['seconds']} giây"
@@ -184,6 +198,7 @@ def _error_raw(err) -> str:
     return _parse_error(err)["raw"]
 
 
+_MD_LINK = __import__("re").compile(r"\[([^\[\]\n]+?)\]\((https?://[^\s\)]+?)\)")
 _MD_BOLD = __import__("re").compile(r"\*\*([^*\n]+?)\*\*")
 _MD_ITALIC = __import__("re").compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
 _MD_CODE = __import__("re").compile(r"`([^`\n]+?)`")
@@ -192,15 +207,16 @@ _MD_LI = __import__("re").compile(r"^\s*[-*]\s+(.+)$", __import__("re").MULTILIN
 
 
 def _output_md(text) -> "Markup":
-    """Render minimal markdown in a trusted-size AI output: bold, italic, inline
-    code, headings, bullets. HTML-escapes first. Returns Markup so Jinja2 does
-    not re-escape. Keeps surrounding whitespace / newlines intact."""
+    """Render minimal markdown in a trusted-size AI output: links, bold, italic,
+    inline code, headings, bullets. HTML-escapes first."""
     from markupsafe import Markup, escape
     if text is None:
         return Markup("")
-    t = escape(str(text))
-    # Convert markdown markers in the escaped string; because escape() only
-    # replaces <, >, &, ", ', the asterisks/backticks are preserved verbatim.
+    t = str(escape(str(text)))
+    t = _MD_LINK.sub(
+        r'<a href="\2" target="_blank" rel="noopener noreferrer" class="text-accent-700 dark:text-accent-400 underline font-medium">\1</a>',
+        t,
+    )
     t = _MD_BOLD.sub(r"<strong>\1</strong>", t)
     t = _MD_ITALIC.sub(r"<em>\1</em>", t)
     t = _MD_CODE.sub(r'<code class="bg-zinc-200 dark:bg-zinc-800 rounded px-1 font-mono text-[11px]">\1</code>', t)
@@ -244,11 +260,16 @@ def root_manifest():
 def _nav_counts():
     try:
         from core import connectors as conn_db
+        pending_cnt = len(db.list_pending_approvals(status="pending", limit=99))
+        unread_cnt = db.count_unread_notifications()
         return {
             "activities": len(db.list_activities()),
             "profiles": len(db.list_profiles()),
             "connectors": len(conn_db.list_connectors()),
             "machines": len(db.list_machines()),
+            "pending_approvals": pending_cnt,
+            "unread_notifications": unread_cnt,
+            "inbox_badge": pending_cnt if pending_cnt > 0 else None,
         }
     except Exception:
         return None
@@ -319,13 +340,21 @@ def _snapshot_llm_health(now: float) -> dict:
 
 def _system_status() -> dict:
     try:
-        from api.main import START_TIME
+        from api.main import START_TIME, app as _fastapi_app
         uptime = _format_uptime(datetime.now(timezone.utc) - START_TIME)
+        ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
+        ver = "v0.8.0"
+    try:
+        from scheduler.engine import get_vacation_state
+        vacation = get_vacation_state()
+    except Exception:
+        vacation = {"paused": False, "until": None}
     model = (config.llm_model or "").split(":")[-1][:20] or None
     llm_ok = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
     return {
+        "version": ver,
         "model": model,
         "timezone": config.timezone,
         "uptime": uptime,
@@ -333,6 +362,7 @@ def _system_status() -> dict:
         "llm_configured": llm_ok,
         "password_enabled": bool((config.app_password or "").strip()),
         "failure_alert_channel": config.failure_alert_channel,
+        "vacation": vacation,
     }
 
 
@@ -447,6 +477,18 @@ def _next_fire_for_activity(activity: dict, profile: dict | None, now: datetime)
                 candidate += timedelta(seconds=step)
         return None, label
 
+    if cfg.get("type") == "date" and cfg.get("run_date"):
+        label = _interval_to_vi(cfg)
+        try:
+            dt = datetime.fromisoformat(str(cfg["run_date"]).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=_tz())
+            if dt >= now and is_in_window(dt, window):
+                return dt, label
+        except Exception:
+            return None, label
+        return None, label
+
     return None, ""
 
 
@@ -505,12 +547,21 @@ def _build_timeline(activities, profiles, executions_today):
                 pass
         elif cfg.get("type") == "interval":
             step = int(cfg.get("seconds") or (cfg.get("minutes") or 0) * 60 or (cfg.get("hours") or 0) * 3600)
-            if step >= 300:  # Only plot intervals >= 5 min so dots don't overlap into a solid bar
+            if step >= 300:
                 t = now + timedelta(seconds=step)
                 while t < tomorrow and len(marks) < 60:
                     if is_in_window(t, window):
                         marks.append({"hour": t.hour + t.minute / 60, "kind": "next"})
                     t += timedelta(seconds=step)
+        elif cfg.get("type") == "date" and cfg.get("run_date"):
+            try:
+                dt = datetime.fromisoformat(str(cfg["run_date"]).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=_tz())
+                if now <= dt < tomorrow and is_in_window(dt, window):
+                    marks.append({"hour": dt.hour + dt.minute / 60, "kind": "next"})
+            except Exception:
+                pass
 
         rows.append({"id": a["id"], "name": a["name"], "meta": meta, "bands": bands, "marks": marks})
         if len(rows) >= 6:
@@ -554,10 +605,32 @@ def _build_queue(activities, profiles, limit=4):
     return out
 
 
+def _enrich_activity_cards(activities: list[dict], profiles: list[dict], all_activities: list[dict] | None = None) -> list[dict]:
+    """Attach profile name, chain target, last execution summary, and next run time to activity dicts."""
+    _attach_profile_names(activities, profiles, all_activities=all_activities)
+    pmap = {p["id"]: p for p in profiles}
+    latest_map = db.get_latest_executions_by_activity()
+    now = _now_local()
+    for a in activities:
+        conds = a.get("conditions") if isinstance(a.get("conditions"), dict) else {}
+        a["require_approval"] = bool(conds.get("require_approval"))
+        last_ex = latest_map.get(a["id"])
+        if last_ex:
+            a["last_status"] = last_ex.get("status")
+            a["last_at"] = _to_local(last_ex.get("started_at"), "%H:%M · %d/%m")
+        else:
+            a["last_status"] = None
+            a["last_at"] = None
+        nxt_dt, _ = _next_fire_for_activity(a, pmap.get(a["profile_id"]), now)
+        a["next_run_short"] = nxt_dt.strftime("%H:%M · %d/%m") if nxt_dt else None
+    return activities
+
+
 # ==================== Pages ====================
 
 @router.get("/", response_class=HTMLResponse)
 def page_dashboard(request: Request):
+    from core import connectors as conn_db
     now = _now_local()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     utc_cutoff = midnight.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -621,6 +694,24 @@ def page_dashboard(request: Request):
             "status": e.get("status"),
         })
 
+    # Latest readable AI outputs for the Assistant Feed on Dashboard
+    latest_results = []
+    for e in all_execs:
+        if e.get("status") == "success" and e.get("output"):
+            out_txt = e["output"] if isinstance(e["output"], str) else str(e["output"])
+            if out_txt.strip():
+                latest_results.append({
+                    "execution_id": e["id"],
+                    "activity_id": e["activity_id"],
+                    "name": amap.get(e["activity_id"], f"Công việc #{e['activity_id']}"),
+                    "at": _to_local(e["started_at"], "%H:%M · %d/%m"),
+                    "output": out_txt.strip(),
+                })
+                if len(latest_results) >= 3:
+                    break
+
+    pending_approvals = db.list_pending_approvals(status="pending", limit=5)
+
     error_items = []
     seen = set()
     for e in today:
@@ -649,17 +740,15 @@ def page_dashboard(request: Request):
 
     runs_delta = runs_today - len(prev_day)
     sys_status = _system_status()
+    has_conn = len(conn_db.list_connectors()) > 0
     onboarding = {
         "has_llm": sys_status["llm_configured"],
-        "has_profile": len(profiles) > 0,
         "has_activity": len(activities) > 0,
+        "has_connector_or_run": has_conn or len(all_execs) > 0,
     }
-    onboarding["all_done"] = onboarding["has_llm"] and onboarding["has_profile"] and onboarding["has_activity"]
+    onboarding["all_done"] = onboarding["has_llm"] and onboarding["has_activity"] and onboarding["has_connector_or_run"]
     manual_only_count = sum(1 for a in activities if a.get("trigger_type") != "schedule")
 
-    # Form modal (included via partials/activity_form_script.html) needs
-    # profiles + chain_choices to render its dropdowns. The One-prompt bar's
-    # "Chỉnh lại thủ công" button triggers that form.
     chain_choices = [{"id": item["id"], "name": item["name"]} for item in activities]
     return _tpl(request, "dashboard.html",
         status=sys_status,
@@ -680,9 +769,62 @@ def page_dashboard(request: Request):
         queue=queue,
         error_items=error_items,
         recent_runs=recent_runs,
+        latest_results=latest_results,
+        pending_approvals=pending_approvals,
         next_minute_label=next_minute_label,
         profiles=profiles,
         chain_choices=chain_choices,
+    )
+
+
+@router.get("/inbox", response_class=HTMLResponse)
+def page_inbox(request: Request):
+    from tools import file_ops
+    activities = db.list_activities()
+    amap = {a["id"]: a["name"] for a in activities}
+
+    approvals = db.list_pending_approvals(status="pending", limit=50)
+    for ap in approvals:
+        args = ap.get("arguments") if isinstance(ap.get("arguments"), dict) else {}
+        tname = ap.get("tool_name") or ""
+        editable = ""
+        if tname in ("telegram_send_message", "slack_send", "notion_append_text"):
+            editable = str(args.get("text") or "")
+        elif tname == "discord_send":
+            editable = str(args.get("content") or "")
+        elif tname in ("smtp_send_mail", "notion_create_page", "github_create_issue"):
+            editable = str(args.get("body") or "")
+        elif tname in ("write_file", "local_write_file"):
+            editable = str(args.get("content") or "")
+        ap["editable_text"] = editable
+
+    execs = db.list_executions(limit=80, status="success")
+    actions_by_exec = db.list_actions_for_executions([e["id"] for e in execs])
+    results = []
+    for e in execs:
+        if not e.get("output"):
+            continue
+        out_txt = e["output"] if isinstance(e["output"], str) else str(e["output"])
+        if not out_txt.strip():
+            continue
+        tool_names = list(dict.fromkeys(act["tool_name"] for act in actions_by_exec.get(e["id"], [])))
+        tool_labels = [tool_registry.friendly_tool_label(n) for n in tool_names[:3]]
+        results.append({
+            "execution_id": e["id"],
+            "activity_id": e["activity_id"],
+            "activity_name": amap.get(e["activity_id"], f"Công việc #{e['activity_id']}"),
+            "started_at": e["started_at"],
+            "output_text": out_txt.strip(),
+            "tools_friendly": ", ".join(tool_labels) if tool_labels else "—",
+        })
+        if len(results) >= 35:
+            break
+
+    files = file_ops.list_storage_files(limit=200)
+    return _tpl(request, "inbox.html",
+        approvals=approvals,
+        results=results,
+        files=files,
     )
 
 
@@ -713,7 +855,7 @@ def page_activities(request: Request, profile: int | None = None):
     profiles = _ensure_default_profile()
     all_acts = db.list_activities()
     activities = db.list_activities(profile_id=profile) if profile is not None else list(all_acts)
-    _attach_profile_names(activities, profiles, all_activities=all_acts)
+    _enrich_activity_cards(activities, profiles, all_activities=all_acts)
     chain_choices = [{"id": item["id"], "name": item["name"]} for item in all_acts]
     return _tpl(request, "activities.html",
         profiles=profiles,
@@ -730,7 +872,7 @@ def page_activity_detail(request: Request, activity_id: int):
         raise HTTPException(404)
     profiles = db.list_profiles()
     all_acts = db.list_activities()
-    _attach_profile_names([a], profiles, all_activities=all_acts)
+    _enrich_activity_cards([a], profiles, all_activities=all_acts)
     pmap = {p["id"]: p for p in profiles}
     parent_profile = pmap.get(a["profile_id"])
 
@@ -744,8 +886,6 @@ def page_activity_detail(request: Request, activity_id: int):
     fail = sum(1 for e in executions if e.get("status") in ("failed", "timeout"))
     running = sum(1 for e in executions if e.get("status") == "running")
     total = len(executions)
-    # Tỉ lệ thành công: KHÔNG tính các lần đang chạy (chúng chưa có kết quả),
-    # nếu không, 1 lần vừa Chạy ngay sẽ hiện 0% màu đỏ trong lúc chờ.
     finished = total - running
     success_pct = f"{(ok/finished*100):.1f}".replace(".", ",") if finished else "—"
     tokens_total = sum((e.get("tokens_used") or 0) for e in executions)
@@ -779,6 +919,7 @@ def page_activity_detail(request: Request, activity_id: int):
         "avg_dur": _format_duration_vi(avg_dur) if avg_dur else "—",
     }
 
+    memory = db.get_activity_memory(activity_id)
     chain_choices = [{"id": item["id"], "name": item["name"]} for item in all_acts]
     return _tpl(request, "activity_detail.html",
         activity=a,
@@ -788,6 +929,7 @@ def page_activity_detail(request: Request, activity_id: int):
         executions=executions,
         stats=stats,
         next_run=next_run,
+        memory=memory,
     )
 
 
@@ -844,15 +986,23 @@ def htmx_activity_live(request: Request, activity_id: int):
 
 
 @router.get("/executions", response_class=HTMLResponse)
-def page_executions(request: Request, activity: int | None = None):
+def page_executions(request: Request, activity: int | None = None, status: str | None = None):
     activities = db.list_activities()
     amap = {a["id"]: a["name"] for a in activities}
-    executions = db.list_executions(activity_id=activity, limit=100)
+    eff_status = status if status in ("success", "error", "running") else None
+    executions = db.list_executions(activity_id=activity, limit=100, status=eff_status)
     actions_by_exec = db.list_actions_for_executions([e["id"] for e in executions])
     for e in executions:
         e["activity_name"] = amap.get(e["activity_id"])
         e["actions"] = actions_by_exec.get(e["id"], [])
-    return _tpl(request, "executions.html", executions=executions)
+    return _tpl(
+        request,
+        "executions.html",
+        executions=executions,
+        activities=activities,
+        current_activity=activity,
+        current_status=eff_status or "all",
+    )
 
 
 # ==================== HTMX partials ====================
@@ -884,7 +1034,7 @@ def htmx_toggle_activity(request: Request, activity_id: int):
     db.update_activity(activity_id, enabled=not a["enabled"])
     notify_scheduler_reload()
     a = db.get_activity(activity_id)
-    _attach_profile_names([a], db.list_profiles(), all_activities=db.list_activities())
+    _enrich_activity_cards([a], db.list_profiles(), all_activities=db.list_activities())
     return _tpl(request, "partials/activity_card.html", activity=a)
 
 
@@ -952,10 +1102,12 @@ def page_templates(request: Request):
 
 @router.get("/connectors", response_class=HTMLResponse)
 def page_connectors(request: Request):
+    from agent import telegram_bot
     from tools.connectors.base import all_types
     from core import connectors as conn_db
     return _tpl(request, "connectors.html",
         connectors=conn_db.list_connectors(),
+        telegram_two_way=telegram_bot.is_two_way_enabled(),
         types=[{
             "type": t.type, "label": t.label, "icon": t.icon,
             "description": t.description, "docs_url": t.docs_url,

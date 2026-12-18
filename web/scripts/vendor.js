@@ -34,9 +34,10 @@ function trimPhosphorCss(src, dst) {
 }
 trimPhosphorCss(path.join(WEB, 'node_modules/@phosphor-icons/web/src/regular/style.css'), path.join(VENDOR, 'ph-regular.css'));
 trimPhosphorCss(path.join(WEB, 'node_modules/@phosphor-icons/web/src/fill/style.css'),    path.join(VENDOR, 'ph-fill.css'));
+trimPhosphorCss(path.join(WEB, 'node_modules/@phosphor-icons/web/src/bold/style.css'),    path.join(VENDOR, 'ph-bold.css'));
 // Phosphor ships its font files next to each style — bundle only woff2 (modern
 // browsers all support it; the ttf/woff fallbacks add ~1 MB for near-zero reach).
-for (const variant of ['regular', 'fill']) {
+for (const variant of ['regular', 'fill', 'bold']) {
   const srcDir = path.join(WEB, 'node_modules/@phosphor-icons/web/src', variant);
   for (const f of fs.readdirSync(srcDir)) {
     if (f.endsWith('.woff2')) {

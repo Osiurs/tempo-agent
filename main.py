@@ -37,7 +37,7 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
 
     # Re-register cached tool stubs for every paired machine so the LLM can
     # plan with them even before each machine's companion reconnects.
-    from agent import mcp_bridge
+    from agent import mcp_bridge, telegram_bot
     mcp_bridge.register_cached_tools_from_db()
 
     scheduler: AgentScheduler | None = None
@@ -47,6 +47,7 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
     if run_sched:
         scheduler = AgentScheduler()
         scheduler.start()
+        telegram_bot.sync_poller_state()
         logging.getLogger().info("Scheduler running")
 
     if run_api:
@@ -79,6 +80,7 @@ async def _serve(run_api: bool, run_sched: bool) -> None:
             return_when=asyncio.FIRST_COMPLETED,
         )
 
+    telegram_bot.stop_poller()
     if scheduler:
         scheduler.shutdown()
     if server:

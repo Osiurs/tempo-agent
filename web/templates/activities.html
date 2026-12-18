@@ -2,24 +2,30 @@
 {% block title %}Công việc tự động · Tempo{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6" x-data="{ search: '', statusFilter: 'all', showOnePrompt: false }">
 
   <!-- Header -->
-  <section class="flex items-start justify-between gap-4">
+  <section class="flex flex-wrap items-start justify-between gap-4">
     <div>
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-lightning text-sm"></i>
         <span>CÔNG VIỆC TỰ ĐỘNG</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Công việc tự động</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Công việc của bạn</h1>
       <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Mỗi việc là một tác vụ AI tự chạy: chọn thời điểm chạy, viết yêu cầu, chọn công cụ AI được phép dùng.
+        Mỗi việc là một nhiệm vụ bạn giao cho trợ lý AI: có thể tạo nhanh bằng 1 câu nói, chọn từ Thư viện mẫu hoặc tuỳ chỉnh chi tiết.
       </p>
     </div>
-    <div class="shrink-0 flex items-center gap-2">
+    <div class="shrink-0 flex flex-wrap items-center gap-2">
+      <button type="button" @click="showOnePrompt = !showOnePrompt"
+              class="press inline-flex items-center gap-1.5 border border-accent-600/40 bg-accent-50/70 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400
+                     px-3.5 py-2 rounded-xl text-sm font-semibold hover:bg-accent-100 dark:hover:bg-accent-500/20 transition-colors">
+        <i class="ph-fill ph-sparkle text-sm"></i>
+        <span>Tạo bằng 1 câu</span>
+      </button>
       <a href="/templates"
          class="press inline-flex items-center gap-2 border border-zinc-200 dark:border-zinc-800
-                px-4 py-2 rounded-xl text-sm font-medium
+                px-3.5 py-2 rounded-xl text-sm font-medium
                 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
         <i class="ph ph-books text-sm"></i>
         <span>Dùng mẫu</span>
@@ -29,38 +35,63 @@
                      px-4 py-2 rounded-xl text-sm font-medium
                      hover:bg-zinc-800 dark:hover:bg-white transition-colors">
         <i class="ph-bold ph-plus text-sm"></i>
-        <span>Tạo mới</span>
+        <span>Tạo thủ công</span>
       </button>
     </div>
   </section>
 
-  <!-- Profile filter -->
-  {% if profiles %}
-    <div class="flex gap-2 flex-wrap text-sm -mx-1">
-      <a href="/activities"
-         class="px-3 py-1.5 rounded-full border transition-colors
-                {% if not current_profile %}
-                  bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100
-                {% else %}
-                  bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
-                  hover:border-zinc-300 dark:hover:border-zinc-700
-                {% endif %}">
-        Tất cả
-      </a>
-      {% for p in profiles %}
-        <a href="/activities?profile={{ p.id }}"
-           class="px-3 py-1.5 rounded-full border transition-colors
-                  {% if current_profile == p.id %}
+  <!-- Collapsible One-Prompt Bar right on /activities -->
+  <div x-show="showOnePrompt" x-cloak x-transition>
+    {% include 'partials/one_prompt_bar.html' %}
+  </div>
+
+  <!-- Search + Profile filter + Manage Time Windows link -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex gap-1.5 flex-wrap text-xs items-center">
+      {% if profiles %}
+        <a href="/activities"
+           class="px-3 py-1.5 rounded-full border transition-colors font-medium
+                  {% if not current_profile %}
                     bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100
                   {% else %}
-                    bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
-                    hover:border-zinc-300 dark:hover:border-zinc-700
+                    bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300
                   {% endif %}">
-          {{ p.name }}
+          Tất cả nhóm
         </a>
-      {% endfor %}
+        {% for p in profiles %}
+          <a href="/activities?profile={{ p.id }}"
+             class="px-3 py-1.5 rounded-full border transition-colors font-medium
+                    {% if current_profile == p.id %}
+                      bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100
+                    {% else %}
+                      bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300
+                    {% endif %}">
+            {{ p.name }}
+          </a>
+        {% endfor %}
+        <a href="/profiles" title="Quản lý nhóm & khung giờ hoạt động"
+           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-zinc-500 hover:text-accent-700 dark:hover:text-accent-400">
+          <i class="ph ph-clock"></i> <span>Khung giờ nhóm</span>
+        </a>
+      {% endif %}
     </div>
-  {% endif %}
+
+    {% if activities %}
+    <div class="flex items-center gap-2 w-full sm:w-auto">
+      <div class="relative flex-1 sm:w-56">
+        <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs"></i>
+        <input type="search" x-model="search" placeholder="Tìm theo tên hoặc yêu cầu..."
+               class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs focus:outline-none focus:border-accent-500">
+      </div>
+      <select x-model="statusFilter"
+              class="px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs">
+        <option value="all">Mọi trạng thái</option>
+        <option value="on">Đang bật</option>
+        <option value="off">Đang tắt</option>
+      </select>
+    </div>
+    {% endif %}
+  </div>
 
   <div id="activity-list" class="space-y-3">
     {% include 'partials/activity_cards.html' %}

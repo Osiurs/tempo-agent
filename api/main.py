@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.7.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.8.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -89,6 +89,13 @@ if config.cors_origins:
 
 ROOT = Path(__file__).resolve().parent.parent
 app.mount("/static", StaticFiles(directory=str(ROOT / "web" / "static")), name="static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def _favicon():
+    from fastapi.responses import FileResponse
+    return FileResponse(str(ROOT / "web" / "static" / "icons" / "icon-192.png"), media_type="image/png")
+
 
 app.include_router(auth_router)
 
@@ -220,6 +227,7 @@ class _DryRunIn(_BM):
     tools: list[str] = _Field(default_factory=list)
     name: str = "Chạy thử xem trước"
     timeout_seconds: int = 60
+    safe_mode: bool = True
 
 
 @app.post("/api/activities/dry-run")
@@ -231,6 +239,7 @@ async def api_dry_run_activity(data: _DryRunIn):
         tools=data.tools,
         name=data.name,
         timeout_seconds=data.timeout_seconds,
+        safe_mode=data.safe_mode,
     )
 
 
@@ -240,6 +249,31 @@ def api_get_activity(activity_id: int):
     if not a:
         raise HTTPException(404, "Không tìm thấy Activity.")
     return a
+
+
+@app.post("/api/activities/{activity_id}/duplicate", response_model=ActivityRead)
+def api_duplicate_activity(activity_id: int):
+    new_id = db.duplicate_activity(activity_id)
+    if not new_id:
+        raise HTTPException(404, "Không tìm thấy công việc cần nhân bản.")
+    notify_scheduler_reload()
+    return db.get_activity(new_id)
+
+
+@app.get("/api/activities/{activity_id}/memory")
+def api_get_activity_memory(activity_id: int):
+    if not db.get_activity(activity_id):
+        raise HTTPException(404, "Không tìm thấy Activity.")
+    mem = db.get_activity_memory(activity_id)
+    return {"ok": True, "memory": mem}
+
+
+@app.delete("/api/activities/{activity_id}/memory")
+def api_clear_activity_memory(activity_id: int):
+    if not db.get_activity(activity_id):
+        raise HTTPException(404, "Không tìm thấy Activity.")
+    cleared = db.clear_activity_memory(activity_id)
+    return {"ok": True, "cleared": cleared}
 
 
 @app.patch("/api/activities/{activity_id}", response_model=ActivityRead)
@@ -285,8 +319,8 @@ async def api_run_now(activity_id: int):
 
 
 @app.get("/api/executions", response_model=list[ExecutionRead])
-def api_list_executions(activity_id: int | None = None, limit: int = 50):
-    return db.list_executions(activity_id=activity_id, limit=limit)
+def api_list_executions(activity_id: int | None = None, limit: int = 50, status: str | None = None):
+    return db.list_executions(activity_id=activity_id, limit=limit, status=status)
 
 
 @app.get("/api/tools")
@@ -366,21 +400,35 @@ async def api_enhance_prompt(data: _EnhancePromptIn):
 
 
 class _CreateFromPromptIn(_BM):
-    text: str
+    text: str = ""
     profile_id: int | None = None
     enabled: bool = True
+    proposal: dict | None = None
 
 
 @app.post("/api/activities/from-prompt", response_model=ActivityRead)
 async def api_create_activity_from_prompt(data: _CreateFromPromptIn):
-    """Create AND save in one shot — intended ONLY for callers that have
-    already shown the user the preview and gotten a confirm. The generic
-    `/api/activities/propose` endpoint is what the Dashboard prompt bar
-    uses for the preview step."""
-    from agent.activity_wizard import propose_activity
-    proposal = await propose_activity(data.text)
-    if not proposal.get("ok"):
-        raise HTTPException(400, proposal.get("error") or "Không hiểu yêu cầu.")
+    """Create AND save an activity from prompt.
+    If `data.proposal` is provided (from the One-Prompt preview card), saves the
+    exact user-reviewed/edited proposal WITHOUT making a second LLM round-trip!
+    """
+    if isinstance(data.proposal, dict) and data.proposal.get("name") and data.proposal.get("prompt"):
+        p = data.proposal
+        proposal = {
+            "ok": True,
+            "name": str(p["name"]).strip(),
+            "description": str(p.get("description") or "").strip(),
+            "prompt": str(p["prompt"]).strip(),
+            "trigger_type": str(p.get("trigger_type") or "manual"),
+            "trigger_config": p.get("trigger_config") if isinstance(p.get("trigger_config"), dict) else {},
+            "tools": [str(x) for x in (p.get("tools") or []) if isinstance(x, str)],
+            "conditions": p.get("conditions") if isinstance(p.get("conditions"), dict) else {},
+        }
+    else:
+        from agent.activity_wizard import propose_activity
+        proposal = await propose_activity(data.text)
+        if not proposal.get("ok"):
+            raise HTTPException(400, proposal.get("error") or "Không hiểu yêu cầu.")
 
     pid = data.profile_id
     if not pid or not db.get_profile(pid):
@@ -399,11 +447,12 @@ async def api_create_activity_from_prompt(data: _CreateFromPromptIn):
     aid = db.create_activity(
         profile_id=pid,
         name=proposal["name"],
-        description=proposal["description"],
+        description=proposal.get("description") or "",
         prompt=proposal["prompt"],
         trigger_type=proposal["trigger_type"],
         trigger_config=proposal["trigger_config"],
         tools=proposal["tools"],
+        conditions=proposal.get("conditions") or {},
         enabled=bool(data.enabled),
     )
     notify_scheduler_reload()
@@ -417,8 +466,8 @@ class _NaturalCronIn(_BM):
 @app.post("/api/cron/parse")
 def api_parse_natural_cron(data: _NaturalCronIn):
     from api.web import _cron_to_vi
-    from core.natural_cron import parse_natural_cron
-    res = parse_natural_cron(data.text)
+    from core.natural_cron import parse_natural_schedule
+    res = parse_natural_schedule(data.text)
     if not res.get("ok"):
         return res
     try:
@@ -427,7 +476,8 @@ def api_parse_natural_cron(data: _NaturalCronIn):
             return {"ok": False, "error": "Biểu thức lịch sinh ra không hợp lệ."}
     except Exception as exc:
         return {"ok": False, "error": f"Lịch không hợp lệ: {exc}"}
-    res["human_vi"] = _cron_to_vi(res["cron"])
+    if res.get("cron") and not res.get("human_vi"):
+        res["human_vi"] = _cron_to_vi(res["cron"])
     return res
 
 
@@ -603,6 +653,54 @@ async def api_settings_test(data: _SettingsUpdate):
         return {"ok": False, "error": err.user_message, "raw": err.raw, "status": err.status}
 
 
+@app.post("/api/settings/models")
+async def api_settings_models(data: _SettingsUpdate):
+    """Fetch available model IDs from the configured/proposed AI provider so users can pick from a dropdown."""
+    from core.config import config as _cfg
+    payload = data.model_dump(exclude_none=True)
+    base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).strip().rstrip("/")
+    key = (payload.get("LLM_API_KEY") or _cfg.llm_api_key).strip()
+    provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).strip().lower()
+
+    if provider == "anthropic":
+        return {
+            "ok": True,
+            "models": [
+                "claude-sonnet-4-5",
+                "claude-haiku-4-5",
+                "claude-opus-4-5",
+                "claude-3-7-sonnet-latest",
+                "claude-3-5-haiku-latest",
+            ],
+        }
+    if not key and not is_local_endpoint(base):
+        return {"ok": False, "error": "Vui lòng dán API Key trước khi bấm tải danh sách model."}
+    try:
+        import httpx
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        async with httpx.AsyncClient(timeout=12.0) as c:
+            r = await c.get(f"{base}/models", headers=headers)
+        if r.status_code != 200:
+            return {"ok": False, "error": f"Máy chủ AI không trả danh sách model (HTTP {r.status_code}). Bạn vẫn có thể nhập tay tên model."}
+        raw_list = (r.json() or {}).get("data") or (r.json() or {}).get("models") or []
+        ids: list[str] = []
+        for item in raw_list:
+            if isinstance(item, dict):
+                mid = str(item.get("id") or item.get("name") or "").strip()
+                if mid.startswith("models/"):
+                    mid = mid[7:]
+                if mid and mid not in ids:
+                    ids.append(mid)
+            elif isinstance(item, str) and item.strip():
+                ids.append(item.strip())
+        ids.sort()
+        return {"ok": True, "models": ids[:150]}
+    except Exception as exc:
+        return {"ok": False, "error": f"Không tải được danh sách model: {exc}"}
+
+
 # ========== Activity templates ==========
 
 class _FromTemplate(_BM):
@@ -610,11 +708,13 @@ class _FromTemplate(_BM):
     profile_id: int | None = None
     name: str | None = None
     enabled: bool = True
+    inputs: dict | None = None
+    require_approval: bool = False
 
 
 @app.post("/api/activities/from-template", response_model=ActivityRead)
 def api_activity_from_template(data: _FromTemplate):
-    from core.activity_templates import by_id
+    from core.activity_templates import by_id, render_template_prompt
     tpl = by_id(data.template_id)
     if not tpl:
         raise HTTPException(404, f"Mẫu '{data.template_id}' không tồn tại.")
@@ -634,14 +734,18 @@ def api_activity_from_template(data: _FromTemplate):
     elif not db.get_profile(pid):
         raise HTTPException(404, "Nhóm công việc (Profile) không tồn tại.")
 
+    rendered_prompt = render_template_prompt(tpl, data.inputs)
+    conditions = {"require_approval": True} if data.require_approval else {}
+
     aid = db.create_activity(
         profile_id=pid,
-        name=data.name or tpl["name"],
-        prompt=tpl["prompt"],
+        name=(data.name or "").strip() or tpl["name"],
+        prompt=rendered_prompt,
         description=tpl["description"],
         trigger_type=tpl["trigger_type"],
         trigger_config=tpl["trigger_config"],
         tools=tpl["tools"],
+        conditions=conditions,
         enabled=data.enabled,
     )
     notify_scheduler_reload()
@@ -731,3 +835,269 @@ def api_test_connector(data: _TestIn):
         existing = conn_db.get_credentials(data.connector_id)
         creds = {**existing, **{k: v for k, v in creds.items() if v not in (None, "")}}
     return _test_connector(data.type, creds)
+
+
+class _QuickEmailIn(_BM):
+    provider: str = "gmail"
+    username: str
+    password: str
+    enable_imap: bool = True
+    enable_smtp: bool = True
+
+
+_EMAIL_PROVIDER_HOSTS = {
+    "gmail":   ("Gmail",   "imap.gmail.com",        993, "smtp.gmail.com",        587),
+    "outlook": ("Outlook", "outlook.office365.com", 993, "smtp.office365.com",    587),
+    "yahoo":   ("Yahoo",   "imap.mail.yahoo.com",   993, "smtp.mail.yahoo.com",   587),
+}
+
+
+@app.post("/api/connectors/quick-email")
+def api_quick_email_connect(data: _QuickEmailIn):
+    from tools.connectors.mail import _clean_mail_password
+    uname = (data.username or "").strip()
+    pwd = _clean_mail_password(data.password or "")
+    if not uname or not pwd:
+        raise HTTPException(400, "Vui lòng nhập đầy đủ Email và Mật khẩu ứng dụng.")
+    if not data.enable_imap and not data.enable_smtp:
+        raise HTTPException(400, "Hãy bật ít nhất một chiều Đọc (IMAP) hoặc Gửi (SMTP).")
+
+    label, imap_h, imap_p, smtp_h, smtp_p = _EMAIL_PROVIDER_HOSTS.get(
+        (data.provider or "gmail").lower(), _EMAIL_PROVIDER_HOSTS["gmail"]
+    )
+    created_ids: list[int] = []
+    if data.enable_imap:
+        cid = conn_db.create_connector(
+            "imap",
+            f"{label} (Đọc thư) — {uname}",
+            {"host": imap_h, "port": imap_p, "username": uname, "password": pwd},
+            True,
+        )
+        created_ids.append(cid)
+    if data.enable_smtp:
+        cid = conn_db.create_connector(
+            "smtp",
+            f"{label} (Gửi thư) — {uname}",
+            {"host": smtp_h, "port": smtp_p, "username": uname, "password": pwd, "from_name": "Tempo Agent"},
+            True,
+        )
+        created_ids.append(cid)
+    conn_loader.register_all()
+    return {"ok": True, "connector_ids": created_ids}
+
+
+class _TelegramDetectIn(_BM):
+    bot_token: str = ""
+    connector_id: int | None = None
+    send_greeting: bool = True
+
+
+@app.post("/api/connectors/telegram/detect-chat")
+def api_telegram_detect_chat(data: _TelegramDetectIn):
+    from tools.connectors import messaging
+    token = (data.bot_token or "").strip()
+    if not token and data.connector_id is not None:
+        token = str(conn_db.get_credentials(data.connector_id).get("bot_token") or "").strip()
+    return messaging.detect_telegram_chat(token, send_greeting=data.send_greeting)
+
+
+class _TelegramTwoWayIn(_BM):
+    enabled: bool
+
+
+@app.post("/api/connectors/telegram/two-way")
+def api_telegram_two_way(data: _TelegramTwoWayIn):
+    from agent import telegram_bot
+    state = telegram_bot.set_two_way_enabled(bool(data.enabled))
+    return {"ok": True, "enabled": state}
+
+
+class _NotionPagesIn(_BM):
+    integration_token: str = ""
+    connector_id: int | None = None
+
+
+@app.post("/api/connectors/notion/pages")
+def api_notion_list_pages(data: _NotionPagesIn):
+    from tools.connectors import notion
+    token = (data.integration_token or "").strip()
+    if not token and data.connector_id is not None:
+        token = str(conn_db.get_credentials(data.connector_id).get("integration_token") or "").strip()
+    if not token:
+        return {"ok": False, "error": "Vui lòng dán Integration Token trước khi bấm tải trang."}
+    return notion.list_shared_pages({"integration_token": token})
+
+
+# ========== Storage Files Viewer (/inbox#files) ==========
+
+@app.get("/api/files")
+def api_list_storage_files():
+    from tools import file_ops
+    return {"ok": True, "files": file_ops.list_storage_files()}
+
+
+@app.get("/api/files/content")
+def api_get_storage_file_content(path: str):
+    from api.web import _output_md
+    from tools import file_ops
+    res = file_ops.read_file(path)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error") or "Không mở được tệp.")
+    content = res.get("content") or ""
+    return {
+        "ok": True,
+        "path": path,
+        "content": content,
+        "html": str(_output_md(content)),
+        "truncated": bool(res.get("truncated")),
+    }
+
+
+@app.get("/api/files/download")
+def api_download_storage_file(path: str):
+    from fastapi.responses import FileResponse
+    from tools import file_ops
+    p, err = file_ops._resolve_safe_path(path)
+    if err or p is None or not p.exists() or not p.is_file():
+        raise HTTPException(404, err or "Không tìm thấy tệp.")
+    return FileResponse(path=str(p), filename=p.name, media_type="application/octet-stream")
+
+
+@app.delete("/api/files")
+def api_delete_storage_file(path: str):
+    from tools import file_ops
+    res = file_ops.delete_storage_file(path)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error") or "Không xoá được tệp.")
+    return res
+
+
+# ========== Human-in-the-loop Approvals ==========
+
+@app.get("/api/approvals")
+def api_list_approvals(status: str | None = "pending"):
+    return {"ok": True, "items": db.list_pending_approvals(status=status)}
+
+
+class _ApproveIn(_BM):
+    override_text: str | None = None
+
+
+@app.post("/api/approvals/{approval_id}/approve")
+async def api_approve_draft(approval_id: int, data: _ApproveIn | None = None):
+    from agent.runner import execute_approved_action
+    override = data.override_text if data else None
+    res = await execute_approved_action(approval_id, override_text=override)
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.post("/api/approvals/{approval_id}/reject")
+def api_reject_draft(approval_id: int):
+    row = db.get_pending_approval(approval_id)
+    if not row:
+        raise HTTPException(404, "Không tìm thấy bản nháp.")
+    db.resolve_pending_approval(approval_id, "rejected")
+    return {"ok": True, "approval_id": approval_id}
+
+
+# ========== Web / PWA Notification Center ==========
+
+@app.get("/api/notifications")
+def api_list_notifications(unread_only: int = 0, since_id: int = 0, limit: int = 20):
+    items = db.list_notifications(unread_only=bool(unread_only), since_id=max(0, since_id), limit=min(limit, 100))
+    return {
+        "ok": True,
+        "unread_count": db.count_unread_notifications(),
+        "items": items,
+    }
+
+
+class _MarkReadIn(_BM):
+    notification_id: int | None = None
+
+
+@app.post("/api/notifications/read")
+def api_mark_notifications_read(data: _MarkReadIn | None = None):
+    nid = data.notification_id if data else None
+    updated = db.mark_notifications_read(nid)
+    return {"ok": True, "updated": updated, "unread_count": db.count_unread_notifications()}
+
+
+# ========== AI Error Doctor & Execution Housekeeping ==========
+
+@app.post("/api/executions/{execution_id}/diagnose")
+async def api_diagnose_execution(execution_id: int):
+    from agent.doctor import diagnose_execution
+    res = await diagnose_execution(execution_id)
+    if not res.get("ok"):
+        raise HTTPException(404, res.get("error") or "Không chẩn đoán được.")
+    return res
+
+
+class _PruneIn(_BM):
+    keep_last: int = 50
+
+
+@app.post("/api/executions/prune")
+def api_prune_executions(data: _PruneIn | None = None):
+    keep = max(0, int(data.keep_last if data else 50))
+    deleted = db.prune_executions(keep_last=keep) if keep > 0 else 0
+    if keep == 0:
+        with db.connect() as conn:
+            deleted = conn.execute("DELETE FROM executions WHERE status != 'running'").rowcount
+    return {"ok": True, "deleted": deleted}
+
+
+# ========== Vacation / Global Pause-All Mode ==========
+
+class _VacationIn(_BM):
+    paused: bool
+    hours: int | None = None
+
+
+@app.get("/api/vacation")
+def api_get_vacation():
+    from scheduler.engine import get_vacation_state
+    return {"ok": True, **get_vacation_state()}
+
+
+@app.post("/api/vacation")
+def api_set_vacation(data: _VacationIn):
+    from datetime import timedelta
+    from api.web import _now_local
+    from scheduler.engine import get_vacation_state
+    if not data.paused:
+        db.set_settings({"PAUSE_ALL_ACTIVE": "0", "PAUSE_ALL_UNTIL": ""})
+    else:
+        until_str = ""
+        if data.hours and data.hours > 0:
+            until_dt = _now_local() + timedelta(hours=min(int(data.hours), 24 * 90))
+            until_str = until_dt.isoformat()
+        db.set_settings({"PAUSE_ALL_ACTIVE": "1", "PAUSE_ALL_UNTIL": until_str})
+    return {"ok": True, **get_vacation_state()}
+
+
+# ========== 1-Click Backup & Restore ==========
+
+@app.get("/api/backup/export")
+def api_export_backup():
+    payload = db.export_backup_data()
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": 'attachment; filename="tempo-backup.json"'},
+    )
+
+
+@app.post("/api/backup/import")
+def api_import_backup(data: dict):
+    try:
+        res = db.import_backup_data(data)
+        from core.config import load_db_overrides
+        load_db_overrides()
+        notify_scheduler_reload()
+        return res
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+

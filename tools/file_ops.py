@@ -166,3 +166,56 @@ def list_directory(path: str = ".", pattern: str | None = None) -> dict:
         except OSError:
             continue
     return {"ok": True, "path": str(p), "entries": result, "count": len(result)}
+
+
+def list_storage_files(limit: int = 200) -> list[dict]:
+    """Recursively list user files inside the storage directory for the Web UI File Viewer.
+    Strictly excludes SQLite DB files, hidden dotfiles, and .env files."""
+    from datetime import datetime, timezone
+    root = _storage_root()
+    protected = _protected_db_files()
+    items: list[dict] = []
+    if not root.exists():
+        return items
+    for p in root.rglob("*"):
+        try:
+            if not p.is_file():
+                continue
+            resolved = p.resolve()
+            if resolved in protected or p.name.startswith("."):
+                continue
+            rel = resolved.relative_to(root).as_posix()
+            if any(seg.startswith(".") for seg in rel.split("/")):
+                continue
+            st = p.stat()
+            mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            items.append({
+                "path": rel,
+                "name": p.name,
+                "folder": str(Path(rel).parent) if "/" in rel else "Thư mục chính",
+                "size": st.st_size,
+                "updated_at": mtime,
+                "ext": p.suffix.lower(),
+            })
+        except OSError:
+            continue
+    items.sort(key=lambda x: x["updated_at"], reverse=True)
+    return items[:limit]
+
+
+def delete_storage_file(rel_path: str) -> dict:
+    """Safely delete a user-generated file inside storage root."""
+    p, err = _resolve_safe_path(rel_path)
+    if err or p is None:
+        return {"ok": False, "error": err}
+    root = _storage_root()
+    try:
+        resolved = p.resolve()
+        if resolved == root or root not in resolved.parents:
+            return {"ok": False, "error": "Chỉ được phép xoá file bên trong thư mục dữ liệu Tempo."}
+        if not resolved.exists() or not resolved.is_file():
+            return {"ok": False, "error": "Không tìm thấy file cần xoá."}
+        resolved.unlink()
+        return {"ok": True}
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}

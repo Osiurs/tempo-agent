@@ -82,24 +82,24 @@ _OPS: dict[str, list[tuple[str, Callable, str, dict]]] = {
     ],
     "notion": [
         ("notion_create_page", notion.notion_create_page,
-         "Tạo page Notion dưới một parent page đã share với integration.",
+         "Tạo trang Notion mới dưới một trang gốc (chấp nhận cả URL trang Notion hoặc ID; bỏ trống parent_page_id để dùng trang mặc định đã cài).",
          {"type": "object", "properties": {
-             "parent_page_id": {"type": "string"},
+             "parent_page_id": {"type": "string", "description": "ID hoặc URL trang Notion gốc (bỏ trống nếu đã đặt trang mặc định)"},
              "title": {"type": "string"},
              "body": {"type": "string", "default": ""},
-         }, "required": ["parent_page_id", "title"]}),
+         }, "required": ["title"]}),
         ("notion_query_database", notion.notion_query_database,
-         "Query N row đầu của database. Trả về list row với property đã summarize.",
+         "Đọc N dòng đầu của bảng dữ liệu (database) Notion. database_id chấp nhận cả link URL hoặc ID.",
          {"type": "object", "properties": {
              "database_id": {"type": "string"},
              "page_size": {"type": "integer", "default": 20},
          }, "required": ["database_id"]}),
         ("notion_append_text", notion.notion_append_text,
-         "Append một paragraph vào một page hoặc block Notion.",
+         "Ghi thêm một đoạn văn vào trang hoặc block Notion (block_id chấp nhận cả URL hoặc ID; bỏ trống để dùng trang mặc định).",
          {"type": "object", "properties": {
              "block_id": {"type": "string"},
              "text": {"type": "string"},
-         }, "required": ["block_id", "text"]}),
+         }, "required": ["text"]}),
     ],
     "github": [
         ("github_list_issues", github.github_list_issues,

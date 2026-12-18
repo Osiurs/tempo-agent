@@ -1,5 +1,8 @@
 {% set a = activity %}
-<div id="activity-{{ a.id }}" class="card p-5 reveal">
+<div id="activity-{{ a.id }}" class="card p-5 reveal"
+     data-act-enabled="{{ 'on' if a.enabled else 'off' }}"
+     data-act-text="{{ (a.name ~ ' ' ~ (a.description or '') ~ ' ' ~ a.prompt) | lower }}"
+     x-show="(typeof search === 'undefined' || !search.trim() || $el.dataset.actText.includes(search.trim().toLowerCase())) && (typeof statusFilter === 'undefined' || statusFilter === 'all' || statusFilter === $el.dataset.actEnabled)">
   <div class="flex items-start justify-between gap-4">
     <div class="min-w-0 flex-1 space-y-3">
 
@@ -23,17 +26,17 @@
         {% endif %}
       </div>
 
-      <!-- Prompt preview (blockquote style with left border accent) -->
-      <blockquote class="text-sm text-zinc-700 dark:text-zinc-300 border-l-2 border-zinc-200 dark:border-zinc-800 pl-3 line-clamp-3">
+      <!-- Prompt preview -->
+      <blockquote class="text-sm text-zinc-700 dark:text-zinc-300 border-l-2 border-zinc-200 dark:border-zinc-800 pl-3 line-clamp-3 leading-relaxed">
         {{ a.prompt[:240] }}{% if a.prompt|length > 240 %}…{% endif %}
       </blockquote>
 
-      <!-- Metadata row -->
-      <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+      <!-- Metadata + Last/Next run status row -->
+      <div class="flex flex-wrap items-center gap-2 text-[11px]">
         {% set t = a.trigger_type %}
         {% if t == 'schedule' %}
           {% set cfg = a.trigger_config or {} %}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
             <i class="ph ph-calendar text-xs"></i>
             {% if cfg.type == 'cron' %}
               {% set c_mi = cfg.minute if cfg.minute is defined and cfg.minute is not none else '*' %}
@@ -43,6 +46,8 @@
               {% set c_dw = cfg.day_of_week if cfg.day_of_week is defined and cfg.day_of_week is not none else '*' %}
               {% set cron_str = c_mi ~ ' ' ~ c_hr ~ ' ' ~ c_da ~ ' ' ~ c_mo ~ ' ' ~ c_dw %}
               <span data-cron="{{ cron_str }}" class="num">{{ cron_str }}</span>
+            {% elif cfg.type == 'date' and cfg.run_date %}
+              <span>1 lần ({{ cfg.run_date[:16] | replace('T', ' ') }})</span>
             {% elif cfg.type == 'interval' %}
               {% set unit = cfg.seconds and 'giây' or (cfg.minutes and 'phút' or (cfg.hours and 'giờ' or '?')) %}
               {% set val = cfg.seconds or cfg.minutes or cfg.hours %}
@@ -54,24 +59,51 @@
         {% elif t == 'event' %}
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400">
             <i class="ph ph-webhooks-logo text-xs"></i>
-            <span>sự kiện</span>
+            <span>theo sự kiện</span>
           </span>
         {% else %}
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
             <i class="ph ph-hand-pointing text-xs"></i>
-            <span>bấm tay</span>
+            <span>khi bấm nút</span>
           </span>
         {% endif %}
+
+        {% if a.next_run_short %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400">
+            <i class="ph ph-clock"></i> Kế: {{ a.next_run_short }}
+          </span>
+        {% endif %}
+
+        {% if a.last_status %}
+          {% if a.last_status == 'success' %}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-accent-700 dark:text-accent-400">
+              <i class="ph-fill ph-check-circle"></i> Cuối: {{ a.last_at }}
+            </span>
+          {% elif a.last_status in ('failed', 'timeout') %}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium">
+              <i class="ph-fill ph-warning-circle"></i> Lỗi lúc {{ a.last_at }}
+            </span>
+          {% endif %}
+        {% endif %}
+
+        {% if a.require_approval %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 font-medium"
+                title="AI sẽ tạo bản nháp chờ bạn duyệt trước khi gửi">
+            <i class="ph ph-hand-palm text-xs"></i> Duyệt trước khi gửi
+          </span>
+        {% endif %}
+
         {% if a.chain_target_name %}
           <a href="/activities/{{ a.chain_target_id }}"
-             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 font-sans font-medium"
+             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 font-medium"
              title="Khi xong sẽ tự chạy tiếp công việc này">
             <i class="ph ph-arrow-bend-down-right text-xs"></i>
             <span>Chạy tiếp: {{ a.chain_target_name }}</span>
           </a>
         {% endif %}
+
         {% for tool in a.tools[:4] %}
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-sans"
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
                 title="Mã công cụ: {{ tool }}">
             {{ tool | tool_label }}
           </span>
@@ -85,37 +117,18 @@
     <!-- Toggle -->
     <button hx-post="/activities/{{ a.id }}/toggle"
             hx-target="#activity-{{ a.id }}" hx-swap="outerHTML"
-            aria-label="Toggle activity"
+            aria-label="Bật tắt công việc"
             class="switch shrink-0 {% if a.enabled %}bg-accent-500{% else %}bg-zinc-200 dark:bg-zinc-700{% endif %}">
       <span style="transform: translateX({% if a.enabled %}1.125rem{% else %}0.1875rem{% endif %});"></span>
     </button>
   </div>
 
-  <!-- Actions -->
+  <!-- Actions (relies on unified app.js HTMX toast handler — zero duplicate toasts!) -->
   <div class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center gap-1 flex-wrap">
     <button hx-post="/activities/{{ a.id }}/run" hx-swap="none"
             hx-disabled-elt="this"
-            hx-on::before-request="window.dispatchEvent(new CustomEvent('toast', {detail: '⟳ Đang chạy việc...'}))"
-            hx-on::after-request="
-              const ok = event.detail.successful && event.detail.xhr && event.detail.xhr.status === 200;
-              try {
-                const body = ok ? JSON.parse(event.detail.xhr.responseText) : null;
-                const runOk = body && (body.status === 'success' || body.status === 'skipped');
-                if (runOk) {
-                  window.dispatchEvent(new CustomEvent('toast', {detail: '✓ Chạy xong — mở trang chi tiết để xem kết quả'}));
-                } else if (body && body.status === 'failed') {
-                  window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Lỗi: ' + (body.error || 'xem Nhật ký')}));
-                } else if (body && body.status === 'timeout') {
-                  window.dispatchEvent(new CustomEvent('toast', {detail: '⏱ Quá giờ — xem Nhật ký'}));
-                } else {
-                  window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Không chạy được — xem Nhật ký'}));
-                }
-              } catch (e) {
-                window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Lỗi khi chạy'}));
-              }
-              htmx.trigger(document.body, 'run-finished');"
             class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                   bg-accent-500 hover:bg-accent-600 text-white transition-colors
+                   bg-accent-700 hover:bg-accent-600 text-white transition-colors
                    disabled:opacity-60 disabled:cursor-wait">
       <i class="ph-bold ph-play text-sm [.htmx-request_&]:hidden"></i>
       <i class="ph ph-circle-notch text-sm animate-spin hidden [.htmx-request_&]:inline"></i>
@@ -128,6 +141,13 @@
       <i class="ph ph-pencil-simple text-sm"></i>
       Sửa
     </button>
+    <button type="button"
+            @click="fetch('/api/activities/{{ a.id }}/duplicate', {method:'POST'}).then(r => { if(r.ok){ window.dispatchEvent(new CustomEvent('toast',{detail:{message:'✓ Đã nhân bản công việc!',kind:'success'}})); setTimeout(()=>location.reload(),350); } })"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
+                   hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+      <i class="ph ph-copy text-sm"></i>
+      Nhân bản
+    </button>
     <a href="/activities/{{ a.id }}"
        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
               hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
@@ -135,7 +155,7 @@
       Chi tiết
     </a>
     <button hx-delete="/activities/{{ a.id }}"
-            hx-confirm="Xoá activity '{{ a.name }}'?"
+            hx-confirm="Xoá công việc '{{ a.name }}'?"
             hx-target="#activity-{{ a.id }}" hx-swap="outerHTML swap:250ms"
             class="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400
                    hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors">

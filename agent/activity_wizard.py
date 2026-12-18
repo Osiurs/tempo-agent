@@ -211,36 +211,36 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
 
     # Schedule: try the LLM's schedule_hint first (precise), then fall back to
     # parsing the user's own sentence (handy when LLM is off-line and someone
-    # types a clear phrase like "mỗi 15 phút").
+    # types a clear phrase like "mỗi 15 phút" or "sau 30 phút nữa").
+    from core.natural_cron import parse_natural_schedule
     trigger_type = "manual"
     trigger_config: dict | None = None
     schedule_vi = ""
     if schedule_hint:
-        cron_result = parse_natural_cron(schedule_hint)
-        if cron_result.get("ok"):
+        sched_result = parse_natural_schedule(schedule_hint)
+        if sched_result.get("ok"):
             trigger_type = "schedule"
-            trigger_config = cron_result["trigger_config"]
-            schedule_vi = schedule_hint
+            trigger_config = sched_result["trigger_config"]
+            schedule_vi = sched_result.get("human_vi") or schedule_hint
         else:
             warnings.append(
                 f'Không hiểu lịch "{schedule_hint}" — tạm đặt thành "chạy khi bấm nút", '
                 "bạn có thể chỉnh lịch tay sau."
             )
     else:
-        # No hint from the LLM — try the user's original sentence. Only accept
-        # the result if the parser didn't fall through to its catch-all error.
-        cron_result = parse_natural_cron(text)
-        if cron_result.get("ok"):
+        # No hint from the LLM — try the user's original sentence.
+        sched_result = parse_natural_schedule(text)
+        if sched_result.get("ok"):
             trigger_type = "schedule"
-            trigger_config = cron_result["trigger_config"]
-            schedule_vi = text[:60]
+            trigger_config = sched_result["trigger_config"]
+            schedule_vi = sched_result.get("human_vi") or text[:60]
 
     missing_connectors = detect_missing_connectors(text, avail_set) if text else []
     if missing_connectors:
         warnings.append(
             "Việc này cần kết nối: "
             + ", ".join(missing_connectors)
-            + ". Bật ở trang Kết nối ngoài trước khi chạy."
+            + ". Bật ở trang Dịch vụ kết nối trước khi chạy."
         )
 
     # Confidence: high if LLM responded with all four fields and tools are known.

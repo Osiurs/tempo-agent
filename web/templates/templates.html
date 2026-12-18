@@ -5,30 +5,87 @@
 {% block content %}
 
 <script id="tmpl-init-profiles" type="application/json">{{ profiles | tojson | safe }}</script>
+<script id="tmpl-init-items" type="application/json">{{ items | tojson | safe }}</script>
+<script id="tmpl-init-connected" type="application/json">{{ (connected_types | list) | tojson | safe }}</script>
 <script>
   window.tmplPicker = function () {
     const profiles = JSON.parse(document.getElementById("tmpl-init-profiles").textContent || "[]");
+    const items = JSON.parse(document.getElementById("tmpl-init-items").textContent || "[]");
+    const connected = new Set(JSON.parse(document.getElementById("tmpl-init-connected").textContent || "[]"));
     return {
       profiles: profiles,
+      items: items,
+      connected: connected,
       profileId: profiles.length ? profiles[0].id : null,
       selectedCat: "all",
+      search: "",
       creating: null,
-      async use(id, name) {
+      modalItem: null,
+      modalInputs: {},
+      modalName: "",
+      modalRequireApproval: false,
+
+      isConnected(t) {
+        const reqs = t.requires_connector_types || [];
+        if (!reqs.length) return true;
+        return reqs.some(r => this.connected.has(r));
+      },
+
+      matchesFilter(t, category) {
+        if (this.selectedCat !== "all" && this.selectedCat !== category) return false;
+        const q = (this.search || "").trim().toLowerCase();
+        if (!q) return true;
+        return (t.name || "").toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q);
+      },
+
+      startUse(id) {
+        const tpl = this.items.find(x => x.id === id);
+        if (!tpl) return;
+        const inputs = tpl.inputs || [];
+        if (inputs.length > 0) {
+          this.modalItem = tpl;
+          this.modalName = tpl.name;
+          this.modalRequireApproval = false;
+          const initVals = {};
+          for (const inp of inputs) {
+            initVals[inp.key] = inp.default || "";
+          }
+          this.modalInputs = initVals;
+          return;
+        }
+        this.submitTemplate(tpl.id, tpl.name, null, false);
+      },
+
+      async confirmModal() {
+        if (!this.modalItem) return;
+        const tpl = this.modalItem;
+        await this.submitTemplate(tpl.id, this.modalName || tpl.name, this.modalInputs, this.modalRequireApproval);
+      },
+
+      async submitTemplate(id, name, inputs, requireApproval) {
         this.creating = id;
         try {
-          const payload = { template_id: id };
+          const payload = { template_id: id, name: name };
           if (this.profileId) payload.profile_id = this.profileId;
+          if (inputs) payload.inputs = inputs;
+          if (requireApproval) payload.require_approval = true;
           const r = await fetch("/api/activities/from-template", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
           });
           if (r.ok) {
-            window.dispatchEvent(new CustomEvent("toast", { detail: "Đã thêm công việc: " + name }));
-            setTimeout(() => { location.href = "/activities"; }, 400);
+            const created = await r.json();
+            this.modalItem = null;
+            window.dispatchEvent(new CustomEvent("toast", {
+              detail: { message: "✓ Đã thêm công việc: " + created.name, kind: "success" }
+            }));
+            setTimeout(() => { location.href = "/activities/" + created.id; }, 450);
           } else {
             const err = await r.json().catch(() => ({}));
-            window.dispatchEvent(new CustomEvent("toast", { detail: "Lỗi: " + (err.detail || r.status) }));
+            window.dispatchEvent(new CustomEvent("toast", {
+              detail: { message: "Lỗi: " + (err.detail || r.status), kind: "error" }
+            }));
           }
         } finally {
           this.creating = null;
@@ -40,24 +97,34 @@
 
 <section x-data="tmplPicker()">
 
-  <div class="mb-6">
-    <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
-      <i class="ph ph-books"></i>
-      <span>THƯ VIỆN MẪU ({{ items|length }} MẪU SẴN DÙNG)</span>
+  <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+        <i class="ph ph-books"></i>
+        <span>THƯ VIỆN MẪU ({{ items|length }} MẪU SẴN DÙNG)</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Mẫu công việc tự động có sẵn</h1>
+      <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
+        Chọn một mẫu bên dưới và bấm <strong>"Dùng mẫu này"</strong> — nếu mẫu cần địa chỉ web, thành phố hay email của riêng bạn, Tempo sẽ hỏi ngắn gọn bằng tiếng Việt rồi tự lắp ghép toàn bộ.
+      </p>
     </div>
-    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Mẫu công việc tự động có sẵn</h1>
-    <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-      Chọn một mẫu bên dưới và bấm <strong>"Dùng mẫu này"</strong> — hệ thống tự thiết lập sẵn lịch chạy, công cụ và câu lệnh cho AI, bạn không cần biết viết code.
-    </p>
+
+    <div class="w-full sm:w-64">
+      <div class="relative">
+        <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-sm"></i>
+        <input type="search" x-model="search" placeholder="Tìm mẫu (thời tiết, email, RSS...)"
+               class="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
+      </div>
+    </div>
   </div>
 
   {% if profiles %}
     <div class="mb-5 flex flex-wrap items-center gap-3 text-sm">
       <label class="text-zinc-500">Thêm vào nhóm công việc:</label>
       <select x-model.number="profileId"
-              class="bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm">
+              class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm">
         {% for p in profiles %}
-          <option value="{{ p.id }}" class="bg-white dark:bg-zinc-900">{{ p.name }}</option>
+          <option value="{{ p.id }}">{{ p.name }}</option>
         {% endfor %}
       </select>
     </div>
@@ -92,10 +159,15 @@
       <div class="text-[11px] uppercase tracking-wider font-mono text-zinc-400 mb-3">{{ category }}</div>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {% for t in items if t.category == category %}
-          <article class="card p-5 flex flex-col">
+          {% set req_types = t.requires_connector_types or [] %}
+          {% set ns = namespace(is_conn=(req_types|length == 0)) %}
+          {% for rt in req_types %}{% if rt in connected_types %}{% set ns.is_conn = true %}{% endif %}{% endfor %}
+          <article class="card p-5 flex flex-col"
+                   data-search="{{ (t.name ~ ' ' ~ t.description) | lower }}"
+                   x-show="!search.trim() || ($el.dataset.search || '').includes(search.trim().toLowerCase())">
             <div class="flex items-start gap-3 mb-3">
               <div class="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
-                <i class="ph {{ t.icon }} text-lg"></i>
+                <i class="ph {{ t.icon }} text-lg text-accent-700 dark:text-accent-400"></i>
               </div>
               <div class="min-w-0 flex-1">
                 <h3 class="font-semibold tracking-tight">{{ t.name }}</h3>
@@ -104,10 +176,17 @@
             </div>
 
             {% if t.requires_connector %}
-              <div class="mb-2 text-[11px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300">
-                <span><i class="ph ph-plugs-connected mr-1"></i>Cần kết nối: <strong>{{ t.requires_connector }}</strong></span>
-                <a href="/connectors" class="underline font-medium shrink-0">Kết nối →</a>
-              </div>
+              {% if ns.is_conn %}
+                <div class="mb-2 text-[11px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400">
+                  <i class="ph-fill ph-check-circle"></i>
+                  <span>Đã kết nối sẵn sàng: <strong>{{ t.requires_connector }}</strong></span>
+                </div>
+              {% else %}
+                <div class="mb-2 text-[11px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300">
+                  <span><i class="ph ph-plugs-connected mr-1"></i>Cần kết nối: <strong>{{ t.requires_connector }}</strong></span>
+                  <a href="/connectors" class="underline font-medium shrink-0">Kết nối ngay →</a>
+                </div>
+              {% endif %}
             {% endif %}
 
             <div class="mt-auto pt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -119,19 +198,86 @@
               {% endfor %}
             </div>
 
-            <button type="button" @click="use('{{ t.id }}', '{{ t.name|replace("'", "\\'") }}')"
+            <button type="button" @click="startUse('{{ t.id }}')"
                     :disabled="creating === '{{ t.id }}'"
                     class="press mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg
                            bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium
-                           disabled:opacity-50">
-              <i class="ph ph-plus" x-show="creating !== '{{ t.id }}'"></i>
+                           hover:bg-zinc-800 dark:hover:bg-white transition-colors disabled:opacity-50">
+              <i class="ph {% if t.inputs %}ph-sliders-horizontal{% else %}ph-plus{% endif %}" x-show="creating !== '{{ t.id }}'"></i>
               <i class="ph ph-circle-notch animate-spin" x-show="creating === '{{ t.id }}'"></i>
-              <span x-text="creating === '{{ t.id }}' ? 'Đang thêm...' : 'Dùng mẫu này'"></span>
+              <span x-text="creating === '{{ t.id }}' ? 'Đang thêm...' : '{% if t.inputs %}Điền nhanh & Dùng mẫu{% else %}Dùng mẫu này{% endif %}'"></span>
             </button>
           </article>
         {% endfor %}
       </div>
     </div>
   {% endfor %}
+
+  <!-- Fill-in-the-blanks customization modal -->
+  <div x-show="modalItem" x-cloak x-transition.opacity
+       @keydown.escape.window="modalItem = null"
+       class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4"
+       style="display:none">
+    <div @click.outside="modalItem = null"
+         class="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <div class="text-[10.5px] font-mono uppercase tracking-wider text-accent-700 dark:text-accent-400 font-semibold">THIẾT LẬP NHANH TRONG 10 GIÂY</div>
+          <h2 class="font-semibold text-lg tracking-tight mt-0.5" x-text="modalItem?.name"></h2>
+          <p class="text-xs text-zinc-500 mt-0.5" x-text="modalItem?.description"></p>
+        </div>
+        <button type="button" @click="modalItem = null" class="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
+          <i class="ph ph-x"></i>
+        </button>
+      </div>
+
+      <template x-if="modalItem && !isConnected(modalItem)">
+        <div class="rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+          <i class="ph-fill ph-warning text-amber-600 text-base mt-0.5 shrink-0"></i>
+          <div>
+            Bạn chưa kết nối <strong x-text="modalItem.requires_connector"></strong>. Bạn vẫn có thể tạo trước công việc này, sau đó qua trang
+            <a href="/connectors" class="underline font-semibold">Dịch vụ kết nối</a> để bật kết nối.
+          </div>
+        </div>
+      </template>
+
+      <form @submit.prevent="confirmModal()" class="space-y-3.5">
+        <div>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Tên hiển thị của công việc</label>
+          <input type="text" x-model="modalName" required
+                 class="mt-1 w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-sm focus:outline-none focus:border-accent-500">
+        </div>
+
+        <template x-for="inp in (modalItem?.inputs || [])" :key="inp.key">
+          <div>
+            <label class="text-xs font-medium text-zinc-700 dark:text-zinc-300" x-text="inp.label"></label>
+            <input type="text" x-model="modalInputs[inp.key]" :placeholder="inp.placeholder"
+                   class="mt-1 w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-sm focus:outline-none focus:border-accent-500">
+          </div>
+        </template>
+
+        <template x-if="modalItem && modalItem.requires_connector">
+          <label class="flex items-center gap-2.5 pt-1 cursor-pointer text-xs text-zinc-700 dark:text-zinc-300">
+            <input type="checkbox" x-model="modalRequireApproval" class="w-4 h-4 accent-accent-600 rounded">
+            <span>Hỏi ý kiến tôi duyệt bản nháp trước khi gửi tin nhắn / email ra ngoài</span>
+          </label>
+        </template>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" @click="modalItem = null"
+                  class="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800">
+            Huỷ
+          </button>
+          <button type="submit" :disabled="creating !== null"
+                  class="press inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold disabled:opacity-50">
+            <i class="ph-bold ph-check" x-show="!creating"></i>
+            <i class="ph ph-circle-notch animate-spin" x-show="creating"></i>
+            <span>Tạo công việc này</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
 </section>
 {% endblock %}

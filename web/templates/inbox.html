@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+{% block title %}Hộp thư & Tệp · Tempo{% endblock %}
+
+{% block content %}
+<div class="space-y-6" x-data="inboxPage()" x-init="init()">
+
+  <!-- Header -->
+  <header class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+        <i class="ph ph-tray"></i>
+        <span>HỘP THƯ TRỢ LÝ & TỦ TỆP</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Kết quả AI đã làm cho bạn</h1>
+      <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
+        Đọc ngay mọi bản tóm tắt tin tức, ghi chú hằng ngày, tệp đã lưu và duyệt các tin nhắn/email nháp trước khi gửi đi — không cần biết mở thư mục máy chủ.
+      </p>
+    </div>
+
+    <div class="w-full sm:w-64">
+      <div class="relative">
+        <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-sm"></i>
+        <input type="search" x-model="query" placeholder="Tìm trong kết quả hoặc tên tệp..."
+               class="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
+      </div>
+    </div>
+  </header>
+
+  <!-- Pending Approvals Banner & Cards (Human-in-the-loop) -->
+  {% if approvals %}
+  <section id="approvals" x-show="pendingCount > 0" class="rounded-2xl border border-amber-500/40 bg-amber-50/70 dark:bg-amber-500/5 p-5 space-y-4">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+          <i class="ph-fill ph-hand-palm text-lg"></i>
+        </span>
+        <div>
+          <h2 class="font-semibold text-sm text-amber-900 dark:text-amber-200">
+            Có <span x-text="pendingCount">{{ approvals|length }}</span> bản nháp đang chờ bạn duyệt trước khi gửi
+          </h2>
+          <p class="text-xs text-amber-800/80 dark:text-amber-300/80">Bạn có thể đọc lại, sửa trực tiếp nội dung nếu muốn rồi bấm Duyệt gửi.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      {% for ap in approvals %}
+        <div class="rounded-xl bg-white dark:bg-zinc-900 border border-amber-300/60 dark:border-amber-500/30 p-4 space-y-3"
+             data-editable="{{ ap.editable_text or '' }}"
+             x-data="{ editedText: '', editingDraft: false, busy: false, done: false }"
+             x-init="editedText = $el.dataset.editable || ''"
+             x-show="!done">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-medium">
+                {{ ap.tool_name | tool_label }}
+              </span>
+              <a href="/activities/{{ ap.activity_id }}" class="font-semibold text-sm text-zinc-900 dark:text-zinc-100 hover:underline">
+                {{ ap.activity_name or ('Công việc #' ~ ap.activity_id) }}
+              </a>
+            </div>
+            <span class="font-mono text-zinc-500">{{ ap.created_at | localtime("%H:%M · %d/%m") }}</span>
+          </div>
+
+          <div x-show="!editingDraft" class="text-sm bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3 whitespace-pre-wrap leading-relaxed">{{ ap.preview_text }}</div>
+
+          <div x-show="editingDraft" x-cloak class="space-y-1.5">
+            <label class="text-xs text-zinc-500">Chỉnh sửa nội dung sẽ gửi:</label>
+            <textarea x-model="editedText" rows="5"
+                      class="w-full rounded-xl border border-accent-500 bg-white dark:bg-zinc-950 p-3 text-sm leading-relaxed focus:outline-none"></textarea>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" :disabled="busy"
+                    @click="busy=true; approveDraft({{ ap.id }}, editingDraft ? editedText : null).then(ok => { busy=false; if(ok) done=true; })"
+                    class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold disabled:opacity-50">
+              <i class="ph-bold ph-paper-plane-tilt"></i>
+              <span x-text="busy ? 'Đang gửi...' : 'Duyệt & Gửi ngay'"></span>
+            </button>
+            {% if ap.editable_text %}
+            <button type="button" @click="editingDraft = !editingDraft"
+                    class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800">
+              <i class="ph ph-pencil-simple"></i>
+              <span x-text="editingDraft ? 'Xem bản gốc' : 'Sửa nội dung trước khi gửi'"></span>
+            </button>
+            {% endif %}
+            <button type="button" :disabled="busy"
+                    @click="busy=true; rejectDraft({{ ap.id }}).then(ok => { busy=false; if(ok) done=true; })"
+                    class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-medium ml-auto">
+              <i class="ph ph-x"></i> Huỷ bỏ không gửi
+            </button>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- Tabs: Kết quả AI vs Tủ tệp đã lưu -->
+  <div class="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3 text-sm">
+    <button type="button" @click="tab = 'results'"
+            :class="tab === 'results' ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-semibold' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
+            class="press inline-flex items-center gap-2 px-4 py-2 rounded-xl transition-colors">
+      <i class="ph ph-sparkle"></i>
+      <span>Bảng tin kết quả AI ({{ results|length }})</span>
+    </button>
+    <button type="button" @click="tab = 'files'"
+            :class="tab === 'files' ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-semibold' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'"
+            class="press inline-flex items-center gap-2 px-4 py-2 rounded-xl transition-colors">
+      <i class="ph ph-folder-open"></i>
+      <span>Tủ tệp & Ghi chú đã lưu ({{ files|length }})</span>
+    </button>
+  </div>
+
+  <!-- TAB 1: AI Results Feed -->
+  <section x-show="tab === 'results'" class="space-y-4">
+    {% if results %}
+      {% for item in results %}
+        <article class="card p-5 space-y-3"
+                 data-search="{{ (item.activity_name ~ ' ' ~ item.output_text) | lower }}"
+                 x-show="!query.trim() || ($el.dataset.search || '').includes(query.trim().toLowerCase())">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-lg bg-accent-50 dark:bg-accent-500/15 text-accent-700 dark:text-accent-400 flex items-center justify-center">
+                <i class="ph-fill ph-check-circle"></i>
+              </span>
+              <div>
+                <a href="/activities/{{ item.activity_id }}" class="font-semibold hover:text-accent-700 dark:hover:text-accent-400 transition-colors">
+                  {{ item.activity_name }}
+                </a>
+                <div class="text-xs text-zinc-500">
+                  {{ item.started_at | localtime("%H:%M · %d/%m/%Y") }}
+                  {% if item.tools_friendly and item.tools_friendly != '—' %} · {{ item.tools_friendly }}{% endif %}
+                </div>
+              </div>
+            </div>
+            <button type="button" data-output="{{ item.output_text }}" @click="copyText($el.dataset.output)"
+                    class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800">
+              <i class="ph ph-copy"></i> Sao chép
+            </button>
+          </div>
+
+          <div class="text-sm bg-zinc-50/70 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 rounded-xl p-4 whitespace-pre-wrap leading-relaxed max-h-80 overflow-y-auto">{{ item.output_text | output_md }}</div>
+        </article>
+      {% endfor %}
+    {% else %}
+      <div class="card p-10 text-center space-y-2">
+        <i class="ph ph-sparkle text-3xl text-zinc-400"></i>
+        <h3 class="font-semibold">Chưa có kết quả nào trong hộp thư</h3>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">
+          Khi một công việc chạy xong (ví dụ: Điểm tin sáng, Dự báo thời tiết, Tóm tắt Email), nội dung AI trả về sẽ xuất hiện đẹp mắt ngay tại đây để bạn đọc bất cứ lúc nào.
+        </p>
+        <div class="pt-2">
+          <a href="/templates" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent-700 text-white text-xs font-semibold">
+            <i class="ph ph-books"></i> Chọn 1 mẫu chạy thử ngay →
+          </a>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- TAB 2: Saved Files Viewer (./storage/) -->
+  <section x-show="tab === 'files'" x-cloak class="grid gap-5 lg:grid-cols-12">
+    {% if files %}
+      <!-- File list -->
+      <div class="lg:col-span-5 card divide-y divide-zinc-100 dark:divide-zinc-800 max-h-[640px] overflow-y-auto">
+        {% for f in files %}
+          <button type="button"
+                  data-path="{{ f.path }}"
+                  data-search="{{ f.path | lower }}"
+                  @click="openFile($el.dataset.path)"
+                  x-show="!query.trim() || ($el.dataset.search || '').includes(query.trim().toLowerCase())"
+                  :class="activePath === $el.dataset.path ? 'bg-accent-50/80 dark:bg-accent-500/10' : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/60'"
+                  class="w-full text-left px-4 py-3.5 flex items-start gap-3 transition-colors">
+            <i class="ph ph-file-text text-lg text-accent-600 mt-0.5 shrink-0"></i>
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-sm truncate">{{ f.name }}</div>
+              <div class="text-xs text-zinc-500 truncate mt-0.5">{{ f.folder }} · {{ f.updated_at | localtime("%H:%M %d/%m") }}</div>
+            </div>
+            <span class="font-mono text-[11px] text-zinc-400 shrink-0">{{ (f.size / 1024)|round(1) }} KB</span>
+          </button>
+        {% endfor %}
+      </div>
+
+      <!-- File reader pane -->
+      <div class="lg:col-span-7 card p-5 min-h-[360px] flex flex-col">
+        <template x-if="!activePath">
+          <div class="m-auto text-center text-sm text-zinc-500 space-y-1.5 py-12">
+            <i class="ph ph-hand-pointing text-2xl text-zinc-400"></i>
+            <p>Bấm chọn một tệp ở cột bên trái để đọc nội dung ngay tại đây.</p>
+          </div>
+        </template>
+
+        <template x-if="activePath">
+          <div class="flex flex-col flex-1 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200 dark:border-zinc-800">
+              <div>
+                <h3 class="font-semibold text-base" x-text="activePath"></h3>
+              </div>
+              <div class="flex items-center gap-2 text-xs">
+                <button type="button" @click="copyText(fileContent)"
+                        class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <i class="ph ph-copy"></i> Sao chép
+                </button>
+                <a :href="'/api/files/download?path=' + encodeURIComponent(activePath)"
+                   class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <i class="ph ph-download-simple"></i> Tải về
+                </a>
+                <button type="button" @click="deleteFile(activePath)"
+                        class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+                  <i class="ph ph-trash"></i> Xoá
+                </button>
+              </div>
+            </div>
+
+            <div x-show="loadingFile" class="py-12 text-center text-sm text-zinc-500">
+              <i class="ph ph-circle-notch animate-spin mr-1"></i> Đang mở tệp...
+            </div>
+            <div x-show="!loadingFile"
+                 class="flex-1 text-sm bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 whitespace-pre-wrap leading-relaxed overflow-y-auto max-h-[520px]"
+                 x-html="fileHtml"></div>
+          </div>
+        </template>
+      </div>
+    {% else %}
+      <div class="lg:col-span-12 card p-10 text-center space-y-2">
+        <i class="ph ph-folder-open text-3xl text-zinc-400"></i>
+        <h3 class="font-semibold">Chưa có tệp ghi chú hay báo cáo nào</h3>
+        <p class="text-xs text-zinc-500 max-w-md mx-auto">
+          Các mẫu như <em>"Ghi chú hằng ngày"</em>, <em>"Tổng kết cuối tuần"</em> hay <em>"Điểm tin sáng RSS"</em> sẽ lưu tệp `.md` vào đây để bạn đọc và tải về dễ dàng.
+        </p>
+      </div>
+    {% endif %}
+  </section>
+
+</div>
+
+<script>
+function inboxPage() {
+  return {
+    tab: window.location.hash === '#files' ? 'files' : 'results',
+    query: '',
+    pendingCount: {{ approvals|length }},
+    activePath: {{ (files[0].path if files else none) | tojson }},
+    fileContent: '',
+    fileHtml: '',
+    loadingFile: false,
+
+    init() {
+      if (this.activePath) {
+        this.openFile(this.activePath);
+      }
+    },
+
+    async openFile(path) {
+      this.activePath = path;
+      this.loadingFile = true;
+      try {
+        const r = await fetch('/api/files/content?path=' + encodeURIComponent(path));
+        const d = await r.json();
+        if (r.ok && d.ok) {
+          this.fileContent = d.content || '';
+          this.fileHtml = d.html || '';
+        } else {
+          this.fileContent = '';
+          this.fileHtml = '<span class="text-rose-600">' + (d.error || 'Không mở được tệp') + '</span>';
+        }
+      } finally {
+        this.loadingFile = false;
+      }
+    },
+
+    async deleteFile(path) {
+      if (!confirm('Xoá tệp "' + path + '"?')) return;
+      const r = await fetch('/api/files?path=' + encodeURIComponent(path), { method: 'DELETE' });
+      if (r.ok) {
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã xoá tệp', kind: 'success' } }));
+        setTimeout(() => { location.hash = '#files'; location.reload(); }, 300);
+      }
+    },
+
+    async copyText(txt) {
+      try {
+        await navigator.clipboard.writeText(txt || '');
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã sao chép nội dung!', kind: 'success' } }));
+      } catch {
+        window.dispatchEvent(new CustomEvent('toast', { detail: 'Không sao chép tự động được' }));
+      }
+    },
+
+    async approveDraft(id, overrideText) {
+      const r = await fetch('/api/approvals/' + id + '/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ override_text: overrideText })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) {
+        this.pendingCount = Math.max(0, this.pendingCount - 1);
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã duyệt và gửi đi thành công!', kind: 'success' } }));
+        return true;
+      }
+      window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✗ Gửi thất bại: ' + (d.error || d.detail || r.status), kind: 'error', duration: 6000 } }));
+      return false;
+    },
+
+    async rejectDraft(id) {
+      const r = await fetch('/api/approvals/' + id + '/reject', { method: 'POST' });
+      if (r.ok) {
+        this.pendingCount = Math.max(0, this.pendingCount - 1);
+        window.dispatchEvent(new CustomEvent('toast', { detail: 'Đã huỷ bỏ bản nháp' }));
+        return true;
+      }
+      return false;
+    }
+  };
+}
+</script>
+{% endblock %}

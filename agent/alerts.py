@@ -55,12 +55,13 @@ def _should_throttle(activity_id: int) -> bool:
 
 def _first_enabled_creds(ctype: str) -> dict | None:
     try:
-        for row in conn_db.list_connectors(type_filter=ctype):
-            if row.get("enabled"):
-                creds = conn_db.get_credentials(row["id"])
-                if creds:
-                    return creds
+        rows = conn_db.list_by_type(ctype, enabled_only=True)
+        for row in rows:
+            creds = row.get("credentials") or {}
+            if creds:
+                return creds
     except Exception:
+        logger.exception("Failed reading connector credentials for %s", ctype)
         return None
     return None
 
@@ -164,6 +165,17 @@ async def send_failure_alert(
         f"Chi tiết: {clean_err}"
     )
     alert_to = alert_to_override if alert_to_override is not None else config.failure_alert_to
+    try:
+        from core import db
+        db.create_notification(
+            title=title,
+            body=clean_err,
+            level="error" if status != "budget_exceeded" else "warning",
+            source="budget" if status == "budget_exceeded" else "alert",
+            activity_id=activity_id if activity_id and activity_id > 0 else None,
+        )
+    except Exception:
+        pass
     try:
         return await asyncio.to_thread(_deliver_sync, channel, title, body, alert_to)
     except Exception as exc:  # noqa: BLE001

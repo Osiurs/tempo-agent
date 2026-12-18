@@ -42,12 +42,31 @@ _KEYWORD_RULES: list[tuple[str, tuple[str, ...]]] = [
         "rss", "atom", "feed", "tin tuc", "diem tin", "vnexpress", "tuoi tre",
         "thanh nien", "hackernews", "bao moi", "bai bao", "tin nong",
     )),
+    ("weather_forecast", (
+        "thoi tiet", "du bao thoi tiet", "nhiet do", "co mua khong", "troi mua",
+        "mang ao mua", "nang nong", "do am", "weather",
+    )),
+    ("web_search", (
+        "tim kiem", "tim tren mang", "search", "google", "tra cuu", "tim tin",
+        "tim thong tin",
+    )),
+    ("web_read_page", (
+        "doc trang web", "doc bai viet", "doc link", "tom tat trang", "tom tat bai",
+        "noi dung trang", "doc url",
+    )),
     ("http_get", (
         "http://", "https://", "http_get", "api", "endpoint", "website", "trang web",
-        "kiem tra web", "ping", "health", "status code", "gia vang", "thoi tiet", "ty gia",
+        "kiem tra web", "ping", "health", "status code", "gia vang", "ty gia", "wttr.in",
     )),
     ("http_post_json", (
         "http_post", "post json", "webhook", "gui post", "goi post",
+    )),
+    ("remember_info", (
+        "ghi nho", "nho lai", "chua bao lan truoc", "khong gui trung", "tranh trung lap",
+        "so voi lan truoc", "so voi hom qua", "tin moi chua xem",
+    )),
+    ("recall_info", (
+        "xem lai tri nho", "nho lan truoc", "du lieu lan truoc",
     )),
     ("read_file", (
         "read_file", "doc file", "mo file", "xem noi dung file", "doc tep",
@@ -63,7 +82,7 @@ _KEYWORD_RULES: list[tuple[str, tuple[str, ...]]] = [
     )),
     ("desktop_notify", (
         "desktop_notify", "thong bao man hinh", "hien thong bao", "thong bao desktop",
-        "nhac nho tren man hinh", "popup thong bao", "bao tren may",
+        "nhac nho tren man hinh", "popup thong bao", "bao tren may", "nhac uong nuoc",
     )),
     ("log_message", (
         "log_message", "ghi log", "log lai", "nhat ky he thong", "ghi nhan",
@@ -119,6 +138,9 @@ _KEYWORD_RULES: list[tuple[str, tuple[str, ...]]] = [
     )),
     ("local_list_dir", (
         "thu muc may ca nhan", "downloads", "desktop may tinh",
+    )),
+    ("local_desktop_notify", (
+        "thong bao may ca nhan", "nhac tren laptop", "hien thong bao may ca nhan",
     )),
     ("local_notify", (
         "thong bao may ca nhan", "nhac tren laptop",

@@ -2,18 +2,54 @@
 {% block title %}Nhật ký chạy · Tempo{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6" x-data="executionsPage()">
 
-  <!-- Header -->
-  <section>
-    <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
-      <i class="ph ph-list-magnifying-glass text-sm"></i>
-      <span>NHẬT KÝ HOẠT ĐỘNG</span>
+  <!-- Header + Filter Toolbar -->
+  <section class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
+        <i class="ph ph-list-magnifying-glass text-sm"></i>
+        <span>NHẬT KÝ HOẠT ĐỘNG</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Nhật ký chạy</h1>
+      <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
+        Theo dõi từng lần trợ lý AI làm việc, kết quả chi tiết và nhờ AI tự chẩn đoán nếu có lần chạy bị lỗi.
+      </p>
     </div>
-    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Nhật ký chạy</h1>
-    <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
-      Xem lại chi tiết từng lần AI thực hiện công việc, các công cụ đã dùng, câu trả lời và thông báo lỗi (nếu có).
-    </p>
+
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      {% set st = current_status or 'all' %}
+      {% set act_q = ('&activity=' ~ current_activity) if current_activity else '' %}
+      <a href="/executions?status=all{{ act_q }}"
+         class="px-3 py-1.5 rounded-full border font-medium transition-colors {% if st == 'all' %}bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-900 dark:border-zinc-100{% else %}border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400{% endif %}">
+        Tất cả
+      </a>
+      <a href="/executions?status=success{{ act_q }}"
+         class="px-3 py-1.5 rounded-full border font-medium transition-colors {% if st == 'success' %}bg-accent-700 text-white border-accent-700{% else %}border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400{% endif %}">
+        Thành công
+      </a>
+      <a href="/executions?status=error{{ act_q }}"
+         class="px-3 py-1.5 rounded-full border font-medium transition-colors {% if st == 'error' %}bg-rose-600 text-white border-rose-600{% else %}border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400{% endif %}">
+        Chỉ xem lỗi
+      </a>
+
+      {% if activities %}
+        <select onchange="location.href='/executions?status={{ st }}' + (this.value ? '&activity=' + this.value : '')"
+                class="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+          <option value="">Tất cả công việc</option>
+          {% for a in activities %}
+            <option value="{{ a.id }}" {% if current_activity == a.id %}selected{% endif %}>{{ a.name }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+
+      {% if executions and executions|length > 10 %}
+        <button type="button" @click="pruneOld()"
+                class="press px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+          <i class="ph ph-broom"></i> Dọn bớt cũ
+        </button>
+      {% endif %}
+    </div>
   </section>
 
   {% if executions %}
@@ -74,13 +110,43 @@
             {% if e.error %}
               {% set err_user = e.error|error_user %}
               {% set err_raw = e.error|error_raw %}
-              <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1.5">Nguyên nhân lỗi</div>
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-[10.5px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400">Nguyên nhân lỗi</div>
+                  <button type="button" @click="diagnose({{ e.id }})"
+                          :disabled="diagnosingId === {{ e.id }}"
+                          class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 border border-accent-500/30 text-xs font-medium">
+                    <i class="ph ph-first-aid-kit"></i>
+                    <span x-text="diagnosingId === {{ e.id }} ? 'Đang chẩn đoán...' : 'Nhờ AI tìm cách sửa'"></span>
+                  </button>
+                </div>
                 <div class="bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200 p-3 rounded-lg text-sm leading-relaxed">
                   {{ err_user }}
                 </div>
+
+                <!-- AI Error Doctor Panel -->
+                <template x-if="diagnoses[{{ e.id }}]">
+                  <div class="rounded-xl border border-accent-500/40 bg-accent-50/70 dark:bg-accent-500/10 p-3.5 text-xs space-y-2">
+                    <div class="font-semibold text-accent-800 dark:text-accent-300" x-text="'🩺 Chẩn đoán: ' + diagnoses[{{ e.id }}].summary"></div>
+                    <div class="text-zinc-700 dark:text-zinc-300 leading-relaxed" x-text="diagnoses[{{ e.id }}].fix_steps"></div>
+                    <div class="flex flex-wrap gap-2 pt-0.5">
+                      <template x-if="diagnoses[{{ e.id }}].action_url">
+                        <a :href="diagnoses[{{ e.id }}].action_url"
+                           class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent-700 text-white font-semibold"
+                           x-text="diagnoses[{{ e.id }}].action_label || 'Mở để sửa'"></a>
+                      </template>
+                      <template x-if="diagnoses[{{ e.id }}].suggested_patch">
+                        <button type="button" @click="applyPatch({{ e.activity_id }}, diagnoses[{{ e.id }}].suggested_patch)"
+                                class="press inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent-700 text-white font-semibold">
+                          <i class="ph ph-magic-wand"></i> Áp dụng sửa tự động
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
                 {% if err_raw and err_raw != err_user %}
-                  <details class="mt-1.5">
+                  <details class="mt-1">
                     <summary class="text-[11px] font-mono text-rose-600/80 dark:text-rose-400/80 cursor-pointer hover:text-rose-700 dark:hover:text-red-300 select-none">
                       Xem chi tiết kỹ thuật
                     </summary>
@@ -92,14 +158,13 @@
 
             {% if e.actions %}
               <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Các công cụ AI đã thực hiện</div>
+                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Các bước AI đã thực hiện</div>
                 <div class="flex flex-wrap gap-1.5">
                   {% for act in e.actions %}
                     <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs"
                           title="Mã công cụ: {{ act.tool_name }}">
                       <i class="ph ph-wrench text-accent-600 text-[11px]"></i>
                       <span class="font-medium">{{ act.tool_name | tool_label }}</span>
-                      <span class="font-mono text-[10.5px] text-zinc-400">({{ act.tool_name }})</span>
                       {% if act.duration_ms is not none %}
                         <span class="font-mono text-zinc-400 text-[10px]">· {{ act.duration_ms }}ms</span>
                       {% endif %}
@@ -119,12 +184,6 @@
                 {% endif %}
               </div>
             {% endif %}
-            {% if e.input %}
-              <div>
-                <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">Thông tin đầu vào</div>
-                <pre class="text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3 rounded-lg overflow-auto whitespace-pre-wrap">{{ e.input | tojson(indent=2) if e.input is mapping else e.input }}</pre>
-              </div>
-            {% endif %}
           </div>
         </details>
       {% endfor %}
@@ -132,7 +191,7 @@
   {% else %}
     <div class="card p-10 text-center">
       <i class="ph ph-list-magnifying-glass text-4xl text-zinc-400 dark:text-zinc-600"></i>
-      <h3 class="mt-4 font-semibold tracking-tight">Chưa có nhật ký nào</h3>
+      <h3 class="mt-4 font-semibold tracking-tight">Không có nhật ký nào phù hợp</h3>
       <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto">
         Khi công việc tự động chạy, kết quả và các bước thực hiện sẽ được ghi lại chi tiết ở đây.
       </p>
@@ -140,4 +199,47 @@
   {% endif %}
 
 </div>
+
+<script>
+function executionsPage() {
+  return {
+    diagnosingId: null,
+    diagnoses: {},
+    async diagnose(execId) {
+      this.diagnosingId = execId;
+      try {
+        const r = await fetch('/api/executions/' + execId + '/diagnose', { method: 'POST' });
+        const d = await r.json();
+        if (r.ok && d.ok) {
+          this.diagnoses[execId] = d;
+        }
+      } finally {
+        this.diagnosingId = null;
+      }
+    },
+    async applyPatch(actId, patch) {
+      const r = await fetch('/api/activities/' + actId, {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(patch)
+      });
+      if (r.ok) {
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã cập nhật sửa lỗi cho công việc!', kind: 'success' } }));
+      }
+    },
+    async pruneOld() {
+      if (!confirm('Giữ lại 20 lần chạy mới nhất và xoá các nhật ký cũ hơn?')) return;
+      const r = await fetch('/api/executions/prune', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ keep_last: 20 })
+      });
+      if (r.ok) {
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã dọn gọn nhật ký cũ', kind: 'success' } }));
+        setTimeout(() => location.reload(), 300);
+      }
+    }
+  };
+}
+</script>
 {% endblock %}

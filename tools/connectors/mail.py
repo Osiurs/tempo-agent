@@ -12,12 +12,26 @@ from typing import Any
 
 # ---------- IMAP ----------
 
+def _clean_mail_password(creds: dict | str) -> str:
+    """Strip spaces when user pastes a 4x4 Google/Microsoft App Password ('abcd efgh ijkl mnop')."""
+    if isinstance(creds, str):
+        raw = creds.strip()
+        host = ""
+    else:
+        raw = str(creds.get("password") or "").strip()
+        host = str(creds.get("host") or "").lower()
+    compact = raw.replace(" ", "")
+    if " " in raw and (len(compact) == 16 or "gmail" in host or "office365" in host or "outlook" in host):
+        return compact
+    return raw
+
+
 def _connect_imap(creds: dict) -> imaplib.IMAP4_SSL:
-    host = creds.get("host", "imap.gmail.com")
-    port = int(creds.get("port", 993))
+    host = (creds.get("host") or "imap.gmail.com").strip()
+    port = int(creds.get("port") or 993)
     ctx = ssl.create_default_context()
     m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=20)
-    m.login(creds["username"], creds["password"])
+    m.login(str(creds["username"]).strip(), _clean_mail_password(creds))
     return m
 
 
@@ -177,19 +191,21 @@ def smtp_send_mail(creds: dict, to: str, subject: str, body: str,
     if cc:
         recipients += [a.strip() for a in cc.split(",") if a.strip()]
 
-    host = creds.get("host", "smtp.gmail.com")
-    port = int(creds.get("port", 587))
+    host = (creds.get("host") or "smtp.gmail.com").strip()
+    port = int(creds.get("port") or 587)
+    pwd = _clean_mail_password(creds)
+    uname = str(creds["username"]).strip()
     if port == 465:
         ctx = ssl.create_default_context()
         with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as s:
-            s.login(creds["username"], creds["password"])
+            s.login(uname, pwd)
             s.send_message(msg, to_addrs=recipients)
     else:
         with smtplib.SMTP(host, port, timeout=20) as s:
             s.ehlo()
             s.starttls(context=ssl.create_default_context())
             s.ehlo()
-            s.login(creds["username"], creds["password"])
+            s.login(uname, pwd)
             s.send_message(msg, to_addrs=recipients)
     return {"ok": True, "to": recipients, "subject": subject}
 
@@ -207,16 +223,18 @@ def test_imap(creds: dict) -> dict:
 
 
 def test_smtp(creds: dict) -> dict:
-    host = creds.get("host", "smtp.gmail.com")
-    port = int(creds.get("port", 587))
+    host = (creds.get("host") or "smtp.gmail.com").strip()
+    port = int(creds.get("port") or 587)
+    pwd = _clean_mail_password(creds)
+    uname = str(creds["username"]).strip()
     if port == 465:
         ctx = ssl.create_default_context()
         with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as s:
-            s.login(creds["username"], creds["password"])
+            s.login(uname, pwd)
     else:
         with smtplib.SMTP(host, port, timeout=15) as s:
             s.ehlo()
             s.starttls(context=ssl.create_default_context())
             s.ehlo()
-            s.login(creds["username"], creds["password"])
+            s.login(uname, pwd)
     return {"ok": True, "info": f"{host}:{port} login OK"}

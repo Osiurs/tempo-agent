@@ -164,13 +164,113 @@ async def run_activity(activity_id: int, extra_context: dict | None = None) -> d
         }
 
 
+_SIDE_EFFECT_TOOLS = {
+    "smtp_send_mail",
+    "telegram_send_message",
+    "discord_send",
+    "slack_send",
+    "notion_create_page",
+    "notion_append_text",
+    "github_create_issue",
+    "write_file",
+    "http_post_json",
+    "local_shell_run",
+    "local_write_file",
+}
+
+_APPROVAL_GATED_TOOLS = {
+    "smtp_send_mail",
+    "telegram_send_message",
+    "discord_send",
+    "slack_send",
+    "notion_create_page",
+    "notion_append_text",
+    "github_create_issue",
+    "http_post_json",
+    "local_shell_run",
+    "local_write_file",
+}
+
+
+def format_action_preview_vi(tool_name: str, args: dict | None) -> str:
+    """Build a friendly Vietnamese preview of an outbound/write tool call."""
+    a = args if isinstance(args, dict) else {}
+    label = tool_registry.friendly_tool_label(tool_name)
+    if tool_name == "smtp_send_mail":
+        return f"📧 Gửi Email tới: {a.get('to', '')}\nTiêu đề: {a.get('subject', '')}\n\n{a.get('body', '')}"
+    if tool_name == "telegram_send_message":
+        return f"✈️ Tin nhắn Telegram:\n{a.get('text', '')}"
+    if tool_name == "discord_send":
+        return f"💬 Tin nhắn Discord:\n{a.get('content', '')}"
+    if tool_name == "slack_send":
+        return f"💼 Tin nhắn Slack:\n{a.get('text', '')}"
+    if tool_name == "notion_create_page":
+        return f"📓 Tạo trang Notion: {a.get('title', '')}\n\n{a.get('body', '')}"
+    if tool_name == "notion_append_text":
+        return f"📓 Ghi thêm vào Notion ({a.get('block_id', 'trang mặc định')}):\n{a.get('text', '')}"
+    if tool_name == "github_create_issue":
+        return f"🐙 Tạo GitHub Issue: {a.get('title', '')}\n\n{a.get('body', '')}"
+    if tool_name in ("write_file", "local_write_file"):
+        return f"📄 Ghi vào file '{a.get('path', '')}':\n{str(a.get('content', ''))[:1000]}"
+    if tool_name == "local_shell_run":
+        return f"💻 Chạy lệnh trên máy cá nhân: {a.get('command', '')}"
+    return f"{label}:\n{json.dumps(a, ensure_ascii=False, indent=2)[:1000]}"
+
+
+async def execute_approved_action(approval_id: int, override_text: str | None = None) -> dict:
+    """Execute a previously queued pending approval when the user clicks 'Duyệt & Gửi'."""
+    row = db.get_pending_approval(approval_id)
+    if not row:
+        return {"ok": False, "error": "Không tìm thấy bản nháp chờ duyệt."}
+    if row.get("status") != "pending":
+        return {"ok": False, "error": f"Bản nháp này đã được xử lý trước đó ({row.get('status')})."}
+
+    tool_registry.load_builtin_tools()
+    tname = row["tool_name"]
+    args = dict(row.get("arguments") or {})
+
+    # Allow user to tweak the message/email text before approving
+    if override_text is not None and override_text.strip():
+        txt = override_text.strip()
+        if tname in ("telegram_send_message", "slack_send", "notion_append_text") and "text" in args:
+            args["text"] = txt
+        elif tname == "discord_send" and "content" in args:
+            args["content"] = txt
+        elif tname in ("smtp_send_mail", "notion_create_page", "github_create_issue"):
+            args["body"] = txt
+        elif tname in ("write_file", "local_write_file"):
+            args["content"] = txt
+
+    try:
+        res = await tool_registry.execute(tname, args)
+        ok = not (isinstance(res, dict) and res.get("ok") is False)
+        db.resolve_pending_approval(
+            approval_id,
+            "approved" if ok else "failed",
+            result=res,
+            arguments=args,
+        )
+        if not ok:
+            err_msg = res.get("error") if isinstance(res, dict) else "Gửi thất bại"
+            return {"ok": False, "error": str(err_msg or "Không thực hiện được công cụ."), "result": res}
+        return {"ok": True, "approval_id": approval_id, "tool_name": tname, "result": res}
+    except Exception as exc:  # noqa: BLE001
+        db.resolve_pending_approval(approval_id, "failed", result={"ok": False, "error": str(exc)}, arguments=args)
+        return {"ok": False, "error": str(exc)}
+
+
 async def dry_run_activity(
     prompt: str,
     tools: list[str] | None = None,
     name: str = "Chạy thử xem trước",
     timeout_seconds: int = 60,
+    safe_mode: bool = True,
 ) -> dict:
-    """Preview an activity draft in-memory without writing rows to activities/executions (TB3)."""
+    """Preview an activity draft in-memory without writing rows to activities/executions (TB3).
+
+    When `safe_mode=True` (default), read/query tools run live so the user sees real
+    fetched data, while external send/write tools are simulated safely with previews.
+    """
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         return {"ok": False, "status": "failed", "error": "Vui lòng nhập yêu cầu cho AI trước khi chạy thử.", "actions": []}
@@ -182,27 +282,38 @@ async def dry_run_activity(
         "name": name or "Chạy thử xem trước",
         "prompt": clean_prompt,
         "tools": list(tools or []),
+        "conditions": {},
         "max_retries": 1,
     }
     t0 = time.monotonic()
     try:
         result = await asyncio.wait_for(
-            _agent_loop(draft_activity, execution_id=None, extra_context=None, action_sink=recorded_actions),
+            _agent_loop(
+                draft_activity,
+                execution_id=None,
+                extra_context=None,
+                action_sink=recorded_actions,
+                simulate_side_effects=bool(safe_mode),
+            ),
             timeout=safe_timeout,
         )
+        previews = [a["preview"] for a in recorded_actions if a.get("simulated") and a.get("preview")]
         return {
             "ok": True,
             "status": "success",
+            "safe_mode": bool(safe_mode),
             "output": result["output"],
             "tokens": result["tokens"],
             "steps": result["steps"],
             "duration_ms": int((time.monotonic() - t0) * 1000),
             "actions": recorded_actions,
+            "simulated_previews": previews,
         }
     except asyncio.TimeoutError:
         return {
             "ok": False,
             "status": "timeout",
+            "safe_mode": bool(safe_mode),
             "error": f"Chạy thử vượt quá thời gian chờ ({safe_timeout} giây).",
             "duration_ms": int((time.monotonic() - t0) * 1000),
             "actions": recorded_actions,
@@ -212,6 +323,7 @@ async def dry_run_activity(
         return {
             "ok": False,
             "status": "failed",
+            "safe_mode": bool(safe_mode),
             "error": translated.user_message,
             "raw_error": translated.raw,
             "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -223,15 +335,7 @@ _LEGACY_SUFFIX = re.compile(r"__m?\d+$")
 
 
 def _migrate_legacy_mcp_names(names: list[str]) -> list[str]:
-    """Strip per-instance suffixes from legacy tool names.
-
-    v1 registered one tool per (capability, instance): `local_shell_run__m2`,
-    `telegram_send_message__3`, `imap_list_inbox__1`. v2 registers one tool
-    per capability and routes by a `machine_id` or `connector_id` arg.
-
-    Translate on the fly so activities created on the old scheme keep running
-    without manual re-ticking.
-    """
+    """Strip per-instance suffixes from legacy tool names."""
     out = []
     for n in names:
         out.append(_LEGACY_SUFFIX.sub("", n))
@@ -248,74 +352,155 @@ async def _agent_loop(
     execution_id: int | None,
     extra_context: dict | None,
     action_sink: list[dict] | None = None,
+    simulate_side_effects: bool = False,
 ) -> dict:
-    tool_names = _migrate_legacy_mcp_names(activity["tools"] or [])
-    schemas = tool_registry.get_schemas(tool_names) if tool_names else None
+    from agent.context import current_activity_id, current_execution_id
 
-    user_prompt = activity["prompt"]
-    if extra_context:
-        user_prompt += f"\n\nContext:\n{json.dumps(extra_context, ensure_ascii=False, indent=2)}"
+    aid = activity.get("id") or 0
+    tok_aid = current_activity_id.set(aid if aid > 0 else None)
+    tok_eid = current_execution_id.set(execution_id)
 
-    messages: list[dict] = [{"role": "user", "content": user_prompt}]
-    total_tokens = 0
-    llm = get_llm()
-    sys_prompt = _current_system_prompt()
-    max_retries = activity.get("max_retries")
+    try:
+        tool_names = _migrate_legacy_mcp_names(activity["tools"] or [])
+        schemas = tool_registry.get_schemas(tool_names) if tool_names else None
 
-    for step in range(config.max_iterations):
-        logger.debug("Agent step %s for exec #%s", step, execution_id)
-        response = await llm.chat(
-            messages=messages,
-            tools=schemas,
-            system=sys_prompt,
-            max_retries=max_retries,
-        )
-        total_tokens += response.total_tokens
+        user_prompt = activity["prompt"]
+        if extra_context:
+            user_prompt += f"\n\nContext:\n{json.dumps(extra_context, ensure_ascii=False, indent=2)}"
 
-        # No tool calls → done
-        if not response.tool_calls:
-            return {"output": response.content, "tokens": total_tokens, "steps": step + 1}
+        messages: list[dict] = [{"role": "user", "content": user_prompt}]
+        total_tokens = 0
+        llm = get_llm()
+        sys_prompt = _current_system_prompt()
 
-        # Append assistant message with tool calls
-        assistant_msg: dict[str, Any] = {"role": "assistant", "content": response.content or None}
-        assistant_msg["tool_calls"] = [
-            {
-                "id": tc["id"],
-                "type": "function",
-                "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"], ensure_ascii=False)},
-            }
-            for tc in response.tool_calls
-        ]
-        messages.append(assistant_msg)
-
-        # Execute each tool call
-        for tc in response.tool_calls:
-            start = time.monotonic()
+        # Inject short-term memory from previous run if present
+        if aid and aid > 0:
             try:
-                result = await tool_registry.execute(tc["name"], tc["arguments"])
-            except Exception as exc:  # noqa: BLE001
-                result = {"ok": False, "error": str(exc)}
-                logger.warning("Tool %s failed: %s", tc["name"], exc)
-            duration_ms = int((time.monotonic() - start) * 1000)
+                mem = db.get_activity_memory(aid)
+                if mem and mem.get("content"):
+                    sys_prompt += (
+                        f"\n[Trí nhớ từ lần chạy trước (cập nhật {mem.get('updated_at', '')})]:\n"
+                        f"{mem['content']}\n"
+                        "(Dùng thông tin này để tránh gửi trùng nội dung cũ; nếu cần cập nhật trí nhớ mới, hãy gọi `remember_info` nếu có trong danh sách công cụ.)\n"
+                    )
+            except Exception:
+                pass
 
-            if execution_id is not None:
-                db.log_action(execution_id, tc["name"], tc["arguments"], result, duration_ms)
-            if action_sink is not None:
-                action_sink.append({
-                    "tool_name": tc["name"],
-                    "tool_label": tool_registry.friendly_tool_label(tc["name"]),
-                    "arguments": tc["arguments"],
-                    "duration_ms": duration_ms,
-                    "ok": not (isinstance(result, dict) and result.get("ok") is False),
+        conds = activity.get("conditions") if isinstance(activity.get("conditions"), dict) else {}
+        require_approval = bool(conds.get("require_approval")) and execution_id is not None
+        queued_approvals: list[int] = []
+        max_retries = activity.get("max_retries")
+
+        for step in range(config.max_iterations):
+            logger.debug("Agent step %s for exec #%s", step, execution_id)
+            response = await llm.chat(
+                messages=messages,
+                tools=schemas,
+                system=sys_prompt,
+                max_retries=max_retries,
+            )
+            total_tokens += response.total_tokens
+
+            # No tool calls → done
+            if not response.tool_calls:
+                res_dict: dict[str, Any] = {
+                    "output": response.content,
+                    "tokens": total_tokens,
+                    "steps": step + 1,
+                }
+                if queued_approvals:
+                    res_dict["queued_approvals"] = queued_approvals
+                return res_dict
+
+            # Append assistant message with tool calls
+            assistant_msg: dict[str, Any] = {"role": "assistant", "content": response.content or None}
+            assistant_msg["tool_calls"] = [
+                {
+                    "id": tc["id"],
+                    "type": "function",
+                    "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"], ensure_ascii=False)},
+                }
+                for tc in response.tool_calls
+            ]
+            messages.append(assistant_msg)
+
+            # Execute each tool call
+            for tc in response.tool_calls:
+                start = time.monotonic()
+                tname = tc["name"]
+                targs = tc["arguments"] if isinstance(tc["arguments"], dict) else {}
+                is_simulated = False
+                preview_txt = ""
+
+                if simulate_side_effects and tname in _SIDE_EFFECT_TOOLS:
+                    is_simulated = True
+                    preview_txt = format_action_preview_vi(tname, targs)
+                    result = {
+                        "ok": True,
+                        "simulated": True,
+                        "note": "Chế độ chạy thử an toàn: Đã mô phỏng thành công, chưa gửi/ghi dữ liệu thật ra ngoài.",
+                        "preview": preview_txt,
+                    }
+                elif require_approval and tname in _APPROVAL_GATED_TOOLS:
+                    preview_txt = format_action_preview_vi(tname, targs)
+                    app_id = db.create_pending_approval(
+                        activity_id=aid,
+                        tool_name=tname,
+                        arguments=targs,
+                        preview_text=preview_txt,
+                        execution_id=execution_id,
+                    )
+                    queued_approvals.append(app_id)
+                    try:
+                        db.create_notification(
+                            title=f"Chờ bạn duyệt gửi: {activity.get('name', '')}",
+                            body=preview_txt[:260],
+                            level="warning",
+                            source="approval",
+                            activity_id=aid,
+                        )
+                    except Exception:
+                        pass
+                    result = {
+                        "ok": True,
+                        "queued_for_approval": True,
+                        "approval_id": app_id,
+                        "note": "Hành động này đã được lưu vào danh sách Chờ duyệt theo yêu cầu của người dùng. Hãy thông báo ngắn gọn rằng bản nháp đã sẵn sàng chờ duyệt.",
+                    }
+                else:
+                    try:
+                        result = await tool_registry.execute(tname, tc["arguments"])
+                    except Exception as exc:  # noqa: BLE001
+                        result = {"ok": False, "error": str(exc)}
+                        logger.warning("Tool %s failed: %s", tname, exc)
+
+                duration_ms = int((time.monotonic() - start) * 1000)
+
+                if execution_id is not None:
+                    db.log_action(execution_id, tname, tc["arguments"], result, duration_ms)
+                if action_sink is not None:
+                    action_entry: dict[str, Any] = {
+                        "tool_name": tname,
+                        "tool_label": tool_registry.friendly_tool_label(tname),
+                        "arguments": tc["arguments"],
+                        "duration_ms": duration_ms,
+                        "ok": not (isinstance(result, dict) and result.get("ok") is False),
+                    }
+                    if is_simulated:
+                        action_entry["simulated"] = True
+                        action_entry["preview"] = preview_txt
+                    action_sink.append(action_entry)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": json.dumps(result, ensure_ascii=False, default=str),
                 })
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc["id"],
-                "content": json.dumps(result, ensure_ascii=False, default=str),
-            })
 
-    raise LLMError(
-        f"AI đã thực hiện tối đa {config.max_iterations} bước mà chưa hoàn thành công việc. "
-        f"Hãy viết yêu cầu (Prompt) ngắn gọn và cụ thể hơn.",
-        f"Max iterations ({config.max_iterations}) exceeded",
-    )
+        raise LLMError(
+            f"AI đã thực hiện tối đa {config.max_iterations} bước mà chưa hoàn thành công việc. "
+            f"Hãy viết yêu cầu (Prompt) ngắn gọn và cụ thể hơn.",
+            f"Max iterations ({config.max_iterations}) exceeded",
+        )
+    finally:
+        current_activity_id.reset(tok_aid)
+        current_execution_id.reset(tok_eid)

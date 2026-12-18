@@ -82,6 +82,12 @@ window.cronToVi = function cronToVi(expr) {
   if (/^\d+$/.test(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') {
     return 'mỗi giờ, phút :' + String(mi).padStart(2, '0');
   }
+  // Daily or Weekly at multiple hours (e.g. 0 8,20 * * *)
+  if (/^\d+$/.test(mi) && /^\d+(,\d+)+$/.test(hr) && dom === '*' && mon === '*') {
+    const times = hr.split(',').map(h => String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0')).join(', ');
+    if (dow === '*') return 'mỗi ngày lúc ' + times;
+    return dowLabel(dow) + ' lúc ' + times;
+  }
   // Daily at HH:MM
   if (/^\d+$/.test(mi) && /^\d+$/.test(hr) && dom === '*' && mon === '*' && dow === '*') {
     return 'mỗi ngày lúc ' + String(hr).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
@@ -114,31 +120,83 @@ document.addEventListener('htmx:afterSwap', (e) => hydrateCron(e.target));
 
 // -----------------------------------------------------------
 // HTMX global behavior - friendly Vietnamese toast on run
+// (Single source of truth so elements don't double-fire toasts)
 // -----------------------------------------------------------
 document.addEventListener('htmx:beforeRequest', (e) => {
+  const elt = e.detail?.elt;
+  if (elt && elt.hasAttribute('data-custom-toast')) return;
   const path = e.detail?.requestConfig?.path || '';
   if (path.endsWith('/run')) {
-    window.dispatchEvent(new CustomEvent('toast', { detail: 'Đang chạy tác vụ AI...' }));
+    window.dispatchEvent(new CustomEvent('toast', {
+      detail: { message: '⟳ Đang chạy tác vụ AI...', kind: 'info' }
+    }));
   }
 });
 
 document.addEventListener('htmx:afterRequest', (e) => {
+  const elt = e.detail?.elt;
+  if (elt && elt.hasAttribute('data-custom-toast')) return;
   const xhr = e.detail.xhr;
-  if (xhr.responseURL && xhr.responseURL.includes('/run')) {
+  if (xhr && xhr.responseURL && xhr.responseURL.includes('/run')) {
     try {
       const body = JSON.parse(xhr.responseText);
-      const msg = body.status === 'success' ? 'Đã chạy xong thành công!' :
-                  body.status === 'skipped' ? 'Đã bỏ qua: ' + (body.reason || 'đang tắt') :
-                  body.status === 'timeout' ? 'Quá thời gian chạy cho phép' :
-                  body.status === 'failed'  ? 'Lỗi: ' + (body.error || 'Xem chi tiết trong Nhật ký').slice(0, 75) :
-                  'Trạng thái: ' + body.status;
-      window.dispatchEvent(new CustomEvent('toast', { detail: msg }));
+      let detail;
+      if (body.status === 'success') {
+        detail = {
+          message: '✓ Đã chạy xong thành công!',
+          kind: 'success',
+          actionLabel: body.execution_id ? 'Xem kết quả →' : null,
+          actionHref: '/inbox'
+        };
+      } else if (body.status === 'pending_approval') {
+        detail = {
+          message: '✋ AI đã soạn xong bản nháp — đang chờ bạn duyệt gửi!',
+          kind: 'warn',
+          duration: 6000,
+          actionLabel: 'Mở duyệt →',
+          actionHref: '/inbox#approvals'
+        };
+      } else if (body.status === 'blocked') {
+        detail = {
+          message: '⚠ ' + (body.reason || 'Đã chạm hạn mức Token'),
+          kind: 'warn',
+          duration: 6500
+        };
+      } else if (body.status === 'skipped') {
+        detail = { message: 'Đã bỏ qua: ' + (body.reason || 'đang tắt'), kind: 'info' };
+      } else if (body.status === 'timeout') {
+        detail = { message: '⏱ Quá thời gian chạy cho phép', kind: 'error', duration: 6000 };
+      } else if (body.status === 'failed') {
+        detail = {
+          message: '✗ Lỗi: ' + (body.error || 'Xem chi tiết trong Nhật ký').slice(0, 95),
+          kind: 'error',
+          duration: 6500
+        };
+      } else {
+        detail = { message: 'Trạng thái: ' + body.status, kind: 'info' };
+      }
+      window.dispatchEvent(new CustomEvent('toast', { detail }));
+      if (window.htmx) window.htmx.trigger(document.body, 'run-finished');
     } catch { /* ignore */ }
   }
 });
 
 document.addEventListener('htmx:responseError', (e) => {
-  window.dispatchEvent(new CustomEvent('toast', { detail: 'Không thực hiện được (mã lỗi ' + e.detail.xhr.status + ')' }));
+  const xhr = e.detail?.xhr;
+  if (xhr && xhr.status === 429 && xhr.responseText) {
+    try {
+      const b = JSON.parse(xhr.responseText);
+      if (b && b.reason) {
+        window.dispatchEvent(new CustomEvent('toast', {
+          detail: { message: '⚠ ' + b.reason, kind: 'warn', duration: 6500 }
+        }));
+        return;
+      }
+    } catch {}
+  }
+  window.dispatchEvent(new CustomEvent('toast', {
+    detail: { message: 'Không thực hiện được (mã lỗi ' + (xhr ? xhr.status : '?') + ')', kind: 'error', duration: 5500 }
+  }));
 });
 
 // Register root service worker for PWA

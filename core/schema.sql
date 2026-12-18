@@ -103,3 +103,41 @@ CREATE TABLE IF NOT EXISTS machines (
 
 CREATE INDEX IF NOT EXISTS idx_machines_token ON machines(token);
 CREATE INDEX IF NOT EXISTS idx_machines_pair_code ON machines(pair_code);
+
+-- Per-activity short-term memory to avoid duplicate alerts/summaries across runs.
+CREATE TABLE IF NOT EXISTS activity_memory (
+    activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+    content     TEXT    NOT NULL DEFAULT '',
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Human-in-the-loop draft approvals before sending external messages/emails.
+CREATE TABLE IF NOT EXISTS pending_approvals (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id   INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    execution_id  INTEGER REFERENCES executions(id) ON DELETE SET NULL,
+    tool_name     TEXT    NOT NULL,
+    arguments     TEXT    NOT NULL DEFAULT '{}',
+    preview_text  TEXT    NOT NULL DEFAULT '',
+    status        TEXT    NOT NULL DEFAULT 'pending', -- pending | approved | rejected | failed
+    result        TEXT,
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    decided_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON pending_approvals(status, id DESC);
+
+-- In-app & browser notification center (bridges desktop_notify / alerts in Docker/Cloud).
+CREATE TABLE IF NOT EXISTS notifications (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT    NOT NULL,
+    body        TEXT    NOT NULL DEFAULT '',
+    level       TEXT    NOT NULL DEFAULT 'info',  -- info | success | warning | error
+    source      TEXT    NOT NULL DEFAULT 'agent', -- agent | alert | budget | approval
+    activity_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+    is_read     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, id DESC);
+

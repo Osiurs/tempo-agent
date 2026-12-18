@@ -1,18 +1,5 @@
-{# One-prompt mode UI — v0.7.0 with prompt coaching.
-
-Flow:
-1. User types a sentence. As they type, Layer 1 runs locally and shows a
-   one-line hint when something's missing.
-2. User hits "Tạo giúp tôi" → /api/activities/propose.
-3. If the proposal comes back with needs_clarification=true, Layer 2 shows
-   up to 2 question cards with chips. Clicking a chip appends to the text
-   and re-proposes.
-4. User can also click "✨ Viết lại cho AI dễ hiểu" at any time → Layer 3
-   opens a diff modal with original + enhanced + explanation.
-5. Textarea stays editable. "Phân tích lại" re-runs propose with the
-   current text (edit-and-reanalyze).
-6. Finally: "Tạo và bật" calls /api/activities/from-prompt.
-#}
+{# One-prompt mode UI — v0.8.0 with 3-layer prompt coaching, inline preview editing,
+   safe 1-click dry-run preview, and single-LLM save (no double LLM call!). #}
 <section x-data="onePrompt()" class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-br from-accent-50/60 to-transparent dark:from-accent-500/5 p-5 space-y-3">
   <div class="flex items-start gap-3">
     <div class="shrink-0 w-10 h-10 rounded-xl bg-accent-100 dark:bg-accent-500/15 flex items-center justify-center">
@@ -21,7 +8,7 @@ Flow:
     <div class="flex-1 min-w-0">
       <h2 class="font-semibold tracking-tight">Nói với Tempo bạn muốn làm gì tự động</h2>
       <p class="text-xs text-zinc-500 mt-0.5">
-        Gõ 1 câu — Tempo tự đoán tên việc, câu lệnh cho AI, lịch chạy và công cụ cần bật. Bạn chỉ cần xem lại rồi bấm Tạo.
+        Chỉ cần gõ 1 câu tự nhiên — Tempo tự thiết lập tên việc, lời dặn cho AI, lịch chạy (lặp lại hoặc nhắc 1 lần) và công cụ. Bạn xem lại rồi bấm Tạo là xong!
       </p>
     </div>
   </div>
@@ -32,7 +19,7 @@ Flow:
               @keydown.ctrl.enter.prevent="propose()" @keydown.meta.enter.prevent="propose()"
               :disabled="loading"
               rows="2"
-              placeholder="VD: Mỗi sáng 7h gửi tóm tắt tin tức VnExpress qua Telegram cho tôi"
+              placeholder="VD: Mỗi sáng 6h45 báo thời tiết Hà Nội và nhắc mang áo mưa trên màn hình"
               class="w-full px-4 py-3 pr-32 rounded-xl border border-zinc-200 dark:border-zinc-800
                      bg-white dark:bg-zinc-900 text-sm leading-relaxed
                      focus:outline-none focus:border-accent-500 dark:focus:border-accent-500 resize-none
@@ -63,7 +50,7 @@ Flow:
     <span class="text-zinc-400">Thử nhanh:</span>
     <template x-for="ex in examples" :key="ex">
       <button type="button" @click="text = ex; hintDismissed = false; $nextTick(() => propose())"
-              class="px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
+              class="px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
                      hover:border-accent-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors"
               x-text="ex"></button>
     </template>
@@ -79,7 +66,7 @@ Flow:
   </div>
 
   {# -- Layer 2: clarification questions (only when needs_clarification) --- #}
-  <template x-if="proposal && proposal.needs_clarification && proposal.clarification_questions && proposal.clarification_questions.length > 0">
+  <template x-if="proposal && proposal.needs_clarification && !clarificationDismissed && proposal.clarification_questions && proposal.clarification_questions.length > 0">
     <div class="rounded-xl border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5 p-3 space-y-2">
       <div class="flex items-start gap-2">
         <i class="ph-fill ph-question text-amber-600 dark:text-amber-400 mt-0.5"></i>
@@ -93,7 +80,7 @@ Flow:
         </div>
         <button type="button" @click="dismissClarification()"
                 class="shrink-0 text-xs text-amber-700/70 dark:text-amber-400/70 hover:text-amber-900 dark:hover:text-amber-200 underline">
-          Bỏ qua, cứ tạo thử
+          Bỏ qua, xem bản nháp
         </button>
       </div>
 
@@ -112,8 +99,8 @@ Flow:
     </div>
   </template>
 
-  {# -- Preview card ------------------------------------------------------- #}
-  <div x-show="proposal && !proposal.needs_clarification || (proposal && clarificationDismissed)" x-cloak x-transition
+  {# -- Preview card (Inline editable + Safe Dry-Run + 1-shot Save!) ------- #}
+  <div x-show="proposal && (!proposal.needs_clarification || clarificationDismissed)" x-cloak x-transition
        class="rounded-xl border bg-white dark:bg-zinc-900 p-4 space-y-3"
        :class="confidenceBorder">
     <div class="flex items-start justify-between gap-3">
@@ -121,7 +108,11 @@ Flow:
         <div class="text-[10px] font-mono uppercase tracking-wider mb-1"
              :class="confidenceLabel.color"
              x-text="confidenceLabel.text"></div>
-        <div class="font-semibold tracking-tight text-base" x-text="proposal && proposal.name"></div>
+        <template x-if="proposal">
+          <input type="text" x-model="proposal.name"
+                 class="w-full font-semibold tracking-tight text-base bg-transparent border-b border-transparent hover:border-zinc-300 dark:hover:border-zinc-700 focus:border-accent-500 focus:outline-none py-0.5"
+                 title="Bấm để sửa trực tiếp tên công việc">
+        </template>
         <div x-show="proposal && proposal.description" x-cloak
              class="text-xs text-zinc-500 mt-0.5" x-text="proposal && proposal.description"></div>
       </div>
@@ -141,10 +132,12 @@ Flow:
     </div>
 
     <div class="grid gap-3 md:grid-cols-[auto_1fr] text-xs items-start">
-      <div class="text-zinc-500 md:text-right">Yêu cầu cho AI khi chạy</div>
-      <pre class="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5
-                  text-xs font-mono whitespace-pre-wrap max-h-40 overflow-auto"
-           x-text="proposal && proposal.prompt"></pre>
+      <div class="text-zinc-500 md:text-right pt-2">Lời dặn cho AI</div>
+      <template x-if="proposal">
+        <textarea x-model="proposal.prompt" rows="3"
+                  class="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-2.5
+                         text-sm font-sans leading-relaxed focus:outline-none focus:border-accent-500"></textarea>
+      </template>
 
       <div class="text-zinc-500 md:text-right">Lịch chạy</div>
       <div>
@@ -162,16 +155,16 @@ Flow:
         </template>
       </div>
 
-      <div class="text-zinc-500 md:text-right">Công cụ AI sẽ dùng</div>
+      <div class="text-zinc-500 md:text-right">Khả năng sử dụng</div>
       <div class="flex flex-wrap gap-1.5">
         <template x-for="(label, i) in (proposal && proposal.tool_labels) || []" :key="i">
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs">
-            <i class="ph ph-wrench text-accent-600 text-[10px]"></i>
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs">
+            <i class="ph ph-check-circle text-accent-600 text-[11px]"></i>
             <span class="font-medium" x-text="label"></span>
           </span>
         </template>
         <template x-if="proposal && (!proposal.tool_labels || proposal.tool_labels.length === 0)">
-          <span class="text-zinc-400 text-xs italic">(không cần tool đặc biệt)</span>
+          <span class="text-zinc-400 text-xs italic">(AI trả lời trực tiếp, không cần bật thêm công cụ)</span>
         </template>
       </div>
     </div>
@@ -187,6 +180,30 @@ Flow:
       </div>
     </template>
 
+    <!-- Safe Dry-Run preview box right inside One-Prompt -->
+    <template x-if="previewRunning || previewResult">
+      <div class="rounded-xl border p-3 text-xs space-y-2"
+           :class="previewRunning ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950' : (previewResult.ok ? 'border-accent-500/40 bg-accent-50/40 dark:bg-accent-500/5' : 'border-rose-300 bg-rose-50/60 dark:bg-rose-500/10')">
+        <div class="font-semibold flex items-center gap-1.5">
+          <i x-show="previewRunning" class="ph ph-circle-notch animate-spin text-amber-500"></i>
+          <i x-show="!previewRunning && previewResult && previewResult.ok" class="ph-fill ph-check-circle text-accent-600"></i>
+          <i x-show="!previewRunning && previewResult && !previewResult.ok" class="ph-fill ph-warning-circle text-rose-500"></i>
+          <span x-text="previewRunning ? 'Đang chạy thử an toàn (chỉ xem trước, chưa gửi tin thật)...' : (previewResult.ok ? 'Kết quả chạy thử:' : ('Lỗi chạy thử: ' + (previewResult.error || '')))"></span>
+        </div>
+        <template x-if="!previewRunning && previewResult && previewResult.simulated_previews && previewResult.simulated_previews.length">
+          <div class="space-y-1.5">
+            <template x-for="(pv, idx) in previewResult.simulated_previews" :key="idx">
+              <div class="rounded-lg border border-amber-500/30 bg-white dark:bg-zinc-900 p-2.5 whitespace-pre-wrap text-zinc-800 dark:text-zinc-200" x-text="'[Mô phỏng gửi đi]\n' + pv"></div>
+            </template>
+          </div>
+        </template>
+        <template x-if="!previewRunning && previewResult && previewResult.ok && previewResult.output">
+          <div class="rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-2.5 whitespace-pre-wrap text-sm leading-relaxed max-h-40 overflow-y-auto"
+               x-text="previewResult.output"></div>
+        </template>
+      </div>
+    </template>
+
     <div class="flex flex-wrap items-center gap-2 pt-1">
       <button type="button" @click="createNow(true)"
               :disabled="creating"
@@ -195,23 +212,30 @@ Flow:
                      disabled:opacity-60 disabled:cursor-wait transition-colors">
         <i class="ph-bold ph-check" x-show="!creating" x-cloak></i>
         <i class="ph ph-circle-notch animate-spin" x-show="creating" x-cloak></i>
-        <span x-text="creating ? 'Đang tạo...' : 'Tạo và bật ngay'"></span>
+        <span x-text="creating ? 'Đang lưu...' : 'Tạo và bật ngay'"></span>
+      </button>
+      <button type="button" @click="runPreview()"
+              :disabled="previewRunning"
+              class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-lg
+                     border border-accent-600/40 text-accent-700 dark:text-accent-400 text-sm font-medium
+                     hover:bg-accent-50 dark:hover:bg-accent-500/10 transition-colors disabled:opacity-60">
+        <i class="ph-bold ph-play"></i> Chạy thử 1 lần
       </button>
       <button type="button" @click="createNow(false)"
               :disabled="creating"
               class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-lg
                      border border-zinc-200 dark:border-zinc-800 text-sm font-medium
                      hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-60">
-        <i class="ph ph-pause"></i> Tạo nhưng chưa bật
+        <i class="ph ph-pause"></i> Lưu nhưng tạm tắt
       </button>
       <button type="button" @click="editInForm()"
               class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-lg
                      border border-zinc-200 dark:border-zinc-800 text-sm font-medium
                      hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
-        <i class="ph ph-pencil-simple"></i> Chỉnh lại thủ công
+        <i class="ph ph-sliders-horizontal"></i> Tuỳ chỉnh thêm
       </button>
       <span class="text-[11px] text-zinc-400 ml-auto" x-show="proposal && proposal.source === 'heuristic'" x-cloak>
-        ⚠ Tạo không có AI (vì API Key chưa sẵn sàng) — kiểm tra kỹ trước khi bật
+        ⚠ Tạo nhanh chưa dùng AI (vì chưa nhập API Key)
       </span>
     </div>
   </div>
@@ -219,7 +243,8 @@ Flow:
   {# -- Layer 3: enhance-prompt diff modal --------------------------------- #}
   <div x-show="enhanceResult" x-cloak x-transition.opacity
        @keydown.escape.window="enhanceResult = null"
-       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+       style="display:none">
     <div class="w-full max-w-2xl rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl p-5 space-y-4"
          @click.outside="enhanceResult = null">
       <div class="flex items-start gap-3">
@@ -269,15 +294,17 @@ Flow:
       loading: false,
       creating: false,
       proposal: null,
+      previewRunning: false,
+      previewResult: null,
       hint: null,
       hintDismissed: false,
       clarificationDismissed: false,
       enhancing: false,
       enhanceResult: null,
       examples: [
-        'Mỗi sáng 7h gửi tóm tắt tin VnExpress qua Telegram',
-        'Mỗi giờ ghi vào nhật ký nhiệt độ hiện tại từ wttr.in',
-        'Mỗi Chủ nhật 20h tạo file review-tuan.md'
+        'Mỗi sáng 6h45 báo thời tiết Hà Nội và nhắc mang áo mưa trên màn hình',
+        'Mỗi sáng 7h30 tóm tắt 5 tin mới VnExpress lưu vào ghi chú',
+        'Sau 30 phút nữa hiện thông báo nhắc tôi đứng dậy uống nước'
       ],
       get confidenceBorder() {
         if (!this.proposal) return 'border-zinc-200 dark:border-zinc-800';
@@ -288,21 +315,20 @@ Flow:
       get confidenceLabel() {
         if (!this.proposal) return {text: '', color: ''};
         if (this.proposal.confidence === 'high') return {
-          text: '✨ TEMPO HIỂU RÕ YÊU CẦU',
+          text: '✨ TEMPO HIỂU RÕ YÊU CẦU (BẠN CÓ THỂ BẤM SỬA TRỰC TIẾP)',
           color: 'text-accent-700 dark:text-accent-400'
         };
         if (this.proposal.confidence === 'medium') return {
-          text: '⚠ TEMPO ĐOÁN — HÃY XEM LẠI',
+          text: '⚠ TEMPO ĐỀ XUẤT — HÃY XEM LẠI TRƯỚC KHI BẬT',
           color: 'text-amber-700 dark:text-amber-400'
         };
         return {
-          text: '⚠ ĐOÁN THEO QUY TẮC (KHÔNG DÙNG AI)',
+          text: '⚠ ĐỀ XUẤT NHANH THEO QUY TẮC (KHÔNG TỐN LƯỢT AI)',
           color: 'text-zinc-500 dark:text-zinc-400'
         };
       },
       async refreshHint() {
         const text = this.text.trim();
-        // Reset dismiss when text meaningfully changes, so a new mistake re-prompts.
         this.hintDismissed = false;
         if (text.length < 6) { this.hint = null; return; }
         try {
@@ -319,14 +345,13 @@ Flow:
       },
       resetProposal() {
         this.proposal = null;
+        this.previewResult = null;
         this.clarificationDismissed = false;
       },
       dismissClarification() {
         this.clarificationDismissed = true;
       },
       async applyClarificationChip(chip) {
-        // Append the chip to the current text and re-propose. Separator is a
-        // comma so the sentence still reads as prose to the LLM.
         const current = this.text.trim();
         const sep = /[,.;]\s*$/.test(current) ? ' ' : (current ? ', ' : '');
         this.text = current + sep + chip;
@@ -338,6 +363,7 @@ Flow:
         if (!text || this.loading) return;
         this.loading = true;
         this.proposal = null;
+        this.previewResult = null;
         this.clarificationDismissed = false;
         try {
           const r = await fetch('/api/activities/propose', {
@@ -348,15 +374,37 @@ Flow:
           const body = await r.json();
           if (!r.ok || !body.ok) {
             window.dispatchEvent(new CustomEvent('toast', {
-              detail: '✗ ' + (body.error || 'Không phân tích được yêu cầu')
+              detail: { message: '✗ ' + (body.error || 'Không phân tích được yêu cầu'), kind: 'error' }
             }));
             return;
           }
           this.proposal = body;
         } catch (e) {
-          window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Không kết nối được máy chủ'}));
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✗ Không kết nối được máy chủ', kind: 'error'}}));
         } finally {
           this.loading = false;
+        }
+      },
+      async runPreview() {
+        if (!this.proposal || this.previewRunning) return;
+        this.previewRunning = true;
+        this.previewResult = null;
+        try {
+          const r = await fetch('/api/activities/dry-run', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              name: this.proposal.name || 'Xem trước',
+              prompt: this.proposal.prompt || this.text,
+              tools: this.proposal.tools || [],
+              safe_mode: true
+            })
+          });
+          this.previewResult = await r.json();
+        } catch (e) {
+          this.previewResult = { ok: false, error: 'Không kết nối được máy chủ' };
+        } finally {
+          this.previewRunning = false;
         }
       },
       async askEnhance() {
@@ -372,13 +420,13 @@ Flow:
           const body = await r.json();
           if (!r.ok || !body.ok) {
             window.dispatchEvent(new CustomEvent('toast', {
-              detail: '✗ ' + (body.error || 'Không viết lại được')
+              detail: { message: '✗ ' + (body.error || 'Không viết lại được'), kind: 'error' }
             }));
             return;
           }
           this.enhanceResult = body;
         } catch (e) {
-          window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Không kết nối được máy chủ'}));
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✗ Không kết nối được máy chủ', kind: 'error'}}));
         } finally {
           this.enhancing = false;
         }
@@ -395,24 +443,36 @@ Flow:
         if (!this.proposal || this.creating) return;
         this.creating = true;
         try {
+          // Pass the exact reviewed/inline-edited proposal so backend saves in 1 shot with 0 extra LLM call!
           const r = await fetch('/api/activities/from-prompt', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({text: this.text.trim(), enabled})
+            body: JSON.stringify({
+              text: this.text.trim(),
+              enabled: enabled,
+              proposal: {
+                name: this.proposal.name,
+                description: this.proposal.description,
+                prompt: this.proposal.prompt,
+                trigger_type: this.proposal.trigger_type,
+                trigger_config: this.proposal.trigger_config || {},
+                tools: this.proposal.tools || []
+              }
+            })
           });
           const body = await r.json();
           if (!r.ok) {
             window.dispatchEvent(new CustomEvent('toast', {
-              detail: '✗ ' + (body.detail || body.error || 'Tạo thất bại')
+              detail: { message: '✗ ' + (body.detail || body.error || 'Tạo thất bại'), kind: 'error' }
             }));
             return;
           }
           window.dispatchEvent(new CustomEvent('toast', {
-            detail: '✓ Đã tạo: ' + body.name
+            detail: { message: '✓ Đã tạo công việc: ' + body.name, kind: 'success' }
           }));
-          setTimeout(() => { location.href = '/activities/' + body.id; }, 500);
+          setTimeout(() => { location.href = '/activities/' + body.id; }, 450);
         } catch (e) {
-          window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Không kết nối được máy chủ'}));
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✗ Không kết nối được máy chủ', kind: 'error'}}));
         } finally {
           this.creating = false;
         }
@@ -425,8 +485,8 @@ Flow:
           description: this.proposal.description,
           prompt: this.proposal.prompt,
           trigger_type: this.proposal.trigger_type,
-          trigger_config: this.proposal.trigger_config,
-          tools: this.proposal.tools,
+          trigger_config: this.proposal.trigger_config || {},
+          tools: this.proposal.tools || [],
           enabled: true
         };
         window.dispatchEvent(new CustomEvent('open-activity-form', {detail: seed}));

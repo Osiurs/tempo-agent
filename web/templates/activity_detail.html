@@ -30,6 +30,10 @@
           <span class="text-zinc-300 dark:text-zinc-700">/</span>
           <span>{{ schedule_vi }}</span>
         {% endif %}
+        {% if a.require_approval %}
+          <span class="text-zinc-300 dark:text-zinc-700">/</span>
+          <span class="text-amber-600 dark:text-amber-400 font-medium">✋ Duyệt trước khi gửi</span>
+        {% endif %}
       </div>
       <h1 class="text-2xl md:text-3xl font-semibold tracking-tight break-words">{{ a.name }}</h1>
       {% if a.description %}
@@ -39,24 +43,6 @@
     <div class="flex flex-wrap gap-2">
       <button hx-post="/activities/{{ a.id }}/run" hx-swap="none"
               hx-disabled-elt="this"
-              hx-on::before-request="window.dispatchEvent(new CustomEvent('toast', {detail: '⟳ Đang chạy việc...'}))"
-              hx-on::after-request="
-                const ok = event.detail.successful && event.detail.xhr && event.detail.xhr.status === 200;
-                try {
-                  const body = ok ? JSON.parse(event.detail.xhr.responseText) : null;
-                  if (body && (body.status === 'success' || body.status === 'skipped')) {
-                    window.dispatchEvent(new CustomEvent('toast', {detail: '✓ Chạy xong'}));
-                  } else if (body && body.status === 'failed') {
-                    window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Lỗi: ' + (body.error || 'xem bên dưới')}));
-                  } else if (body && body.status === 'timeout') {
-                    window.dispatchEvent(new CustomEvent('toast', {detail: '⏱ Quá giờ'}));
-                  } else {
-                    window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Không chạy được'}));
-                  }
-                } catch (e) {
-                  window.dispatchEvent(new CustomEvent('toast', {detail: ok ? '✓ Chạy xong' : '✗ Lỗi khi chạy'}));
-                }
-                htmx.trigger(document.body, 'run-finished');"
               class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors
                      disabled:opacity-60 disabled:cursor-wait">
         <i class="ph-bold ph-play [.htmx-request_&]:hidden"></i>
@@ -68,58 +54,82 @@
               class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-white dark:hover:bg-zinc-900 text-sm font-medium transition-colors">
         <i class="ph ph-pencil-simple"></i> Sửa
       </button>
+      <button type="button"
+              @click="fetch('/api/activities/{{ a.id }}/duplicate', {method:'POST'}).then(r=>r.json()).then(d=>{ if(d && d.id){ window.dispatchEvent(new CustomEvent('toast',{detail:{message:'✓ Đã tạo bản sao!',kind:'success'}})); setTimeout(()=>location.href='/activities/'+d.id, 400); } })"
+              class="press inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-white dark:hover:bg-zinc-900 text-sm font-medium transition-colors">
+        <i class="ph ph-copy"></i> Nhân bản
+      </button>
       <button hx-delete="/activities/{{ a.id }}"
               hx-confirm="Xoá công việc '{{ a.name }}'?"
               hx-on::after-request="if(event.detail.successful) location.href='/activities'"
-              class="press inline-flex items-center gap-2 h-10 px-4 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-sm font-medium transition-colors">
+              class="press inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-sm font-medium transition-colors">
         <i class="ph ph-trash"></i>
       </button>
     </div>
   </header>
 
-  <!-- Stats + Executions live panel (polls every 3s while any run is 'running') -->
+  <!-- Stats + Executions live panel -->
   {% include 'partials/activity_live.html' %}
 
   <div class="grid gap-5 lg:grid-cols-2">
-    <!-- Config -->
     <div class="lg:col-span-2 space-y-5">
-      <!-- Prompt -->
+      <!-- Prompt (friendly sans-serif assistant instruction box) -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="font-semibold">Yêu cầu cho AI</h2>
-          <span class="font-mono text-xs text-zinc-500">{{ a.prompt|length }} ký tự</span>
+          <h2 class="font-semibold">Lời dặn cho trợ lý AI</h2>
+          <button @click='$dispatch("open-activity-form", {{ a | tojson }})'
+                  class="text-xs text-accent-700 dark:text-accent-400 hover:underline font-medium">Chỉnh sửa</button>
         </div>
-        <pre class="whitespace-pre-wrap text-sm leading-relaxed font-mono bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 max-h-96 overflow-auto">{{ a.prompt }}</pre>
+        <div class="whitespace-pre-wrap text-sm leading-relaxed bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 max-h-96 overflow-auto">{{ a.prompt }}</div>
       </section>
+
+      <!-- Short-term Memory Panel (if any memory saved or memory tool enabled) -->
+      {% if (memory and memory.content) or ('remember_info' in (a.tools or [])) %}
+      <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5"
+               x-data="{ hasMem: {{ 'true' if (memory and memory.content) else 'false' }} }">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <i class="ph-fill ph-brain text-accent-600"></i>
+            <h2 class="font-semibold">Trí nhớ ngắn hạn giữa các lần chạy</h2>
+          </div>
+          <button x-show="hasMem" type="button"
+                  @click="fetch('/api/activities/{{ a.id }}/memory', {method:'DELETE'}).then(r=>{ if(r.ok){ hasMem=false; window.dispatchEvent(new CustomEvent('toast',{detail:'Đã xoá trí nhớ của công việc này'})); } })"
+                  class="text-xs text-rose-600 dark:text-rose-400 hover:underline">
+            Xoá trí nhớ để làm mới
+          </button>
+        </div>
+        <template x-if="hasMem">
+          <div class="space-y-1.5">
+            <div class="text-xs text-zinc-500">Cập nhật lần cuối: {{ (memory.updated_at if memory else '') | localtime }}</div>
+            <div class="whitespace-pre-wrap text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3 max-h-48 overflow-auto">{{ memory.content if memory else '' }}</div>
+          </div>
+        </template>
+        <template x-if="!hasMem">
+          <p class="text-xs text-zinc-500">Chưa có dữ liệu ghi nhớ nào. Sau lần chạy đầu tiên, AI sẽ tự ghi nhớ thông tin tại đây để không báo trùng lặp ở các lần sau.</p>
+        </template>
+      </section>
+      {% endif %}
 
       <!-- Trigger -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
-        <h2 class="font-semibold mb-3">Thời điểm chạy & Nối chuỗi</h2>
+        <h2 class="font-semibold mb-3">Thời điểm chạy & Chế độ an toàn</h2>
         <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 text-sm">
           <dt class="text-zinc-500">Kiểu kích hoạt</dt>
           <dd>
-            {% if a.trigger_type == 'schedule' %}Tự động theo lịch
+            {% if a.trigger_type == 'schedule' %}Tự động hẹn giờ
             {% elif a.trigger_type == 'event' %}Theo sự kiện
             {% else %}Khi bấm nút{% endif %}
           </dd>
-          {% if cron %}
-            <dt class="text-zinc-500">Mã lịch (Cron)</dt>
-            <dd class="font-mono text-xs break-all">{{ cron }}</dd>
+          {% if schedule_vi %}
             <dt class="text-zinc-500">Lịch dễ hiểu</dt>
             <dd class="text-accent-700 dark:text-accent-400 font-medium">{{ schedule_vi }}</dd>
-          {% elif a.trigger_config and a.trigger_config.type == 'interval' %}
-            <dt class="text-zinc-500">Chu kỳ</dt>
-            <dd>
-              {% set cfg = a.trigger_config %}
-              {% set unit = cfg.seconds and 'giây' or (cfg.minutes and 'phút' or (cfg.hours and 'giờ' or '?')) %}
-              {% set val = cfg.seconds or cfg.minutes or cfg.hours %}
-              mỗi {{ val }} {{ unit }}
-            </dd>
           {% endif %}
           {% if next_run %}
             <dt class="text-zinc-500">Lần chạy kế</dt>
             <dd class="font-mono">{{ next_run }}</dd>
           {% endif %}
+          <dt class="text-zinc-500">Duyệt trước khi gửi</dt>
+          <dd>{{ 'Đang bật (tạo bản nháp trong Hộp thư)' if a.require_approval else 'Tắt (gửi tự động ngay khi chạy)' }}</dd>
           {% if a.chain_target_name %}
             <dt class="text-zinc-500">Khi hoàn thành</dt>
             <dd>
@@ -133,24 +143,22 @@
 
       <!-- Tools -->
       <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5">
-        <h2 class="font-semibold mb-3">Công cụ AI được phép dùng</h2>
+        <h2 class="font-semibold mb-3">Khả năng AI được phép dùng</h2>
         {% if a.tools %}
           <div class="flex flex-wrap gap-1.5">
             {% for tool in a.tools %}
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs"
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs"
                     title="Mã công cụ: {{ tool }}">
-                <i class="ph ph-wrench text-accent-600 text-[11px]"></i>
+                <i class="ph ph-check-circle text-accent-600 text-xs"></i>
                 <span class="font-medium">{{ tool | tool_label }}</span>
-                <span class="font-mono text-[10.5px] text-zinc-400">({{ tool }})</span>
               </span>
             {% endfor %}
           </div>
         {% else %}
-          <p class="text-sm text-zinc-500">Chưa bật công cụ nào. AI sẽ chỉ trả lời nội dung văn bản mà không thao tác với file hay ứng dụng ngoài.</p>
+          <p class="text-sm text-zinc-500">Chưa bật công cụ ngoài nào. AI sẽ trả lời nội dung văn bản trực tiếp vào Hộp thư kết quả.</p>
         {% endif %}
       </section>
     </div>
-
   </div>
 </div>
 

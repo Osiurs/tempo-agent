@@ -118,12 +118,42 @@ def _build_trigger(config_: dict[str, Any]):
     return None
 
 
+def get_vacation_state() -> dict:
+    """Return {'paused': bool, 'until': str|None} for global Vacation / Pause-All mode."""
+    from datetime import datetime
+    s = db.get_settings("PAUSE_ALL_")
+    active = s.get("PAUSE_ALL_ACTIVE", "0") == "1"
+    until = (s.get("PAUSE_ALL_UNTIL") or "").strip() or None
+    if active and until:
+        try:
+            tz = _resolve_tz()
+            dt_until = datetime.fromisoformat(until)
+            if dt_until.tzinfo is None:
+                dt_until = dt_until.replace(tzinfo=tz)
+            if datetime.now(tz) >= dt_until:
+                db.set_settings({"PAUSE_ALL_ACTIVE": "0", "PAUSE_ALL_UNTIL": ""})
+                return {"paused": False, "until": None}
+        except Exception:
+            pass
+    return {"paused": active, "until": until if active else None}
+
+
 async def _dispatch(activity_id: int) -> None:
-    """Called by scheduler. Skip if outside the parent profile's window."""
+    """Called by scheduler. Skip if vacation-paused or outside the parent profile's window."""
+    vac = get_vacation_state()
+    if vac["paused"]:
+        logger.info("Skip activity #%s: global vacation/pause-all mode active", activity_id)
+        return
     if not is_activity_active_now(activity_id):
         logger.info("Skip activity #%s: outside profile window", activity_id)
         return
+    act = db.get_activity(activity_id)
+    is_one_time = bool(act and (act.get("trigger_config") or {}).get("type") == "date")
     await run_activity(activity_id)
+    if is_one_time:
+        # One-time reminder finished — mark disabled cleanly so it doesn't stay 'active' with 0 future runs
+        db.update_activity(activity_id, enabled=False)
+        notify_scheduler_reload()
 
 
 class AgentScheduler:

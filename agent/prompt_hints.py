@@ -48,10 +48,10 @@ _TIME_RE = re.compile("|".join(_TIME_PATTERNS), re.IGNORECASE)
 
 _ACTION_VERBS = [
     # Vietnamese
-    "gửi", "ghi", "tạo", "đọc", "tóm", "tóm tắt", "kiểm", "check", "nhắc",
+    "gửi", "ghi", "tạo", "đọc", "tóm", "tóm tắt", "kiểm", "kiểm tra", "check", "nhắc",
     "cập nhật", "xoá", "xóa", "backup", "sao lưu", "thông báo", "lưu",
     "tổng hợp", "phân tích", "log", "lấy", "tải", "theo dõi", "giám sát",
-    "báo cáo", "dọn", "quét", "tìm",
+    "báo", "báo cáo", "dự báo", "xem", "tra cứu", "dọn", "quét", "tìm",
     # English
     "send", "log", "create", "fetch", "download", "backup", "notify",
     "remind", "summarize", "summarise", "scrape", "track", "monitor",
@@ -64,7 +64,7 @@ _ACTION_RE = re.compile(
 
 _DESTINATION_KEYWORDS = [
     # Where the result goes (not where it comes from)
-    "telegram", "discord", "slack", "email", "gmail", "thư",
+    "telegram", "discord", "slack", "email", "gmail", "thư", "hộp thư", "notion",
     "file", "log", "notes", "note", "md", "markdown",
     "desktop", "màn hình", "màn hình chính",
     "notification", "thông báo",

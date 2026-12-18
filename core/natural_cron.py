@@ -246,7 +246,39 @@ def parse_natural_cron(text: str) -> dict:
                 "trigger_config": {"type": "cron", "minute": p[0], "hour": p[1], "day": p[2], "month": p[3], "day_of_week": p[4]},
             }
 
-    # 4. Daily or Weekly at specific time
+    # 4. Multiple hours in a day: "8h sáng và 20h tối mỗi ngày", "7h, 12h, 19h hàng ngày"
+    multi_matches = list(
+        re.finditer(
+            r"\b(\d{1,2})\s*(?:h|gio|:)\s*(\d{1,2})?\s*(sang|trua|chieu|toi|dem|am|pm)?\b",
+            plain,
+        )
+    )
+    if len(multi_matches) >= 2 and ("va" in plain or "," in raw or "lan" in plain or "hang ngay" in plain or "moi ngay" in plain):
+        hours: list[int] = []
+        mins: list[int] = []
+        for mm in multi_matches:
+            hh = int(mm.group(1))
+            mn = int(mm.group(2)) if mm.group(2) is not None else 0
+            mer = mm.group(3) or ""
+            if mer in ("chieu", "toi", "pm") and 1 <= hh <= 11:
+                hh += 12
+            elif mer in ("sang", "am") and hh == 12:
+                hh = 0
+            if 0 <= hh <= 23 and 0 <= mn <= 59 and hh not in hours:
+                hours.append(hh)
+                mins.append(mn)
+        if len(hours) >= 2 and len(set(mins)) == 1:
+            dow_field = _extract_days_of_week(plain) or "*"
+            hr_field = ",".join(str(h) for h in sorted(hours))
+            cron = f"{mins[0]} {hr_field} * * {dow_field}"
+            p = cron.split()
+            return {
+                "ok": True,
+                "cron": cron,
+                "trigger_config": {"type": "cron", "minute": p[0], "hour": p[1], "day": p[2], "month": p[3], "day_of_week": p[4]},
+            }
+
+    # 5. Daily or Weekly at specific time
     hm = _extract_time_of_day(plain)
     dow = _extract_days_of_week(plain)
     if hm is not None or dow is not None:
@@ -260,7 +292,141 @@ def parse_natural_cron(text: str) -> dict:
             "trigger_config": {"type": "cron", "minute": p[0], "hour": p[1], "day": p[2], "month": p[3], "day_of_week": p[4]},
         }
 
+    # 6. Bare "mỗi ngày" / "hàng ngày" / "mỗi tuần" without explicit clock hour -> sensible morning default
+    if any(k in plain for k in ("moi ngay", "hang ngay", "every day", "daily")):
+        cron = "0 8 * * *"
+        p = cron.split()
+        return {
+            "ok": True,
+            "cron": cron,
+            "trigger_config": {"type": "cron", "minute": p[0], "hour": p[1], "day": p[2], "month": p[3], "day_of_week": p[4]},
+        }
+    if any(k in plain for k in ("moi tuan", "hang tuan", "every week", "weekly")):
+        cron = "0 9 * * 1"
+        p = cron.split()
+        return {
+            "ok": True,
+            "cron": cron,
+            "trigger_config": {"type": "cron", "minute": p[0], "hour": p[1], "day": p[2], "month": p[3], "day_of_week": p[4]},
+        }
+
     return {
         "ok": False,
-        "error": "Chưa nhận diện được lịch. Bạn thử viết rõ giờ hoặc chu kỳ nhé — ví dụ: '7h30 sáng thứ 2 đến thứ 6', 'mỗi 30 phút', '20h tối chủ nhật'.",
+        "error": "Chưa nhận diện được lịch. Bạn thử viết rõ giờ hoặc chu kỳ nhé — ví dụ: '7h30 sáng thứ 2 đến thứ 6', 'mỗi 30 phút', 'chiều nay 16h', 'sau 20 phút nữa'.",
     }
+
+
+def parse_natural_schedule(text: str, now=None) -> dict:
+    """Parse either a one-time Vietnamese reminder ('sau 30 phút nữa', 'chiều mai 15h')
+    into a DateTrigger OR a recurring schedule into a CronTrigger.
+    """
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from core.config import config
+
+    raw = (text or "").strip()
+    if not raw:
+        return parse_natural_cron(raw)
+
+    if now is None:
+        try:
+            tz = ZoneInfo(config.timezone)
+        except Exception:
+            from datetime import timezone as _tz
+            tz = _tz.utc
+        now = datetime.now(tz)
+
+    plain = _strip_accents(raw.lower())
+    plain = re.sub(r"[,;]+", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+
+    is_recurring = any(
+        w in plain
+        for w in ("moi ", "hang ", "cu ", "every ", "daily", "weekly", "hourly", "den thu", "t2,", "thu 2,")
+    )
+
+    if not is_recurring:
+        # A. Relative offset: "sau 20 phut nua", "30 phut nua", "sau 2 tieng", "1 gio nua"
+        m_rel_min = re.search(
+            r"\b(?:sau\s+)?(\d{1,4})\s*(?:phut|p|min|mins|minutes)(?:\s+nua|\s+toi)?\b",
+            plain,
+        )
+        if m_rel_min and ("sau " in plain or "nua" in plain or "trong " in plain):
+            mins = int(m_rel_min.group(1))
+            if 1 <= mins <= 10080:
+                target = (now + timedelta(minutes=mins)).replace(microsecond=0)
+                iso = target.strftime("%Y-%m-%dT%H:%M:%S")
+                human = f"1 lần lúc {target.strftime('%H:%M · %d/%m/%Y')} (sau {mins} phút)"
+                return {
+                    "ok": True,
+                    "kind": "date",
+                    "run_date": iso,
+                    "human_vi": human,
+                    "trigger_config": {"type": "date", "run_date": iso},
+                }
+
+        m_rel_hr = re.search(
+            r"\b(?:sau\s+)?(\d{1,3})\s*(?:gio|tieng|h|hours?)(?:\s+nua|\s+toi)?\b",
+            plain,
+        )
+        if m_rel_hr and ("sau " in plain or "nua" in plain):
+            hrs = int(m_rel_hr.group(1))
+            if 1 <= hrs <= 720:
+                target = (now + timedelta(hours=hrs)).replace(microsecond=0)
+                iso = target.strftime("%Y-%m-%dT%H:%M:%S")
+                human = f"1 lần lúc {target.strftime('%H:%M · %d/%m/%Y')} (sau {hrs} giờ)"
+                return {
+                    "ok": True,
+                    "kind": "date",
+                    "run_date": iso,
+                    "human_vi": human,
+                    "trigger_config": {"type": "date", "run_date": iso},
+                }
+
+        # B. One-time today / tomorrow / day-after-tomorrow:
+        # "hom nay 16h", "chieu nay 15h30", "toi nay 20h", "sang mai 8h", "ngay mai luc 9h", "ngay kia 10h"
+        day_offset: int | None = None
+        if any(k in plain for k in ("ngay kia", "mot")):
+            if "ngay kia" in plain:
+                day_offset = 2
+        if day_offset is None and any(k in plain for k in ("ngay mai", "sang mai", "trua mai", "chieu mai", "toi mai", "dem mai", "tomorrow")):
+            day_offset = 1
+        elif day_offset is None and any(k in plain for k in ("hom nay", "sang nay", "trua nay", "chieu nay", "toi nay", "dem nay", "today", "tonight")):
+            day_offset = 0
+
+        if day_offset is not None:
+            hm = _extract_time_of_day(plain)
+            if hm is None:
+                if "sang" in plain:
+                    hm = (8, 0)
+                elif "trua" in plain:
+                    hm = (12, 0)
+                elif "chieu" in plain:
+                    hm = (15, 0)
+                elif "toi" in plain or "tonight" in plain:
+                    hm = (20, 0)
+                else:
+                    hm = (9, 0)
+            target = (now + timedelta(days=day_offset)).replace(
+                hour=hm[0], minute=hm[1], second=0, microsecond=0
+            )
+            if day_offset == 0 and target <= now:
+                # If time already passed today, bump gently by 1 day or warn if clearly past
+                target = target + timedelta(days=1)
+            iso = target.strftime("%Y-%m-%dT%H:%M:%S")
+            day_lbl = "hôm nay" if target.date() == now.date() else (
+                "ngày mai" if target.date() == (now + timedelta(days=1)).date() else target.strftime("%d/%m/%Y")
+            )
+            human = f"1 lần lúc {target.strftime('%H:%M')} {day_lbl}"
+            return {
+                "ok": True,
+                "kind": "date",
+                "run_date": iso,
+                "human_vi": human,
+                "trigger_config": {"type": "date", "run_date": iso},
+            }
+
+    cron_res = parse_natural_cron(raw)
+    if cron_res.get("ok"):
+        cron_res.setdefault("kind", "cron")
+    return cron_res
