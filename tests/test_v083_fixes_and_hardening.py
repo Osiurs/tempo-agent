@@ -250,6 +250,74 @@ def test_csrf_referer_fallback_and_activity_schema_clamping(client):
     assert client.patch(f"/api/activities/{aid}", json={"max_retries": 50}).status_code == 422
 
 
+def test_ngrok_and_reverse_proxy_login_and_api_mutations_succeed_while_csrf_blocked(tmp_path, monkeypatch):
+    """Regression for ngrok / Colab / reverse-proxy deployments where uvicorn's
+    ProxyHeadersMiddleware already unwrapped request.client.host to the visitor's public IP,
+    OR where `ngrok http 8000 --host-header=rewrite` rewrote Host: localhost:8000."""
+    db_path = tmp_path / "storage" / "tempo.db"
+    monkeypatch.setattr(config, "database_path", str(db_path))
+    monkeypatch.setattr(config, "app_password", "colab-pass-123")
+    monkeypatch.setattr(config, "trust_proxy_headers", False)
+    db.init_db()
+
+    # Simulate uvicorn ProxyHeadersMiddleware having already rewritten client IP to a public IP!
+    with TestClient(app, client=("14.161.22.33", 54321)) as c:
+        # Case A: ngrok default (Host rewritten to localhost:8000, X-Forwarded-Host has ngrok domain or :443)
+        r_login_a = c.post(
+            "/login",
+            content="password=colab-pass-123&next=/",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "localhost:8000",
+                "X-Forwarded-Host": "9a0f-34-136-227-244.ngrok-free.app:443",
+                "X-Forwarded-Proto": "https",
+                "Origin": "https://9a0f-34-136-227-244.ngrok-free.app",
+                "Sec-Fetch-Site": "same-origin",
+            },
+            follow_redirects=False,
+        )
+        assert r_login_a.status_code == 303, r_login_a.text
+
+        # Case B: `ngrok http 8000 --host-header=rewrite` (Host: localhost:8000, NO X-Forwarded-Host!)
+        c.cookies.set(auth.COOKIE_NAME, auth.make_session_token("colab-pass-123"))
+        r_api_b = c.post(
+            "/api/profiles",
+            json={"name": "Ngrok Rewrite Profile"},
+            headers={
+                "Host": "localhost:8000",
+                "X-Forwarded-Proto": "https",
+                "Origin": "https://9a0f-34-136-227-244.ngrok-free.app",
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        assert r_api_b.status_code in (200, 201), r_api_b.text
+
+        # Case C: Actual cross-site CSRF attack against the exact same ngrok instance -> STILL 403!
+        r_evil_browser = c.post(
+            "/api/profiles",
+            json={"name": "Pwned Ngrok"},
+            headers={
+                "Host": "localhost:8000",
+                "X-Forwarded-Host": "9a0f-34-136-227-244.ngrok-free.app",
+                "X-Forwarded-Proto": "https",
+                "Origin": "https://evil-attacker.example",
+                "Sec-Fetch-Site": "cross-site",
+            },
+        )
+        assert r_evil_browser.status_code == 403
+
+        r_evil_no_sfs = c.post(
+            "/api/profiles",
+            json={"name": "Pwned Legacy"},
+            headers={
+                "Host": "localhost:8000",
+                "X-Forwarded-Host": "9a0f-34-136-227-244.ngrok-free.app",
+                "Origin": "https://evil-attacker.example",
+            },
+        )
+        assert r_evil_no_sfs.status_code == 403
+
+
 # ==================== 4. Connector Error Translation (#1) ====================
 
 def test_connector_test_errors_never_leak_llm_model_messages(client, monkeypatch):

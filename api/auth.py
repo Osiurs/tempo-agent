@@ -168,20 +168,53 @@ def is_https_request(request: Request) -> bool:
     return proto == "https"
 
 
+def _normalize_host(raw: str) -> str:
+    """Lowercase netloc (first item if comma-separated) with default :80 / :443 stripped."""
+    h = (raw or "").split(",")[0].strip().strip('"').lower()
+    if not h:
+        return ""
+    if h.endswith(":443"):
+        h = h[:-4]
+    elif h.endswith(":80"):
+        h = h[:-3]
+    return h
+
+
+def _is_ip_or_local_host(netloc: str) -> bool:
+    """True when netloc is localhost, loopback, private LAN, or a raw IP literal."""
+    h = _normalize_host(netloc)
+    if not h:
+        return False
+    if h.startswith("["):
+        host_only = h.split("]", 1)[0].lstrip("[")
+    else:
+        host_only = h.split(":", 1)[0]
+    if host_only in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "testserver"}:
+        return True
+    if host_only.endswith((".local", ".localhost", ".internal")):
+        return True
+    try:
+        ipaddress.ip_address(host_only)
+        return True
+    except ValueError:
+        return False
+
+
 def is_public_unprotected_request(request: Request) -> bool:
     """True when Tempo is accessed via a public domain/IP (e.g. ngrok, Cloudflare Tunnel, VPS)
     while APP_PASSWORD is still empty."""
     if (config.app_password or "").strip():
         return False
-    peer = request.client.host if request.client else ""
-    raw_host = ""
-    if _is_trusted_proxy_peer(peer):
-        raw_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
-    if not raw_host:
-        raw_host = (request.headers.get("host") or request.url.netloc or "").strip()
+    # Note: uvicorn's default ProxyHeadersMiddleware may have already unwrapped
+    # request.client.host to the remote visitor's public IP, so inspect X-Forwarded-Host
+    # unconditionally for UI warning purposes.
+    raw_host = (
+        (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+        or (request.headers.get("x-original-host") or "").split(",")[0].strip()
+        or (request.headers.get("host") or request.url.netloc or "").strip()
+    )
     if not raw_host:
         return False
-    # Strip port & IPv6 brackets
     if raw_host.startswith("["):
         host = raw_host.split("]", 1)[0].lstrip("[").lower()
     else:
@@ -200,25 +233,48 @@ def is_public_unprotected_request(request: Request) -> bool:
 
 
 def _expected_hosts(request: Request) -> set[str]:
+    """Collect valid target hosts for CSRF Origin/Referer comparison.
+
+    Includes `Host`, `X-Forwarded-Host`, `X-Original-Host`, RFC 7239 `Forwarded: host=...`,
+    and configured `CORS_ORIGINS`. Safe against browser CSRF because cross-origin HTML forms
+    and non-preflighted requests cannot set `X-Forwarded-Host`, while `uvicorn`'s built-in
+    `ProxyHeadersMiddleware` rewrites `request.client.host` to the visitor's public IP before
+    ASGI middlewares run.
+    """
     hosts: set[str] = set()
-    if request.url.netloc:
-        hosts.add(request.url.netloc.lower())
-    hdr_host = (request.headers.get("host") or "").strip().lower()
-    if hdr_host:
-        hosts.add(hdr_host)
-    peer = request.client.host if request.client else ""
-    if _is_trusted_proxy_peer(peer):
-        xfh = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
-        if xfh:
-            hosts.add(xfh)
+    for raw in (
+        request.url.netloc,
+        request.headers.get("host"),
+        request.headers.get("x-forwarded-host"),
+        request.headers.get("x-original-host"),
+    ):
+        norm = _normalize_host(raw or "")
+        if norm:
+            hosts.add(norm)
+
+    fwd = request.headers.get("forwarded") or ""
+    for part in fwd.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k.strip().lower() == "host" and v:
+            norm = _normalize_host(v)
+            if norm:
+                hosts.add(norm)
+
+    if config.cors_origins:
+        from urllib.parse import urlparse
+        for o in config.cors_origins.split(","):
+            norm = _normalize_host(urlparse(o.strip()).netloc)
+            if norm:
+                hosts.add(norm)
     return hosts
 
 
 def _is_cross_site_mutation(request: Request) -> bool:
     """Defense-in-depth CSRF check for state-changing requests (POST/PUT/PATCH/DELETE).
 
-    Allows same-origin browser requests and non-browser API clients (no Origin/Sec-Fetch-Site),
-    while blocking cross-site browser requests even if cookies are present.
+    Allows same-origin browser requests (including through ngrok / Cloudflare Tunnel /
+    reverse proxies even with `--host-header=rewrite`) and non-browser API clients,
+    while blocking cross-site browser requests.
     """
     if request.method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
         return False
@@ -231,24 +287,40 @@ def _is_cross_site_mutation(request: Request) -> bool:
     if sec_fetch == "cross-site":
         return True
 
+    expected = _expected_hosts(request)
+    # True when a tunnel (e.g. `ngrok http 8000 --host-header=rewrite` or cloudflared)
+    # rewrote `Host` to localhost/IP and stripped `X-Forwarded-Host`.
+    tunnel_rewrote_host = bool(expected) and all(_is_ip_or_local_host(h) for h in expected)
+
     origin = (request.headers.get("origin") or "").strip()
     if origin:
         if origin.lower() == "null":
             return True
         from urllib.parse import urlparse
-        orig_host = (urlparse(origin).netloc or "").strip().lower()
-        if not orig_host or orig_host not in _expected_hosts(request):
+        parsed_orig = urlparse(origin)
+        orig_host = _normalize_host(parsed_orig.netloc)
+        if not orig_host:
             return True
-        return False
+        if orig_host in expected:
+            return False
+        if tunnel_rewrote_host and sec_fetch == "same-origin" and parsed_orig.scheme in ("http", "https"):
+            return False
+        return True
 
     # Legacy browser fallback (N2): if neither Sec-Fetch-Site nor Origin was sent,
     # verify Referer host whenever Referer is present.
     referer = (request.headers.get("referer") or "").strip()
     if referer:
         from urllib.parse import urlparse
-        ref_host = (urlparse(referer).netloc or "").strip().lower()
-        if not ref_host or ref_host not in _expected_hosts(request):
+        parsed_ref = urlparse(referer)
+        ref_host = _normalize_host(parsed_ref.netloc)
+        if not ref_host:
             return True
+        if ref_host in expected:
+            return False
+        if tunnel_rewrote_host and sec_fetch == "same-origin" and parsed_ref.scheme in ("http", "https"):
+            return False
+        return True
     return False
 
 

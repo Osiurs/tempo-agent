@@ -1128,8 +1128,12 @@ def page_machines(request: Request):
             "online": mcp_bridge.get_session(m["id"]) is not None,
             "last_seen_local": _to_local(m.get("last_seen_at")) if m.get("last_seen_at") else "",
         })
-    ws_host = request.url.netloc
-    ws_scheme = "wss" if request.url.scheme == "https" else "ws"
+    from api.auth import is_https_request
+    ws_host = (
+        (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+        or request.url.netloc
+    )
+    ws_scheme = "wss" if is_https_request(request) else "ws"
     ws_base = f"{ws_scheme}://{ws_host}"
     return _tpl(request, "machines.html",
                 machines=machines, ws_base=ws_base)
