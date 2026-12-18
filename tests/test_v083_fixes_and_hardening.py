@@ -306,6 +306,37 @@ def test_ngrok_and_reverse_proxy_login_and_api_mutations_succeed_while_csrf_bloc
         )
         assert r_evil_browser.status_code == 403
 
+        # Case A2: Real Chromium <form method="post" action="/login"> under Referrer-Policy: no-referrer
+        # sends `Origin: null` + `Sec-Fetch-Site: same-origin`!
+        r_login_chromium = c.post(
+            "/login",
+            content="password=colab-pass-123&next=/",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Host": "localhost:8000",
+                "X-Forwarded-Host": "936d-34-136-227-244.ngrok-free.app",
+                "X-Forwarded-Proto": "https",
+                "Origin": "null",
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "navigate",
+            },
+            follow_redirects=False,
+        )
+        assert r_login_chromium.status_code == 303, r_login_chromium.text
+
+        # Sandboxed cross-site iframe sends `Origin: null` + `Sec-Fetch-Site: cross-site` -> MUST be 403!
+        r_sandbox_iframe = c.post(
+            "/login",
+            content="password=colab-pass-123&next=/",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Origin": "null",
+                "Sec-Fetch-Site": "cross-site",
+            },
+            follow_redirects=False,
+        )
+        assert r_sandbox_iframe.status_code == 403
+
         r_evil_no_sfs = c.post(
             "/api/profiles",
             json={"name": "Pwned Legacy"},

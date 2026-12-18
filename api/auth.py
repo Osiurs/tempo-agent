@@ -272,9 +272,17 @@ def _expected_hosts(request: Request) -> set[str]:
 def _is_cross_site_mutation(request: Request) -> bool:
     """Defense-in-depth CSRF check for state-changing requests (POST/PUT/PATCH/DELETE).
 
-    Allows same-origin browser requests (including through ngrok / Cloudflare Tunnel /
-    reverse proxies even with `--host-header=rewrite`) and non-browser API clients,
-    while blocking cross-site browser requests.
+    Follows OWASP / W3C Fetch Metadata best practices:
+    1. Bearer / Basic API clients are immune to cookie CSRF -> allow.
+    2. Browser-enforced `Sec-Fetch-Site` forbidden header (cannot be forged by JS/HTML):
+       - `same-origin` or `none` -> guaranteed same-origin browser action -> allow
+         (crucial because Chromium sends `Origin: null` on same-origin `<form method="post">`
+         navigations when `Referrer-Policy: no-referrer` is set, and tunnels like `ngrok`
+         may rewrite `Host: localhost:8000`).
+       - `cross-site` or `same-site` -> cross-origin or sibling-subdomain browser attack
+         (including sandboxed `<iframe>`, `data:`, and external forms/fetch) -> block (403).
+    3. Fallback when `Sec-Fetch-Site` is absent (older browsers / non-Fetch clients):
+       strictly validate `Origin` (rejecting `Origin: null`) and `Referer` against `_expected_hosts`.
     """
     if request.method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
         return False
@@ -284,13 +292,12 @@ def _is_cross_site_mutation(request: Request) -> bool:
         return False
 
     sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
-    if sec_fetch == "cross-site":
+    if sec_fetch in ("cross-site", "same-site"):
         return True
+    if sec_fetch in ("same-origin", "none"):
+        return False
 
     expected = _expected_hosts(request)
-    # True when a tunnel (e.g. `ngrok http 8000 --host-header=rewrite` or cloudflared)
-    # rewrote `Host` to localhost/IP and stripped `X-Forwarded-Host`.
-    tunnel_rewrote_host = bool(expected) and all(_is_ip_or_local_host(h) for h in expected)
 
     origin = (request.headers.get("origin") or "").strip()
     if origin:
@@ -299,13 +306,9 @@ def _is_cross_site_mutation(request: Request) -> bool:
         from urllib.parse import urlparse
         parsed_orig = urlparse(origin)
         orig_host = _normalize_host(parsed_orig.netloc)
-        if not orig_host:
+        if not orig_host or orig_host not in expected:
             return True
-        if orig_host in expected:
-            return False
-        if tunnel_rewrote_host and sec_fetch == "same-origin" and parsed_orig.scheme in ("http", "https"):
-            return False
-        return True
+        return False
 
     # Legacy browser fallback (N2): if neither Sec-Fetch-Site nor Origin was sent,
     # verify Referer host whenever Referer is present.
@@ -314,13 +317,8 @@ def _is_cross_site_mutation(request: Request) -> bool:
         from urllib.parse import urlparse
         parsed_ref = urlparse(referer)
         ref_host = _normalize_host(parsed_ref.netloc)
-        if not ref_host:
+        if not ref_host or ref_host not in expected:
             return True
-        if ref_host in expected:
-            return False
-        if tunnel_rewrote_host and sec_fetch == "same-origin" and parsed_ref.scheme in ("http", "https"):
-            return False
-        return True
     return False
 
 
