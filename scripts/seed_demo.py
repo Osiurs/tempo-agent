@@ -90,10 +90,10 @@ def main() -> None:
         personal,
         "Nhắc nghỉ ngơi thư giãn mắt",
         description="Nhắc đứng dậy vận động và nghỉ mắt mỗi 2 giờ",
-        prompt="Gửi thông báo lên màn hình máy tính: 'Đã đến giờ nghỉ ngơi 5 phút và uống nước!'.",
+        prompt="Hiện thông báo bằng desktop_notify với nội dung: 'Đã đến giờ nghỉ ngơi 5 phút và uống nước!'.",
         trigger_type="schedule",
         trigger_config={"type": "interval", "hours": 2},
-        tools=["local_desktop_notify"],
+        tools=["desktop_notify"],
     )
 
     print("Seeded profiles:")

@@ -309,7 +309,7 @@ def _system_status(request: Request | None = None) -> dict:
         ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
-        ver = "v0.8.3"
+        ver = "v0.8.6"
     try:
         from scheduler.engine import get_vacation_state
         vacation = get_vacation_state()

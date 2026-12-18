@@ -341,8 +341,9 @@ Cài đặt thư viện duy nhất (1 lần):
 Ghép nối lần đầu:
     python tempo_local_client.py pair --server https://<dia-chi-tempo> --code ABC123
 
-Chạy kết nối nền:
+Chạy kết nối nền (mặc định cho phép thư mục ~/Documents/Tempo):
     python tempo_local_client.py run
+    python tempo_local_client.py run --allow-dir ~/Desktop/BaoCao
 """
 from __future__ import annotations
 
@@ -360,6 +361,7 @@ from pathlib import Path
 import websockets
 
 CONFIG_PATH = Path.home() / ".config" / "tempo-local" / "client.json"
+DEFAULT_ALLOW_DIR = Path.home() / "Documents" / "Tempo"
 WINDOWS_PS = (
     "$ErrorActionPreference='Stop';"
     "$t=[string]$env:TEMPO_NOTIFY_TITLE;$b=[string]$env:TEMPO_NOTIFY_BODY;"
@@ -415,6 +417,73 @@ def _load_cfg() -> dict:
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
 
 
+def _resolve_allowed_path(raw_path: str, roots: list[Path]) -> tuple[Path | None, str | None]:
+    raw = str(raw_path or "").strip()
+    if not raw:
+        return None, "Thiếu đường dẫn path."
+    p = Path(os.path.expandvars(raw)).expanduser()
+    if ".." in p.parts:
+        return None, "Không được dùng '..' trong đường dẫn."
+    if not p.is_absolute() and roots:
+        p = roots[0] / p
+    try:
+        target = p.resolve()
+    except OSError as exc:
+        return None, f"Đường dẫn không hợp lệ: {exc}"
+    low = target.name.lower()
+    if low.startswith(".env") or low.endswith(".key"):
+        return None, "Không được phép thao tác với tệp khoá bảo mật (.env / .key)."
+    if not any(target == r or r in target.parents for r in roots):
+        allowed_str = ", ".join(str(r) for r in roots)
+        return None, f"Đường dẫn nằm ngoài thư mục cho phép ({allowed_str})."
+    return target, None
+
+
+def _read_file(args: dict, roots: list[Path]) -> dict:
+    target, err = _resolve_allowed_path(args.get("path", ""), roots)
+    if err or target is None:
+        return {"ok": False, "error": err}
+    if not target.exists() or not target.is_file():
+        return {"ok": False, "error": "Tệp không tồn tại."}
+    max_b = max(1, min(int(args.get("max_bytes") or 65536), 262144))
+    data = target.read_bytes()[:max_b]
+    return {"ok": True, "path": str(target), "size": target.stat().st_size, "content": data.decode("utf-8", errors="replace")}
+
+
+def _write_file(args: dict, roots: list[Path]) -> dict:
+    target, err = _resolve_allowed_path(args.get("path", ""), roots)
+    if err or target is None:
+        return {"ok": False, "error": err}
+    content = args.get("content")
+    if content is None:
+        return {"ok": False, "error": "Thiếu nội dung content."}
+    if target.exists() and not bool(args.get("overwrite")):
+        return {"ok": False, "error": "Tệp đã tồn tại. Gửi overwrite=true nếu muốn ghi đè."}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(str(content), encoding="utf-8")
+    return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+
+def _list_dir(args: dict, roots: list[Path]) -> dict:
+    raw = str(args.get("path") or "").strip() or (str(roots[0]) if roots else "")
+    target, err = _resolve_allowed_path(raw, roots)
+    if err or target is None:
+        return {"ok": False, "error": err}
+    if not target.exists() or not target.is_dir():
+        return {"ok": False, "error": "Thư mục không tồn tại."}
+    pat = str(args.get("pattern") or "*")
+    entries = []
+    for p in sorted(target.glob(pat))[:500]:
+        low = p.name.lower()
+        if low.startswith(".env") or low.endswith(".key"):
+            continue
+        try:
+            entries.append({"name": p.name, "type": "dir" if p.is_dir() else "file", "size": p.stat().st_size if p.is_file() else None})
+        except OSError:
+            continue
+    return {"ok": True, "path": str(target), "entries": entries}
+
+
 async def _desktop_notify(args: dict) -> dict:
     title = str(args.get("title") or "").strip()
     body = str(args.get("body") or "").strip()
@@ -440,15 +509,48 @@ async def _desktop_notify(args: dict) -> dict:
     return {"ok": True}
 
 
-TOOLS_SPEC = [{
-    "name": "desktop_notify",
-    "description": "Hiển thị thông báo đẩy trực tiếp trên màn hình máy tính cá nhân của bạn.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
-        "required": ["title"],
+TOOLS_SPEC = [
+    {
+        "name": "desktop_notify",
+        "description": "Hiển thị thông báo đẩy trực tiếp trên màn hình máy tính cá nhân của bạn.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+            "required": ["title"],
+        },
     },
-}]
+    {
+        "name": "read_file",
+        "description": "Đọc tệp văn bản (tối đa 64KB) trong thư mục cho phép trên máy cá nhân.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "max_bytes": {"type": "integer", "default": 65536}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "write_file",
+        "description": "Ghi tệp văn bản vào thư mục cho phép trên máy cá nhân.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+                "overwrite": {"type": "boolean", "default": False},
+            },
+            "required": ["path", "content"],
+        },
+    },
+    {
+        "name": "list_dir",
+        "description": "Liệt kê danh sách tệp trong thư mục cho phép trên máy cá nhân.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "pattern": {"type": "string", "default": "*"}},
+            "required": ["path"],
+        },
+    },
+]
 
 
 async def do_pair(server: str, code: str) -> int:
@@ -462,18 +564,23 @@ async def do_pair(server: str, code: str) -> int:
             "platform": sys.platform, "hostname": socket.gethostname(), "python": platform.python_version(),
         }}))
         await asyncio.sleep(0.05)
-        _save_cfg({"server": server, "token": params["token"]})
+        old = _load_cfg()
+        _save_cfg({"server": server, "token": params["token"], "allow_dirs": old.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)]})
         print(f"✓ Đã ghép máy \'{params.get(\'machine_name\')}\' thành công! Chạy tiếp: python tempo_local_client.py run")
         return 0
 
 
-async def do_run() -> int:
+async def do_run(extra_dirs: list[str] | None = None) -> int:
     cfg = _load_cfg()
     if not cfg.get("server") or not cfg.get("token"):
         print("✗ Chưa ghép máy. Hãy chạy lệnh `pair` trước.", file=sys.stderr)
         return 1
+    raw_dirs = list(extra_dirs or cfg.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)])
+    roots = [Path(d).expanduser().resolve() for d in raw_dirs]
+    for r in roots:
+        r.mkdir(parents=True, exist_ok=True)
     delay = 2.0
-    print(f"→ Đang kết nối máy tính cá nhân tới {cfg[\'server\']} (Ctrl+C để dừng)...")
+    print(f"→ Đang kết nối tới {cfg[\'server\']} | Thư mục cho phép: {\', \'.join(str(r) for r in roots)}")
     while True:
         try:
             async with websockets.connect(_ws_url(cfg["server"]), ping_interval=20, **_ws_headers(token=cfg["token"])) as ws:
@@ -485,7 +592,7 @@ async def do_run() -> int:
                 await ws.send(json.dumps({"jsonrpc": "2.0", "method": "client/hello", "params": {
                     "platform": sys.platform, "hostname": socket.gethostname(), "python": platform.python_version(),
                 }}))
-                print("✓ Đã trực tuyến! Sẵn sàng nhận thông báo từ Tempo.")
+                print("✓ Đã trực tuyến! Sẵn sàng nhận thông báo & thao tác thư mục cho phép.")
                 async for raw in ws:
                     msg = json.loads(raw)
                     mid, method = msg.get("id"), msg.get("method")
@@ -497,7 +604,17 @@ async def do_run() -> int:
                         res = {"tools": TOOLS_SPEC}
                     elif method == "tools/call":
                         p = msg.get("params") or {}
-                        res = await _desktop_notify(p.get("arguments") or {}) if p.get("name") == "desktop_notify" else {"ok": False, "error": "Tool không hỗ trợ"}
+                        tname, targs = p.get("name"), (p.get("arguments") or {})
+                        if tname == "desktop_notify":
+                            res = await _desktop_notify(targs)
+                        elif tname == "read_file":
+                            res = _read_file(targs, roots)
+                        elif tname == "write_file":
+                            res = _write_file(targs, roots)
+                        elif tname == "list_dir":
+                            res = _list_dir(targs, roots)
+                        else:
+                            res = {"ok": False, "error": f"Tool không hỗ trợ: {tname}"}
                     else:
                         await ws.send(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Unknown"}}))
                         continue
@@ -516,9 +633,10 @@ def main() -> None:
     p_pair = sub.add_parser("pair")
     p_pair.add_argument("--server", "-s", required=True)
     p_pair.add_argument("--code", "-c", required=True)
-    sub.add_parser("run")
+    p_run = sub.add_parser("run")
+    p_run.add_argument("--allow-dir", action="append", help="Thư mục cho phép AI đọc/ghi (mặc định ~/Documents/Tempo)")
     args = ap.parse_args()
-    sys.exit(asyncio.run(do_pair(args.server, args.code) if args.cmd == "pair" else do_run()))
+    sys.exit(asyncio.run(do_pair(args.server, args.code) if args.cmd == "pair" else do_run(args.allow_dir)))
 
 
 if __name__ == "__main__":

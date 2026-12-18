@@ -42,7 +42,7 @@
     <button hx-post="/profiles/{{ p.id }}/toggle"
             hx-target="#profile-{{ p.id }}"
             hx-swap="outerHTML"
-            aria-label="Toggle profile"
+            aria-label="Bật tắt nhóm"
             class="switch shrink-0 {% if p.enabled %}bg-accent-500{% else %}bg-zinc-200 dark:bg-zinc-700{% endif %}">
       <span style="transform: translateX({% if p.enabled %}1.125rem{% else %}0.1875rem{% endif %});"></span>
     </button>
@@ -54,7 +54,7 @@
        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
               hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
       <i class="ph ph-lightning text-sm"></i>
-      Xem activities
+      Xem công việc
     </a>
     <button @click='$dispatch("open-profile-form", {{ p | tojson }})'
             class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300
@@ -63,7 +63,7 @@
       Sửa
     </button>
     <button hx-delete="/profiles/{{ p.id }}"
-            hx-confirm="Xoá profile '{{ p.name }}' và tất cả activity của nó?"
+            hx-confirm="Xoá nhóm '{{ p.name }}' và tất cả công việc trong nhóm?"
             hx-target="#profile-{{ p.id }}"
             hx-swap="outerHTML swap:250ms"
             class="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400

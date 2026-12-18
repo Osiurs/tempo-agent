@@ -364,7 +364,7 @@
         <i class="ph-fill ph-sparkle text-accent-600"></i>
         <h2 class="font-semibold text-base">Kết quả mới nhất từ Trợ lý</h2>
       </div>
-      <a href="/inbox" class="text-xs text-accent-700 dark:text-accent-400 font-medium hover:underline">Mở Hộp thư & Tủ tệp đầy đủ →</a>
+      <a href="/inbox" class="text-xs text-accent-700 dark:text-accent-400 font-medium hover:underline whitespace-nowrap shrink-0">Mở Hộp thư & Tủ tệp đầy đủ →</a>
     </div>
     <div class="grid gap-3 {% if latest_results|length == 1 %}md:grid-cols-1{% elif latest_results|length == 2 %}md:grid-cols-2{% else %}md:grid-cols-3{% endif %}">
       {% for item in latest_results %}
@@ -375,7 +375,7 @@
           </div>
           <div class="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap line-clamp-5">{{ item.output | output_md }}</div>
           <div class="mt-auto pt-1">
-            <a href="/inbox" class="text-[11px] font-medium text-accent-700 dark:text-accent-400 hover:underline">Đọc toàn bộ →</a>
+            <a href="/inbox" class="text-[11px] font-medium text-accent-700 dark:text-accent-400 hover:underline whitespace-nowrap">Đọc toàn bộ →</a>
           </div>
         </article>
       {% endfor %}
@@ -489,8 +489,8 @@
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
       <div class="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-        <span>Lượng từ AI đã dùng</span>
-        <a href="/setup#budget" class="text-accent-700 dark:text-accent-400 hover:underline font-medium">
+        <span class="truncate">Lượng từ AI đã dùng</span>
+        <a href="/setup#budget" class="whitespace-nowrap shrink-0 text-accent-700 dark:text-accent-400 hover:underline font-medium">
           {% if status and status.budget and status.budget.enabled %}Điều chỉnh →{% else %}Đặt hạn mức →{% endif %}
         </a>
       </div>

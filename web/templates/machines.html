@@ -121,7 +121,7 @@
         Bấm nút <strong>"Ghép máy mới"</strong> ở góc phải phía trên, đặt tên gợi nhớ (VD: <em>Laptop ở nhà</em>), rồi sao chép dòng lệnh đã điền sẵn mã để chạy trên máy bạn.
       </li>
       <li>
-        Sau khi ghép xong, chạy lệnh dưới đây để máy chuyển sang trạng thái trực tuyến màu xanh (kết nối bảo mật qua Header, tự kết nối lại khi rớt mạng):
+        Sau khi ghép xong, chạy lệnh dưới đây để máy chuyển sang trạng thái trực tuyến màu xanh (mặc định cho phép đọc/ghi thư mục an toàn <code>~/Documents/Tempo</code>, có thể mở thêm bằng <code>--allow-dir</code>):
         <pre class="mt-1.5 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto select-all">python tempo_local_client.py run</pre>
       </li>
     </ol>
@@ -129,6 +129,7 @@
 
   <!-- Add machine modal -->
   <div x-show="addOpen" x-cloak style="display:none"
+       @keydown.escape.window="if (addOpen) addOpen = false"
        class="fixed inset-0 z-40 bg-zinc-950/60 flex items-center justify-center p-4"
        @click.self="addOpen=false">
     <div class="w-full max-w-md card p-6">
@@ -149,6 +150,7 @@
 
   <!-- Tools modal -->
   <div x-show="toolsOpen" x-cloak style="display:none"
+       @keydown.escape.window="if (toolsOpen) toolsOpen = false"
        class="fixed inset-0 z-40 bg-zinc-950/60 flex items-center justify-center p-4"
        @click.self="toolsOpen=false">
     <div class="w-full max-w-lg card p-6 max-h-[80vh] overflow-y-auto">

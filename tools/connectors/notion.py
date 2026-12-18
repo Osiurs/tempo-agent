@@ -25,8 +25,9 @@ def extract_notion_id(raw: str | None) -> str:
 
 
 def _headers(creds: dict) -> dict:
+    tok = str(creds.get("integration_token") or "").strip()
     return {
-        "Authorization": f"Bearer {str(creds['integration_token']).strip()}",
+        "Authorization": f"Bearer {tok}",
         "Notion-Version": VERSION,
         "Content-Type": "application/json",
     }
@@ -148,7 +149,7 @@ def _summarize_prop(prop: dict) -> str:
 
 
 def test_notion(creds: dict) -> dict:
-    tok = str(creds.get("token") or "").strip()
+    tok = str(creds.get("integration_token") or "").strip()
     if not tok:
         return {"ok": False, "error": "Vui lòng dán Internal Integration Secret của Notion trước khi bấm kiểm tra."}
     r = httpx.get(f"{API}/users/me", headers=_headers(creds), timeout=15)

@@ -6,8 +6,9 @@ import httpx
 
 
 def _headers(creds: dict) -> dict:
+    tok = str(creds.get("personal_access_token") or "").strip()
     return {
-        "Authorization": f"Bearer {creds['personal_access_token']}",
+        "Authorization": f"Bearer {tok}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
@@ -76,7 +77,7 @@ def github_read_file(creds: dict, path: str, repo: str | None = None,
 
 def test_github(creds: dict) -> dict:
     # Exceptions bubble up so the dispatcher can translate them.
-    tok = str(creds.get("token") or "").strip()
+    tok = str(creds.get("personal_access_token") or "").strip()
     if not tok:
         return {"ok": False, "error": "Vui lòng dán Personal Access Token (PAT) của GitHub trước khi bấm kiểm tra."}
     r = httpx.get("https://api.github.com/user", headers=_headers(creds), timeout=15)

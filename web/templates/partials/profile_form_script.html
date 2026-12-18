@@ -15,8 +15,8 @@
     <!-- Header -->
     <div class="sticky top-0 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
       <div>
-        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'EDITING PROFILE' : 'NEW PROFILE'"></div>
-        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa profile' : 'Tạo profile mới'"></h2>
+        <div class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500" x-text="editing ? 'SỬA NHÓM CÔNG VIỆC' : 'NHÓM CÔNG VIỆC MỚI'"></div>
+        <h2 class="font-semibold tracking-tight mt-0.5" x-text="editing ? form.name || 'Sửa nhóm công việc' : 'Tạo nhóm công việc mới'"></h2>
       </div>
       <button @click="close()" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500">
         <i class="ph ph-x text-lg"></i>
@@ -27,8 +27,8 @@
 
       <!-- Name -->
       <div>
-        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tên</label>
-        <input x-model="form.name" required placeholder="VD: Work, Personal, Monitoring"
+        <label class="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">Tên nhóm</label>
+        <input x-model="form.name" required placeholder="VD: Giờ hành chính, Cá nhân, Theo dõi"
                class="mt-1.5 w-full bg-transparent border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm
                       focus:border-zinc-900 dark:focus:border-zinc-100 transition-colors">
       </div>
@@ -47,7 +47,7 @@
           <input type="checkbox" x-model="hasWindow" class="mt-1 w-4 h-4 accent-zinc-900 dark:accent-zinc-100">
           <div>
             <div class="font-medium text-sm">Giới hạn theo khung giờ</div>
-            <div class="text-xs text-zinc-500 mt-0.5">Mặc định profile chạy 24/7. Bật để chỉ chạy trong khung giờ cụ thể.</div>
+            <div class="text-xs text-zinc-500 mt-0.5">Mặc định nhóm chạy 24/7. Bật để chỉ chạy trong khung giờ cụ thể.</div>
           </div>
         </label>
 
@@ -89,8 +89,8 @@
       <!-- Enable toggle -->
       <label class="flex items-center justify-between gap-3 cursor-pointer">
         <div>
-          <div class="font-medium text-sm">Enable ngay sau khi tạo</div>
-          <div class="text-xs text-zinc-500 mt-0.5">Nếu tắt, profile sẽ ở trạng thái inactive.</div>
+          <div class="font-medium text-sm">Bật ngay sau khi tạo</div>
+          <div class="text-xs text-zinc-500 mt-0.5">Nếu tắt, nhóm công việc sẽ ở trạng thái tạm dừng.</div>
         </div>
         <button type="button" @click="form.enabled = !form.enabled"
                 :class="form.enabled ? 'bg-accent-500' : 'bg-zinc-200 dark:bg-zinc-700'"
@@ -109,7 +109,7 @@
         <button type="submit"
                 class="press flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 text-sm font-medium
                        hover:bg-zinc-800 dark:hover:bg-white transition-colors">
-          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo profile'"></span>
+          <span x-text="editing ? 'Lưu thay đổi' : 'Tạo nhóm'"></span>
         </button>
       </div>
     </form>
@@ -159,7 +159,7 @@ function profileForm() {
       const method = this.editing ? 'PATCH' : 'POST'
       const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
       if (r.ok) {
-        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu' : 'Đã tạo profile'}))
+        window.dispatchEvent(new CustomEvent('toast', {detail: this.editing ? 'Đã lưu' : 'Đã tạo nhóm công việc'}))
         this.close()
         setTimeout(() => location.reload(), 300)
       } else {

@@ -362,8 +362,8 @@ def test_connector_test_errors_never_leak_llm_model_messages(client, monkeypatch
 
     # 2. Empty Notion, GitHub, IMAP, SMTP credentials caught upfront with clear guidance
     for ctype, creds in [
-        ("notion", {"token": ""}),
-        ("github", {"token": ""}),
+        ("notion", {"integration_token": ""}),
+        ("github", {"personal_access_token": ""}),
         ("imap", {"host": "8.8.8.8", "username": "", "password": ""}),
         ("smtp", {"host": "8.8.8.8", "username": "u@gmail.com", "password": ""}),
     ]:
@@ -480,6 +480,211 @@ def test_seed_demo_uses_accented_vietnamese_and_registered_tools(client):
     assert "Goi 1 endpoint" not in all_text
     assert "Cac hoat dong" not in all_text
     assert "Các hoạt động" in all_text
+
+    # Every tool referenced by seed_demo MUST be registered out-of-the-box even when 0 PCs are paired (R3)
+    registered = set(tool_registry._registry.keys())
+    eye_break = [a for a in activities if "thư giãn mắt" in a["name"]]
+    assert len(eye_break) == 1
+    assert "desktop_notify" in eye_break[0]["tools"]
     for a in activities:
         for t in a["tools"]:
-            assert t != "log_message" and t != "desktop_notify"
+            assert t in registered, f"Seeded activity {a['name']!r} uses unregistered tool {t!r}"
+
+
+# ==================== 7. v0.8.6 Schema Contract, Standalone File Sandbox & UI Polish ====================
+
+def test_v086_connector_schema_contract_and_notion_github_live_key_flow(client, monkeypatch):
+    """R1 prevention:
+    1) Static AST audit ensures every literal `creds.get("...")` / `creds["..."]` across
+       `tools/connectors/` matches a declared `ConnectorField.name` in `tools.connectors.base.TYPES`.
+    2) Schema-driven empty + populated credential payloads prove Notion (`integration_token`) and
+       GitHub (`personal_access_token`) pass upfront checks and reach the HTTP endpoint via `/api/connectors/test`.
+    """
+    import ast
+    from tools.connectors import base as conn_base
+
+    declared_fields: set[str] = {
+        f.name for ct in conn_base.all_types() for f in ct.fields
+    }
+    repo_root = Path(__file__).resolve().parent.parent
+    scan_files = (
+        sorted((repo_root / "tools" / "connectors").glob("*.py"))
+        + sorted((repo_root / "agent").glob("*.py"))
+        + sorted((repo_root / "api").glob("*.py"))
+    )
+    for py_file in scan_files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            # Match creds.get("key")
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "creds"
+                and node.func.attr == "get"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                key = node.args[0].value
+                assert key in declared_fields, (
+                    f"{py_file.name}:{node.lineno} reads creds.get({key!r}) which is NOT in ConnectorField schema {sorted(declared_fields)}"
+                )
+            # Match creds["key"]
+            if (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "creds"
+                and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, str)
+            ):
+                key = node.slice.value
+                assert key in declared_fields, (
+                    f"{py_file.name}:{node.lineno} reads creds[{key!r}] which is NOT in ConnectorField schema {sorted(declared_fields)}"
+                )
+
+    # Schema-driven empty check for ALL registered connector types
+    for ct in conn_base.all_types():
+        empty_payload = {f.name: "" for f in ct.fields}
+        if "host" in empty_payload:
+            empty_payload["host"] = "8.8.8.8"
+        res_empty = client.post("/api/connectors/test", json={"type": ct.type, "credentials": empty_payload})
+        assert res_empty.status_code == 200
+        assert res_empty.json()["ok"] is False
+
+    # Schema-driven populated check for Notion (`integration_token`) & GitHub (`personal_access_token`)
+    notion_field_names = [f.name for f in conn_base.get_type("notion").fields if f.required]
+    github_field_names = [f.name for f in conn_base.get_type("github").fields if f.required]
+    assert notion_field_names == ["integration_token"]
+    assert github_field_names == ["personal_access_token"]
+
+    calls: list[tuple[str, dict]] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    def fake_httpx_get_ok(url, headers=None, timeout=None, **kwargs):
+        calls.append((url, dict(headers or {})))
+        if "notion.com" in url:
+            return _FakeResp(200, {"name": "Tempo Workspace Bot"})
+        if "github.com" in url:
+            return _FakeResp(200, {"login": "osiurs-bot"})
+        return _FakeResp(200, {})
+
+    monkeypatch.setattr("tools.connectors.notion.httpx.get", fake_httpx_get_ok)
+    monkeypatch.setattr("tools.connectors.github.httpx.get", fake_httpx_get_ok)
+
+    r_notion_ok = client.post(
+        "/api/connectors/test",
+        json={"type": "notion", "credentials": {notion_field_names[0]: "ntn_test_dummy_12345"}},
+    )
+    assert r_notion_ok.status_code == 200
+    assert r_notion_ok.json()["ok"] is True
+    assert "Tempo Workspace Bot" in r_notion_ok.json()["info"]
+    assert any("notion.com/v1/users/me" in u and h.get("Authorization") == "Bearer ntn_test_dummy_12345" for u, h in calls)
+
+    r_github_ok = client.post(
+        "/api/connectors/test",
+        json={"type": "github", "credentials": {github_field_names[0]: "ghp_test_dummy_12345"}},
+    )
+    assert r_github_ok.status_code == 200
+    assert r_github_ok.json()["ok"] is True
+    assert "@osiurs-bot" in r_github_ok.json()["info"]
+    assert any("api.github.com/user" in u and h.get("Authorization") == "Bearer ghp_test_dummy_12345" for u, h in calls)
+
+    # Also verify HTTP 401 with populated dummy tokens returns an invalid-token message, NOT "Vui lòng dán..."
+    def fake_httpx_get_401(url, headers=None, timeout=None, **kwargs):
+        return _FakeResp(401, {"message": "Unauthorized"})
+
+    monkeypatch.setattr("tools.connectors.notion.httpx.get", fake_httpx_get_401)
+    monkeypatch.setattr("tools.connectors.github.httpx.get", fake_httpx_get_401)
+
+    for ctype, field_key, dummy_tok in [
+        ("notion", "integration_token", "ntn_test_dummy_12345"),
+        ("github", "personal_access_token", "ghp_test_dummy_12345"),
+    ]:
+        r_401 = client.post("/api/connectors/test", json={"type": ctype, "credentials": {field_key: dummy_tok}})
+        d_401 = r_401.json()
+        assert d_401["ok"] is False
+        assert "vui lòng dán" not in d_401["error"].lower()
+        assert "model không tồn tại" not in d_401["error"].lower()
+
+
+def test_v086_standalone_client_exposes_sandboxed_file_tools(client, tmp_path):
+    """R2: `/tempo-local/client.py` registers `desktop_notify`, `read_file`, `write_file`, `list_dir`
+    and strictly confines file operations to `roots` while blocking `.env*` and `*.key`."""
+    src = client.get("/tempo-local/client.py").text
+    ns: dict = {"__name__": "tempo_local_client_test"}
+    exec(compile(src, "tempo_local_client.py", "exec"), ns)
+
+    tool_names = {t["name"] for t in ns["TOOLS_SPEC"]}
+    assert tool_names == {"desktop_notify", "read_file", "write_file", "list_dir"}
+
+    sandbox_root = (tmp_path / "TempoAllowed").resolve()
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+    roots = [sandbox_root]
+
+    w = ns["_write_file"]({"path": "bao-cao/sang.md", "content": "# Điểm tin\nXin chào Tempo"}, roots)
+    assert w["ok"] is True and w["bytes"] > 0
+    r = ns["_read_file"]({"path": "bao-cao/sang.md"}, roots)
+    assert r["ok"] is True and "Xin chào Tempo" in r["content"]
+
+    # Secret files inside sandbox must still be hidden from list_dir and blocked on read/write
+    (sandbox_root / "bao-cao" / ".env").write_text("SECRET=1", encoding="utf-8")
+    (sandbox_root / "bao-cao" / "fernet.key").write_text("KEY=1", encoding="utf-8")
+    ls = ns["_list_dir"]({"path": "bao-cao"}, roots)
+    assert ls["ok"] is True
+    listed_names = {item["name"] for item in ls["entries"]}
+    assert "sang.md" in listed_names
+    assert ".env" not in listed_names and "fernet.key" not in listed_names
+
+    # Traversal and sensitive secret files must return ok=False
+    for bad_path in ("../outside.txt", "/etc/passwd", ".env", "bao-cao/.env", "bao-cao/fernet.key"):
+        r_bad = ns["_read_file"]({"path": bad_path}, roots)
+        assert r_bad["ok"] is False
+        w_bad = ns["_write_file"]({"path": bad_path, "content": "nope", "overwrite": True}, roots)
+        assert w_bad["ok"] is False
+
+
+def test_v086_ui_polish_escape_modals_setup_numbering_and_vietnamese_labels(client):
+    """Covers UI items #6, #9, #10, #11, #12 from the v0.8.5 re-test report."""
+    # #6 & #11 on Dashboard `/`
+    dash = client.get("/").text
+    assert 'rows="3"' in dash
+    assert "whitespace-nowrap shrink-0" in dash
+
+    # #9 Dynamic numbering on `/setup` when `customActive` toggles section 3
+    setup_html = client.get("/setup").text
+    assert "(customActive ? '3' : '4')" in setup_html
+    assert "(customActive ? '4' : '5')" in setup_html
+    assert "(customActive ? '5' : '6')" in setup_html
+    assert "(customActive ? '6' : '7')" in setup_html
+
+    # #10 `@keydown.escape.window` on every modal in `/connectors` (3 modals) and `/machines` (2 modals)
+    conn_html = client.get("/connectors").text
+    assert conn_html.count("@keydown.escape.window") >= 3
+    assert "if (quickEmailOpen) quickEmailOpen = false" in conn_html
+    assert "if (formOpen) formOpen = false" in conn_html
+
+    mach_html = client.get("/machines").text
+    assert mach_html.count("@keydown.escape.window") >= 2
+    assert "if (addOpen) addOpen = false" in mach_html
+    assert "if (toolsOpen) toolsOpen = false" in mach_html
+
+    # #12 `/profiles` card and form modal use pure Vietnamese, zero mixed English labels
+    db.create_profile(name="Nhóm kiểm thử v086", description="Mô tả tiếng Việt")
+    prof_html = client.get("/profiles").text
+    assert "Xem công việc" in prof_html
+    assert "Tạo nhóm công việc mới" in prof_html
+    assert "Xem activities" not in prof_html
+    assert "Toggle profile" not in prof_html
+    assert "EDITING PROFILE" not in prof_html
+    assert "Enable ngay sau khi tạo" not in prof_html
+
+

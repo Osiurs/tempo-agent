@@ -298,7 +298,8 @@
       </div>
 
       <div :class="customActive ? 'md:col-span-2' : ''">
-        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">4. Múi giờ hẹn lịch</label>
+        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+               x-text="(customActive ? '3' : '4') + '. Múi giờ hẹn lịch'">4. Múi giờ hẹn lịch</label>
         <select x-model="form.TIMEZONE"
                 class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
                        bg-white dark:bg-zinc-900 text-sm
@@ -317,7 +318,8 @@
     <!-- Automatic Failure Notifications (TB2) -->
     <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div>
-        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">5. Báo tin cho tôi khi lịch chạy tự động bị LỖI</div>
+        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+             x-text="(customActive ? '4' : '5') + '. Báo tin cho tôi khi lịch chạy tự động bị LỖI'">5. Báo tin cho tôi khi lịch chạy tự động bị LỖI</div>
         <p class="text-xs text-zinc-500 mt-0.5">Khi một công việc gặp sự cố hoặc quá giờ, Tempo tự động gửi cảnh báo (tối đa 1 lần / 5 phút để không làm phiền).</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -351,7 +353,8 @@
     <!-- Token budget (feature #6) with plain-language Vietnamese estimator -->
     <div id="budget" class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div>
-        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">6. Giới hạn hạn mức AI (chống tốn tiền / tốn lượt ngoài ý muốn)</div>
+        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+             x-text="(customActive ? '5' : '6') + '. Giới hạn hạn mức AI (chống tốn tiền / tốn lượt ngoài ý muốn)'">6. Giới hạn hạn mức AI (chống tốn tiền / tốn lượt ngoài ý muốn)</div>
         <p class="text-xs text-zinc-500 mt-0.5">
           Đặt mức trần lượng từ (Token) AI được phép dùng. Bạn có thể bấm chọn nhanh gói gợi ý bên dưới:
         </p>
@@ -456,7 +459,8 @@
     <div id="security" class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">7. Khoá trang quản trị bằng mật khẩu & Mã hoá dữ liệu</div>
+          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+               x-text="(customActive ? '6' : '7') + '. Khoá trang quản trị bằng mật khẩu & Mã hoá dữ liệu'">7. Khoá trang quản trị bằng mật khẩu & Mã hoá dữ liệu</div>
           <p class="text-xs text-zinc-500 mt-0.5">Bắt buộc nên đặt mật khẩu nếu bạn mở Tempo qua ngrok, Cloudflare Tunnel hoặc VPS trên Internet.</p>
         </div>
         <span x-show="hasPassword && !clearPassword" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400">Đang bật</span>
