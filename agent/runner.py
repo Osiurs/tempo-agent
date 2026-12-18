@@ -65,12 +65,12 @@ def _extract_chain_target(activity: dict) -> int | None:
         return None
 
 
-async def run_activity(activity_id: int, extra_context: dict | None = None) -> dict:
+async def run_activity(activity_id: int, extra_context: dict | None = None, *, force: bool = False) -> dict:
     """Execute a single activity end-to-end. Returns result dict."""
     activity = db.get_activity(activity_id)
     if activity is None:
         raise ValueError(f"Activity {activity_id} not found")
-    if not activity["enabled"]:
+    if not force and not activity["enabled"]:
         return {"status": "skipped", "reason": "Activity đang tắt"}
 
     # Token budget: if user chose 'block_new' and we're already over for this
@@ -178,18 +178,8 @@ _SIDE_EFFECT_TOOLS = {
     "local_write_file",
 }
 
-_APPROVAL_GATED_TOOLS = {
-    "smtp_send_mail",
-    "telegram_send_message",
-    "discord_send",
-    "slack_send",
-    "notion_create_page",
-    "notion_append_text",
-    "github_create_issue",
-    "http_post_json",
-    "local_shell_run",
-    "local_write_file",
-}
+# Local sandbox write_file is non-outbound and viewable in /inbox; all other side-effect tools are approval-gated.
+_APPROVAL_GATED_TOOLS = _SIDE_EFFECT_TOOLS - {"write_file"}
 
 
 def format_action_preview_vi(tool_name: str, args: dict | None) -> str:
@@ -373,15 +363,19 @@ async def _agent_loop(
         llm = get_llm()
         sys_prompt = _current_system_prompt()
 
-        # Inject short-term memory from previous run if present
+        # Inject short-term memory from previous run if present (hard-clamped to protect token budget)
+        _MAX_INJECTED_MEMORY_CHARS = 3000
         if aid and aid > 0:
             try:
                 mem = db.get_activity_memory(aid)
                 if mem and mem.get("content"):
+                    raw_mem = str(mem["content"]).strip()
+                    if len(raw_mem) > _MAX_INJECTED_MEMORY_CHARS:
+                        raw_mem = raw_mem[-_MAX_INJECTED_MEMORY_CHARS:] + "\n...[đã rút gọn để tiết kiệm token]"
                     sys_prompt += (
                         f"\n[Trí nhớ từ lần chạy trước (cập nhật {mem.get('updated_at', '')})]:\n"
-                        f"{mem['content']}\n"
-                        "(Dùng thông tin này để tránh gửi trùng nội dung cũ; nếu cần cập nhật trí nhớ mới, hãy gọi `remember_info` nếu có trong danh sách công cụ.)\n"
+                        f"{raw_mem}\n"
+                        "(Dùng thông tin này để tránh gửi trùng nội dung cũ; nếu cần cập nhật trí nhớ mới, hãy gọi `remember_info` ngắn gọn dưới 3000 ký tự.)\n"
                     )
             except Exception:
                 pass

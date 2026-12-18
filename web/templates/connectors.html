@@ -421,11 +421,15 @@ function connectorsPage() {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({enabled: next})
       })
+      const d = await r.json().catch(() => ({}))
       if (r.ok) {
-        const d = await r.json()
         this.tgTwoWay = !!d.enabled
         window.dispatchEvent(new CustomEvent('toast', {
           detail: { message: this.tgTwoWay ? '✓ Đã bật Chat 2 chiều qua Telegram!' : 'Đã tắt Chat 2 chiều Telegram', kind: 'success' }
+        }))
+      } else {
+        window.dispatchEvent(new CustomEvent('toast', {
+          detail: { message: '⚠️ ' + (d.detail || d.error || 'Chưa bật được Chat 2 chiều'), kind: 'error', duration: 6000 }
         }))
       }
     },

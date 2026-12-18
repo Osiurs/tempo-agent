@@ -577,6 +577,8 @@ def api_save_settings(data: _SettingsUpdate):
     db.set_settings(payload)
     from core.config import load_db_overrides
     load_db_overrides()
+    from agent.health import invalidate_llm_health
+    invalidate_llm_health()
 
     resp = JSONResponse({"saved": len(payload), "keys": list(payload.keys())})
     if clear_pwd:
@@ -645,6 +647,13 @@ async def api_settings_test(data: _SettingsUpdate):
         async with httpx.AsyncClient(timeout=15) as c:
             r = await c.post(url, headers=headers, json=body)
         if r.status_code == 200:
+            if (
+                base == (_cfg.llm_api_base or "").strip().rstrip("/")
+                and key == (_cfg.llm_api_key or "").strip()
+                and model == (_cfg.llm_model or "").strip()
+            ):
+                from agent.health import mark_llm_ok
+                mark_llm_ok(200)
             return {"ok": True, "model": model, "status": 200}
         err = translate_http_status(r.status_code, body=r.text, url=url)
         return {"ok": False, "status": r.status_code, "error": err.user_message, "raw": err.raw}
@@ -908,6 +917,10 @@ class _TelegramTwoWayIn(_BM):
 @app.post("/api/connectors/telegram/two-way")
 def api_telegram_two_way(data: _TelegramTwoWayIn):
     from agent import telegram_bot
+    if data.enabled:
+        ok, err = telegram_bot.validate_two_way_ready()
+        if not ok:
+            raise HTTPException(400, err)
     state = telegram_bot.set_two_way_enabled(bool(data.enabled))
     return {"ok": True, "enabled": state}
 

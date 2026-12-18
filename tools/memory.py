@@ -10,15 +10,15 @@ from core import db
     name="remember_info",
     description=(
         "Lưu ghi nhớ ngắn hạn cho lần chạy tiếp theo của công việc này "
-        "(VD: tiêu đề/link tin mới nhất vừa gửi, giá hôm nay, mã email đã báo) "
-        "để lần sau không báo trùng lặp."
+        "(chỉ lưu tóm tắt ngắn gọn: tiêu đề/link tin vừa gửi, giá hôm nay, mã email đã báo — "
+        "tối đa 3000 ký tự, không dán nguyên bài viết dài) để lần sau không báo trùng lặp."
     ),
     parameters={
         "type": "object",
         "properties": {
             "note": {
                 "type": "string",
-                "description": "Nội dung cần nhớ cho lần chạy sau (tối đa 4000 ký tự)",
+                "description": "Nội dung ngắn gọn cần nhớ cho lần chạy sau (tối đa 3000 ký tự)",
             },
             "append": {
                 "type": "boolean",

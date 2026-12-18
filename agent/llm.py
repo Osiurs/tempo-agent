@@ -176,8 +176,15 @@ class LLMClient:
         retries = MAX_RETRIES if max_retries is None else max(0, int(max_retries))
 
         if self.provider == "anthropic":
-            return await self._anthropic_call(messages, tools, system, model, max_tokens, temperature, retries)
-        return await self._openai_call(messages, tools, system, model, max_tokens, temperature, retries)
+            resp = await self._anthropic_call(messages, tools, system, model, max_tokens, temperature, retries)
+        else:
+            resp = await self._openai_call(messages, tools, system, model, max_tokens, temperature, retries)
+        try:
+            from agent.health import mark_llm_ok
+            mark_llm_ok()
+        except Exception:
+            pass
+        return resp
 
     # ---- OpenAI-compatible ----
     async def _openai_call(self, messages, tools, system, model, max_tokens, temperature, retries: int) -> LLMResponse:

@@ -38,7 +38,9 @@ from agent.prompt_hints import (
 )
 from agent.suggest import (
     detect_missing_connectors,
+    get_connected_status,
     heuristic_suggest_tools,
+    tool_connector_status,
     _extract_tool_dicts,
 )
 from core.config import config
@@ -110,6 +112,10 @@ def _build_system_prompt(catalog_lines: str) -> str:
         "}\n\n"
         "QUY TẮC:\n"
         "- Chỉ dùng tên tool CÓ TRONG danh sách bên dưới, không bịa tool mới.\n"
+        "- Ưu tiên dùng tool ĐÃ SẴN SÀNG; hạn chế chọn tool có nhãn [CHƯA KẾT NỐI] "
+        "trừ khi người dùng nhắc ĐÍCH DANH ứng dụng đó (VD: Telegram, Notion, Email).\n"
+        "- Nếu người dùng chỉ nói chung chung 'lưu vào ghi chú', 'ghi chú lại' mà Notion "
+        "[CHƯA KẾT NỐI], hãy chọn `write_file` để lưu thành tệp ghi chú `.md` trong Tủ tệp cục bộ.\n"
         '- Nếu câu người dùng không rõ thời gian (VD: "khi tôi bấm nút"), '
         'schedule_hint để chuỗi rỗng "".\n'
         "- `prompt` phải đủ chi tiết để AI chạy ngay (bước, URL, nội dung cụ thể), "
@@ -176,10 +182,14 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
     tools_list = tool_registry.list_tools()
     tool_dicts = _extract_tool_dicts(tools_list)
     avail_set = {t["name"] for t in tool_dicts}
-    catalog_lines = "\n".join(
-        f"- {t['name']} ({t['label']}): {t['description'][:110]}"
-        for t in tool_dicts
-    )
+    enabled_conn_types, has_paired_machine = get_connected_status()
+
+    catalog_entries = []
+    for t in tool_dicts:
+        st = tool_connector_status(t["name"], enabled_conn_types, has_paired_machine)
+        tag = "" if st["ready"] else f" [CHƯA KẾT NỐI: {st['missing_connector']}]"
+        catalog_entries.append(f"- {t['name']} ({t['label']}){tag}: {t['description'][:110]}")
+    catalog_lines = "\n".join(catalog_entries)
 
     warnings: list[str] = []
     llm_ready = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
@@ -207,7 +217,42 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
                 "Trợ lý gợi ý một số công cụ không có sẵn — Tempo đã thay bằng "
                 "công cụ phù hợp nhất trong danh sách."
             )
+
+    # Smart guard: if user asked generically for "ghi chú" (without naming Notion)
+    # and Notion is not connected, prefer local write_file (Tủ tệp) instead of failing on Notion.
+    if (
+        "notion" not in text.lower()
+        and "notion" not in enabled_conn_types
+        and any(t in ("notion_create_page", "notion_append_text") for t in tools)
+        and "write_file" in avail_set
+    ):
+        swapped: list[str] = []
+        for t in tools:
+            nt = "write_file" if t in ("notion_create_page", "notion_append_text") else t
+            if nt not in swapped:
+                swapped.append(nt)
+        tools = swapped
+        detailed_prompt = re.sub(
+            r"\b(?:notion_create_page|notion_append_text)\b",
+            "write_file",
+            detailed_prompt,
+        )
+        detailed_prompt = re.sub(
+            r"(?i)(?:tạo trang|lưu vào|ghi vào)\s+notion",
+            "lưu vào tệp ghi chú cục bộ trong Tủ tệp (bằng write_file)",
+            detailed_prompt,
+        )
+
     tool_labels = [_friendly_label(n) for n in tools]
+    tool_items = []
+    for n in tools:
+        st = tool_connector_status(n, enabled_conn_types, has_paired_machine)
+        tool_items.append({
+            "name": n,
+            "label": _friendly_label(n),
+            "ready": bool(st["ready"]),
+            "missing_connector": st["missing_connector"],
+        })
 
     # Schedule: try the LLM's schedule_hint first (precise), then fall back to
     # parsing the user's own sentence (handy when LLM is off-line and someone
@@ -235,12 +280,12 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
             trigger_config = sched_result["trigger_config"]
             schedule_vi = sched_result.get("human_vi") or text[:60]
 
-    missing_connectors = detect_missing_connectors(text, avail_set) if text else []
+    missing_connectors = detect_missing_connectors(text, avail_set, selected_tools=tools) if text else []
     if missing_connectors:
         warnings.append(
-            "Việc này cần kết nối: "
+            "Bạn chưa kết nối: "
             + ", ".join(missing_connectors)
-            + ". Bật ở trang Dịch vụ kết nối trước khi chạy."
+            + ". Hãy bật ở trang Kết nối ứng dụng trước khi chạy để không bị lỗi."
         )
 
     # Confidence: high if LLM responded with all four fields and tools are known.
@@ -269,6 +314,7 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
         "schedule_vi": schedule_vi,
         "tools": tools,
         "tool_labels": tool_labels,
+        "tool_items": tool_items,
         "missing_connectors": missing_connectors,
         "warnings": warnings,
         "source": source,

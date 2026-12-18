@@ -51,11 +51,16 @@ from tools.connectors import loader as conn_loader, mail as mail_conn, notion as
 
 @pytest.fixture(autouse=True)
 def _clean_global_state():
+    from agent import health
     auth._login_attempts.clear()
     alerts.reset_alert_cooldowns()
+    health.invalidate_llm_health()
+    everyday.clear_everyday_caches()
     yield
     auth._login_attempts.clear()
     alerts.reset_alert_cooldowns()
+    health.invalidate_llm_health()
+    everyday.clear_everyday_caches()
 
 
 @pytest.fixture
@@ -638,15 +643,27 @@ def test_quick_email_wizard_and_telegram_chat_id_autodetect(client, monkeypatch)
 def test_two_way_telegram_assistant_commands_and_security(client, monkeypatch):
     allowed = "55667788"
 
+    # 0. S2: Enabling 2-way without Telegram default_chat_id MUST fail with HTTP 400
+    cid = conn_db.create_connector("telegram", "Bot thiếu Chat ID", {"bot_token": "123:ABC", "default_chat_id": ""})
+    r_bad = client.post("/api/connectors/telegram/two-way", json={"enabled": True})
+    assert r_bad.status_code == 400
+    assert "Chat ID" in r_bad.json()["detail"]
+
+    # Once default_chat_id is set, enabling succeeds
+    conn_db.update_connector(cid, credentials={"bot_token": "123:ABC", "default_chat_id": allowed})
+    r_ok = client.post("/api/connectors/telegram/two-way", json={"enabled": True})
+    assert r_ok.status_code == 200 and r_ok.json()["enabled"] is True
+    client.post("/api/connectors/telegram/two-way", json={"enabled": False})
+
     # 1. Unauthorized chat_id MUST be ignored
     unauth = asyncio.run(telegram_bot.handle_telegram_message("/list", chat_id="99999999", allowed_chat_id=allowed))
     assert unauth is None
 
-    # 2. /help & /status
+    # 2. /help includes /enable and /disable
     help_txt = asyncio.run(telegram_bot.handle_telegram_message("/help", chat_id=allowed, allowed_chat_id=allowed))
-    assert "/list" in help_txt and "/approve" in help_txt
+    assert "/list" in help_txt and "/approve" in help_txt and "/enable" in help_txt
 
-    # 3. Natural sentence creates a brand new activity directly from Telegram chat
+    # 3. S1: Natural sentence creates a PAUSED draft activity (enabled=False) until user confirms
     monkeypatch.setattr("agent.telegram_bot.propose_activity", AsyncMock(return_value={
         "ok": True,
         "name": "Nhắc uống nước 15h",
@@ -661,12 +678,19 @@ def test_two_way_telegram_assistant_commands_and_security(client, monkeypatch):
     created_reply = asyncio.run(telegram_bot.handle_telegram_message(
         "Mỗi 15h chiều nhắc tôi uống nước", chat_id=allowed, allowed_chat_id=allowed
     ))
-    assert "Đã tạo và bật công việc mới" in created_reply
+    assert "bản nháp" in created_reply.lower() and "/enable" in created_reply
     acts = db.list_activities()
     assert len(acts) == 1
     aid = acts[0]["id"]
+    assert acts[0]["enabled"] is False or acts[0]["enabled"] == 0, "S1: NL-created Telegram activity must start paused"
 
-    # 4. /list shows the new activity
+    # 3b. /enable and /disable toggle safely
+    en_reply = asyncio.run(telegram_bot.handle_telegram_message(f"/enable {aid}", chat_id=allowed, allowed_chat_id=allowed))
+    assert "Đã bật" in en_reply and bool(db.get_activity(aid)["enabled"]) is True
+    dis_reply = asyncio.run(telegram_bot.handle_telegram_message(f"/disable {aid}", chat_id=allowed, allowed_chat_id=allowed))
+    assert "Đã tạm tắt" in dis_reply and bool(db.get_activity(aid)["enabled"]) is False
+
+    # 4. /list shows the activity
     list_reply = asyncio.run(telegram_bot.handle_telegram_message("/list", chat_id=allowed, allowed_chat_id=allowed))
     assert f"#{aid}" in list_reply and "Nhắc uống nước 15h" in list_reply
 
@@ -678,6 +702,22 @@ def test_two_way_telegram_assistant_commands_and_security(client, monkeypatch):
     monkeypatch.setattr("agent.runner.get_llm", lambda: fake_llm)
     run_reply = asyncio.run(telegram_bot.handle_telegram_message(f"/run {aid}", chat_id=allowed, allowed_chat_id=allowed))
     assert "Uống 1 ly nước ấm" in run_reply
+
+    # 6. R1: Poller emits exactly 1 in-app error notification after 3 consecutive failures + backs off
+    poller = telegram_bot.TelegramBotPoller()
+    b1 = poller._record_poll_error("HTTP 401 Unauthorized")
+    b2 = poller._record_poll_error("HTTP 401 Unauthorized")
+    assert b2 > b1
+    assert not any(n["source"] == "telegram" for n in db.list_notifications())
+    b3 = poller._record_poll_error("HTTP 401 Unauthorized")
+    assert b3 >= b2
+    tg_notifs = [n for n in db.list_notifications() if n["source"] == "telegram"]
+    assert len(tg_notifs) == 1
+    # 4th consecutive failure does not spam duplicate notifications
+    poller._record_poll_error("HTTP 401 Unauthorized")
+    assert len([n for n in db.list_notifications() if n["source"] == "telegram"]) == 1
+    poller._record_poll_success()
+    assert poller._consecutive_errors == 0
 
 
 def test_ai_error_doctor_diagnoses_missing_key_missing_tools_and_timeout(client):
@@ -902,4 +942,202 @@ def test_every_web_page_renders_200_and_all_inline_and_static_js_pass_node_synta
     alpine_js.write_text("\n".join(alpine_lines), encoding="utf-8")
     proc_alp = subprocess.run(["node", "--check", str(alpine_js)], capture_output=True, text=True)
     assert proc_alp.returncode == 0, f"Malformed Alpine HTML directive found:\n{proc_alp.stderr}"
+
+
+# ==================== 10. Post-Review Hardening & Regression Tests ====================
+
+def test_w1_llm_health_auto_clears_on_live_success_and_config_change(client, monkeypatch):
+    """W1: Stale red AI health banner must immediately clear on live LLM success or settings change."""
+    from agent import health
+
+    # 1. Start with missing key -> health check caches error
+    monkeypatch.setattr(config, "llm_api_key", "")
+    r1 = client.get("/api/health/llm")
+    assert r1.status_code == 200 and r1.json()["ok"] is False
+
+    # 2. Live LLM call succeeds -> mark_llm_ok() clears error immediately without needing ?refresh=1
+    monkeypatch.setattr(config, "llm_api_key", "sk-live-working")
+    health.mark_llm_ok(200)
+    r2 = client.get("/api/health/llm")
+    assert r2.status_code == 200 and r2.json()["ok"] is True
+
+    # 3. Changing key invalidates old cached state automatically via config fingerprint
+    monkeypatch.setattr(config, "llm_api_key", "")
+    r3 = client.get("/api/health/llm")
+    assert r3.status_code == 200 and r3.json()["ok"] is False
+
+
+def test_w2_w3_one_prompt_warns_missing_connectors_and_prefers_local_notes_without_notion(client, monkeypatch):
+    """W2 & W3: Generic 'lưu vào ghi chú' swaps unconfigured Notion -> write_file;
+    explicit/unconnected connector tools surface amber warnings + ready=False."""
+    from agent.activity_wizard import propose_activity
+
+    monkeypatch.setattr(config, "llm_api_key", "sk-fake")
+
+    # Case W3: User says "lưu vào ghi chú" (does NOT say Notion) & Notion is NOT connected,
+    # even if LLM wrongly returns notion_create_page -> auto-swap to local write_file!
+    class _FakeLLMGenericNote:
+        async def chat(self, **kw):
+            return LLMResponse(
+                content=json.dumps({
+                    "name": "Tóm tắt tin VnExpress",
+                    "description": "Đọc tin và lưu vào ghi chú",
+                    "prompt": "Dùng rss_fetch đọc VnExpress rồi gọi notion_create_page để tạo trang Notion.",
+                    "schedule_hint": "7h mỗi ngày",
+                    "tools": ["rss_fetch", "notion_create_page"],
+                }),
+                tool_calls=[],
+                stop_reason="end_turn",
+            )
+
+    monkeypatch.setattr("agent.activity_wizard.get_llm", lambda: _FakeLLMGenericNote())
+    res_generic = asyncio.run(propose_activity("Mỗi sáng 7h tóm tắt 5 tin mới nhất từ RSS VnExpress và lưu vào ghi chú"))
+    assert res_generic["ok"] is True
+    assert "write_file" in res_generic["tools"]
+    assert "notion_create_page" not in res_generic["tools"]
+    assert "write_file" in res_generic["prompt"]
+    assert res_generic["missing_connectors"] == []
+    assert all(item["ready"] is True for item in res_generic["tool_items"])
+
+    # Case W2: User explicitly requests Notion (still NOT connected) -> keeps tool, flags ready=False + warning!
+    class _FakeLLMExplicitNotion:
+        async def chat(self, **kw):
+            return LLMResponse(
+                content=json.dumps({
+                    "name": "Ghi tin lên Notion",
+                    "description": "Tạo trang Notion mới",
+                    "prompt": "Đọc tin RSS rồi gọi notion_create_page.",
+                    "schedule_hint": "7h mỗi ngày",
+                    "tools": ["rss_fetch", "notion_create_page"],
+                }),
+                tool_calls=[],
+                stop_reason="end_turn",
+            )
+
+    monkeypatch.setattr("agent.activity_wizard.get_llm", lambda: _FakeLLMExplicitNotion())
+    res_notion = asyncio.run(propose_activity("Mỗi sáng 7h tóm tắt tin VnExpress lưu lên Notion"))
+    assert "notion_create_page" in res_notion["tools"]
+    assert "Notion" in res_notion["missing_connectors"]
+    assert any("Notion" in w for w in res_notion["warnings"])
+    notion_item = next(it for it in res_notion["tool_items"] if it["name"] == "notion_create_page")
+    assert notion_item["ready"] is False
+    assert notion_item["missing_connector"] == "Notion"
+
+
+def test_r2_r3_h1_memory_clamp_and_date_to_cron_scheduler_lifecycle(client, monkeypatch):
+    """R2: Memory injected into LLM prompt is hard-clamped even if DB holds oversized text.
+    R3: One-time DateTrigger fires -> auto-disables -> PATCH to cron + enable -> scheduler arms cron job.
+    H1: _APPROVAL_GATED_TOOLS is exact subset of _SIDE_EFFECT_TOOLS."""
+    from agent import runner
+
+    # H1 check
+    assert runner._APPROVAL_GATED_TOOLS == runner._SIDE_EFFECT_TOOLS - {"write_file"}
+
+    # R2 check: insert oversized memory (8000 chars) directly into DB and verify runner clamps it
+    pid = db.create_profile("Kiểm thử R2/R3")
+    aid = db.create_activity(profile_id=pid, name="Việc bộ nhớ lớn", prompt="Xin chào")
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO activity_memory (activity_id, content, updated_at) VALUES (?, ?, datetime('now'))",
+            (aid, "X" * 8000),
+        )
+
+    captured_system: list[str] = []
+
+    async def fake_chat(messages, tools=None, system=None, max_retries=None):
+        captured_system.append(system or "")
+        return LLMResponse(content="OK", tool_calls=[], stop_reason="end_turn", input_tokens=5, output_tokens=5)
+
+    fake_llm = AsyncMock()
+    fake_llm.chat = fake_chat
+    monkeypatch.setattr("agent.runner.get_llm", lambda: fake_llm)
+
+    res = client.post(f"/api/activities/{aid}/run")
+    assert res.status_code == 200 and res.json()["status"] == "success"
+    assert len(captured_system[0]) < 4500
+    assert "đã rút gọn" in captured_system[0]
+
+    # R3 check: One-time DateTrigger -> fires -> auto-disabled -> PATCH to cron & re-enable -> scheduler picks it up
+    run_date = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%S")
+    one_time_id = db.create_activity(
+        profile_id=pid,
+        name="Nhắc họp 1 lần rồi đổi sang định kỳ",
+        prompt="Nhắc họp",
+        trigger_type="schedule",
+        trigger_config={"type": "date", "run_date": run_date},
+        enabled=True,
+    )
+
+    async def _run_lifecycle():
+        sched = sched_engine.AgentScheduler(reload_interval=3600)
+        sched.start()
+        try:
+            assert one_time_id in sched.job_map
+            await sched_engine._dispatch(one_time_id)
+            assert bool(db.get_activity(one_time_id)["enabled"]) is False
+            assert one_time_id not in sched.job_map
+
+            # Now user edits activity via PATCH to recurring cron and re-enables it
+            patch_r = client.patch(f"/api/activities/{one_time_id}", json={
+                "enabled": True,
+                "trigger_type": "schedule",
+                "trigger_config": {"type": "cron", "minute": "0", "hour": "9", "day": "*", "month": "*", "day_of_week": "*"},
+            })
+            assert patch_r.status_code == 200
+            assert one_time_id in sched.job_map
+            job = sched.scheduler.get_job(f"activity_{one_time_id}")
+            assert job is not None
+            assert job.trigger.__class__.__name__ == "CronTrigger"
+        finally:
+            sched.shutdown()
+
+    asyncio.run(_run_lifecycle())
+
+
+def test_s3_s4_web_read_page_cache_rate_limit_and_brave_search_tier(monkeypatch):
+    """S4: web_read_page caches URLs for 10 min and rate-limits rapid distinct URLs on same host.
+    S3: web_search prefers Brave Search API when BRAVE_SEARCH_API_KEY is set."""
+    fetch_count = 0
+
+    class _CountingStreamResp:
+        is_success = True
+        status_code = 200
+        encoding = "utf-8"
+        url = "https://example.org/tin-1"
+
+        async def __aenter__(self):
+            nonlocal fetch_count
+            fetch_count += 1
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self):
+            yield b"<html><head><title>Tin 1</title></head><body><p>Noi dung tin 1</p></body></html>"
+
+    monkeypatch.setattr("tools.everyday.httpx.AsyncClient.stream", lambda self, method, url, **kw: _CountingStreamResp())
+
+    # 1st read hits network; 2nd read of same URL hits cache (fetch_count stays 1)
+    r1 = asyncio.run(everyday.web_read_page("https://example.org/tin-1"))
+    assert r1["ok"] is True and r1["cached"] is False
+    r2 = asyncio.run(everyday.web_read_page("https://example.org/tin-1"))
+    assert r2["ok"] is True and r2["cached"] is True
+    assert fetch_count == 1
+
+    # Immediate read of a DIFFERENT URL on the SAME host triggers gentle cooldown
+    r3 = asyncio.run(everyday.web_read_page("https://example.org/tin-2"))
+    assert r3["ok"] is False and r3.get("rate_limited") is True
+
+    # S3: Brave Search API tier when BRAVE_SEARCH_API_KEY is configured
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "BSA-test-token")
+    brave_resp = MagicMock(status_code=200)
+    brave_resp.json.return_value = {
+        "web": {"results": [{"title": "Giá vàng SJC", "url": "https://sjc.com.vn", "description": "Cập nhật giá vàng hôm nay"}]}
+    }
+    monkeypatch.setattr("tools.everyday.httpx.AsyncClient.get", AsyncMock(return_value=brave_resp))
+    sr = asyncio.run(everyday.web_search("giá vàng hôm nay", limit=3))
+    assert sr["ok"] is True and sr["source"] == "brave"
+    assert sr["results"][0]["title"] == "Giá vàng SJC"
+
 

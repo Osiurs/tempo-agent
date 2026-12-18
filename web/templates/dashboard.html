@@ -4,76 +4,126 @@
 {% block content %}
 <div class="space-y-7" x-data="dashboardHelpers()">
 
-  <!-- AI health banner -->
-  <div x-data="aiHealthBanner()" x-init="checkHealth()"
-       x-show="shouldShow" x-cloak x-transition
-       class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-3">
-    <i class="ph-fill ph-warning text-amber-600 dark:text-amber-400 text-xl mt-0.5 shrink-0"></i>
-    <div class="flex-1 min-w-0">
-      <div class="font-semibold text-amber-800 dark:text-amber-200 text-sm">
-        Kết nối AI chưa sẵn sàng — các công việc tự động đang chờ bạn cấu hình
+  <!-- Unified Status Banner Stack (H3): compact visual hierarchy without stacking excessive vertical gaps -->
+  <div id="status-banners" class="space-y-2.5">
+    <!-- 1. AI health banner (auto-clears on any live LLM success + fast 45s retry when unhealthy) -->
+    <div x-data="aiHealthBanner()" x-init="checkHealth()"
+         @llm-health-ok.window="markHealthy()"
+         x-show="shouldShow" x-cloak x-transition
+         class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-3">
+      <i class="ph-fill ph-warning text-amber-600 dark:text-amber-400 text-xl mt-0.5 shrink-0"></i>
+      <div class="flex-1 min-w-0">
+        <div class="font-semibold text-amber-800 dark:text-amber-200 text-sm">
+          Kết nối AI chưa sẵn sàng — các công việc tự động đang chờ bạn cấu hình
+        </div>
+        <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-300" x-text="errorMessage"></div>
+        <div class="mt-2 flex items-center gap-2">
+          <a href="/setup"
+             class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                    bg-amber-600 hover:bg-amber-700 text-white transition-colors">
+            <i class="ph ph-gear"></i> Mở Cài đặt để nhập API Key
+          </a>
+          <button type="button" @click="checkHealth(true)"
+                  :disabled="checking"
+                  class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                         border border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300
+                         hover:bg-amber-100 dark:hover:bg-amber-500/10 transition-colors disabled:opacity-50">
+            <i class="ph ph-arrow-clockwise" :class="checking ? 'animate-spin' : ''"></i>
+            <span x-text="checking ? 'Đang kiểm tra...' : 'Thử lại kết nối'"></span>
+          </button>
+        </div>
       </div>
-      <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-300" x-text="errorMessage"></div>
-      <div class="mt-2 flex items-center gap-2">
-        <a href="/setup"
-           class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                  bg-amber-600 hover:bg-amber-700 text-white transition-colors">
-          <i class="ph ph-gear"></i> Mở Cài đặt để nhập API Key
-        </a>
-        <button type="button" @click="checkHealth(true)"
-                :disabled="checking"
-                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                       border border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300
-                       hover:bg-amber-100 dark:hover:bg-amber-500/10 transition-colors disabled:opacity-50">
-          <i class="ph ph-arrow-clockwise" :class="checking ? 'animate-spin' : ''"></i>
-          <span x-text="checking ? 'Đang kiểm tra...' : 'Thử lại kết nối'"></span>
-        </button>
-      </div>
+      <button type="button" @click="dismissed = true"
+              class="p-1 rounded-md text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10 shrink-0"
+              title="Tạm ẩn">
+        <i class="ph ph-x"></i>
+      </button>
     </div>
-    <button type="button" @click="dismissed = true"
-            class="p-1 rounded-md text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/10 shrink-0"
-            title="Tạm ẩn">
-      <i class="ph ph-x"></i>
-    </button>
-  </div>
 
-  <!-- Pending Human-in-the-loop Approvals Banner -->
-  {% if pending_approvals %}
-  <div class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-3">
-      <i class="ph-fill ph-hand-palm text-amber-600 dark:text-amber-400 text-xl shrink-0"></i>
-      <div>
-        <div class="font-semibold text-sm text-amber-900 dark:text-amber-200">
-          Có {{ pending_approvals|length }} bản nháp tin nhắn/email đang chờ bạn duyệt trước khi gửi
+    <!-- 2. Token budget banner -->
+    <div x-data="budgetBanner()" x-init="refresh()"
+         x-show="shouldShow" x-cloak x-transition
+         :class="severity === 'high'
+                 ? 'border-rose-500/40 bg-rose-50 dark:bg-rose-500/10'
+                 : 'border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'"
+         class="rounded-2xl border px-4 py-3 flex items-start gap-3">
+      <i :class="severity === 'high' ? 'ph-fill ph-prohibit text-rose-600 dark:text-rose-400' : 'ph-fill ph-gauge text-amber-600 dark:text-amber-400'"
+         class="text-xl mt-0.5 shrink-0"></i>
+      <div class="flex-1 min-w-0">
+        <div :class="severity === 'high' ? 'text-rose-800 dark:text-rose-200' : 'text-amber-800 dark:text-amber-200'"
+             class="font-semibold text-sm">
+          <span x-show="pausedCount > 0" x-cloak>
+            Đã tạm dừng <span x-text="pausedCount"></span> việc do vượt hạn mức token
+          </span>
+          <span x-show="pausedCount === 0 && exceeded" x-cloak>
+            Vượt hạn mức token <span x-text="periodLabelVi"></span>
+          </span>
+          <span x-show="pausedCount === 0 && !exceeded" x-cloak>
+            Sắp chạm hạn mức token <span x-text="periodLabelVi"></span>
+          </span>
         </div>
-        <div class="text-xs text-amber-700 dark:text-amber-300">
-          {{ pending_approvals[0].activity_name or pending_approvals[0].tool_name }} · {{ pending_approvals[0].created_at | localtime("%H:%M") }}
+        <div :class="severity === 'high' ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'"
+             class="mt-0.5 text-xs font-mono num">
+          <span x-text="fmt(used)"></span> / <span x-text="fmt(limit)"></span> token
+          (<span x-text="pct"></span>%) · <span x-text="actionLabelVi"></span>
+        </div>
+        <div class="mt-2 flex items-center gap-2 flex-wrap">
+          <button x-show="pausedCount > 0" x-cloak type="button" @click="resume()"
+                  :disabled="resuming"
+                  class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                         bg-rose-600 hover:bg-rose-700 text-white transition-colors disabled:opacity-50">
+            <i class="ph ph-play" :class="resuming ? 'animate-pulse' : ''"></i>
+            <span x-text="resuming ? 'Đang mở lại...' : 'Mở lại các việc đã tạm dừng'"></span>
+          </button>
+          <a href="/setup#budget"
+             :class="severity === 'high'
+                     ? 'border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/10'
+                     : 'border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/10'"
+             class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors">
+            <i class="ph ph-gear"></i> Điều chỉnh hạn mức
+          </a>
         </div>
       </div>
     </div>
-    <a href="/inbox#approvals"
-       class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">
-      <i class="ph ph-paper-plane-tilt"></i> Xem & Duyệt gửi →
-    </a>
-  </div>
-  {% endif %}
 
-  <!-- Global Vacation / Pause-All Banner when active -->
-  <div x-show="vacationPaused" x-cloak
-       class="rounded-2xl border border-sky-500/40 bg-sky-50 dark:bg-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-3">
-      <i class="ph-fill ph-umbrella text-sky-600 dark:text-sky-400 text-xl shrink-0"></i>
-      <div>
-        <div class="font-semibold text-sm text-sky-900 dark:text-sky-200">Đang bật Chế độ Tạm nghỉ</div>
-        <div class="text-xs text-sky-700 dark:text-sky-300">
-          Tất cả lịch chạy tự động đang tạm dừng nghỉ ngơi (bạn vẫn bấm "Chạy ngay" bằng tay được).
+    <!-- 3. Pending Human-in-the-loop Approvals Banner -->
+    {% if pending_approvals %}
+    <div class="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <i class="ph-fill ph-hand-palm text-amber-600 dark:text-amber-400 text-xl shrink-0"></i>
+        <div>
+          <div class="font-semibold text-sm text-amber-900 dark:text-amber-200">
+            Có {{ pending_approvals|length }} bản nháp tin nhắn/email đang chờ bạn duyệt trước khi gửi
+          </div>
+          <div class="text-xs text-amber-700 dark:text-amber-300">
+            {{ pending_approvals[0].activity_name or pending_approvals[0].tool_name }} · {{ pending_approvals[0].created_at | localtime("%H:%M") }}
+          </div>
         </div>
       </div>
+      <a href="/inbox#approvals"
+         class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">
+        <i class="ph ph-paper-plane-tilt"></i> Xem & Duyệt gửi →
+      </a>
     </div>
-    <button type="button" @click="setVacation(false, null)"
-            class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold">
-      <i class="ph ph-play"></i> Tiếp tục chạy tự động
-    </button>
+    {% endif %}
+
+    <!-- 4. Global Vacation / Pause-All Banner when active -->
+    <div x-show="vacationPaused" x-cloak
+         class="rounded-2xl border border-sky-500/40 bg-sky-50 dark:bg-sky-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <i class="ph-fill ph-umbrella text-sky-600 dark:text-sky-400 text-xl shrink-0"></i>
+        <div>
+          <div class="font-semibold text-sm text-sky-900 dark:text-sky-200">Đang bật Chế độ Tạm nghỉ</div>
+          <div class="text-xs text-sky-700 dark:text-sky-300">
+            Tất cả lịch chạy tự động đang tạm dừng nghỉ ngơi (bạn vẫn bấm "Chạy ngay" bằng tay được).
+          </div>
+        </div>
+      </div>
+      <button type="button" @click="setVacation(false, null)"
+              class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold">
+        <i class="ph ph-play"></i> Tiếp tục chạy tự động
+      </button>
+    </div>
   </div>
 
   <script>
@@ -123,9 +173,20 @@
 
     window.aiHealthBanner = function () {
       return {
-        ok: true, errorMessage: '', checking: false, dismissed: false,
+        ok: true, errorMessage: '', checking: false, dismissed: false, _timer: null,
         get shouldShow() { return !this.ok && !this.dismissed; },
+        markHealthy() {
+          this.ok = true;
+          this.errorMessage = '';
+          this.dismissed = false;
+          this._scheduleNext(5 * 60 * 1000);
+        },
+        _scheduleNext(ms) {
+          if (this._timer) clearTimeout(this._timer);
+          this._timer = setTimeout(() => this.checkHealth(false), ms);
+        },
         async checkHealth(force) {
+          if (this._timer) clearTimeout(this._timer);
           this.checking = true;
           try {
             const url = '/api/health/llm' + (force ? '?refresh=1' : '');
@@ -140,7 +201,8 @@
           } finally {
             this.checking = false;
           }
-          setTimeout(() => this.checkHealth(), 5 * 60 * 1000);
+          // Re-check faster (45s) when unhealthy so transient glitches self-heal automatically
+          this._scheduleNext(this.ok ? 5 * 60 * 1000 : 45 * 1000);
         }
       };
     };
@@ -196,52 +258,6 @@
       };
     };
   </script>
-
-  <!-- Token budget banner -->
-  <div x-data="budgetBanner()" x-init="refresh()"
-       x-show="shouldShow" x-cloak x-transition
-       :class="severity === 'high'
-               ? 'border-rose-500/40 bg-rose-50 dark:bg-rose-500/10'
-               : 'border-amber-500/40 bg-amber-50 dark:bg-amber-500/10'"
-       class="rounded-2xl border px-4 py-3 flex items-start gap-3">
-    <i :class="severity === 'high' ? 'ph-fill ph-prohibit text-rose-600 dark:text-rose-400' : 'ph-fill ph-gauge text-amber-600 dark:text-amber-400'"
-       class="text-xl mt-0.5 shrink-0"></i>
-    <div class="flex-1 min-w-0">
-      <div :class="severity === 'high' ? 'text-rose-800 dark:text-rose-200' : 'text-amber-800 dark:text-amber-200'"
-           class="font-semibold text-sm">
-        <span x-show="pausedCount > 0" x-cloak>
-          Đã tạm dừng <span x-text="pausedCount"></span> việc do vượt hạn mức token
-        </span>
-        <span x-show="pausedCount === 0 && exceeded" x-cloak>
-          Vượt hạn mức token <span x-text="periodLabelVi"></span>
-        </span>
-        <span x-show="pausedCount === 0 && !exceeded" x-cloak>
-          Sắp chạm hạn mức token <span x-text="periodLabelVi"></span>
-        </span>
-      </div>
-      <div :class="severity === 'high' ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'"
-           class="mt-0.5 text-xs font-mono num">
-        <span x-text="fmt(used)"></span> / <span x-text="fmt(limit)"></span> token
-        (<span x-text="pct"></span>%) · <span x-text="actionLabelVi"></span>
-      </div>
-      <div class="mt-2 flex items-center gap-2 flex-wrap">
-        <button x-show="pausedCount > 0" x-cloak type="button" @click="resume()"
-                :disabled="resuming"
-                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                       bg-rose-600 hover:bg-rose-700 text-white transition-colors disabled:opacity-50">
-          <i class="ph ph-play" :class="resuming ? 'animate-pulse' : ''"></i>
-          <span x-text="resuming ? 'Đang mở lại...' : 'Mở lại các việc đã tạm dừng'"></span>
-        </button>
-        <a href="/setup#budget"
-           :class="severity === 'high'
-                   ? 'border-rose-300 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/10'
-                   : 'border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/10'"
-           class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors">
-          <i class="ph ph-gear"></i> Điều chỉnh hạn mức
-        </a>
-      </div>
-    </div>
-  </div>
 
   <!-- One-prompt mode -->
   {% include 'partials/one_prompt_bar.html' %}
@@ -472,7 +488,10 @@
       <div class="text-xs text-zinc-500 mt-0.5">{{ ok_today }} / {{ runs_today }} lần</div>
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500 dark:text-zinc-400">Lượng từ AI đã dùng</div>
+      <div class="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <span>Lượng từ AI đã dùng</span>
+        <a href="/setup#budget" class="text-accent-700 dark:text-accent-400 hover:underline font-medium">Hạn mức →</a>
+      </div>
       <div class="font-mono text-2xl md:text-3xl font-semibold mt-1 num">{{ tokens_today }}</div>
       <div class="text-xs text-zinc-500 mt-0.5">token trong hôm nay</div>
     </div>

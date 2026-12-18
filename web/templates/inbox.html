@@ -47,41 +47,67 @@
       {% for ap in approvals %}
         <div class="rounded-xl bg-white dark:bg-zinc-900 border border-amber-300/60 dark:border-amber-500/30 p-4 space-y-3"
              data-editable="{{ ap.editable_text or '' }}"
-             x-data="{ editedText: '', editingDraft: false, busy: false, done: false }"
-             x-init="editedText = $el.dataset.editable || ''"
+             x-data="{ origText: '', editedText: '', editingDraft: false, confirmReset: false, busy: false, done: false, get isDirty() { return this.editedText !== this.origText; } }"
+             x-init="origText = $el.dataset.editable || ''; editedText = origText;"
              x-show="!done">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-medium">
                 {{ ap.tool_name | tool_label }}
               </span>
               <a href="/activities/{{ ap.activity_id }}" class="font-semibold text-sm text-zinc-900 dark:text-zinc-100 hover:underline">
                 {{ ap.activity_name or ('Công việc #' ~ ap.activity_id) }}
               </a>
+              <span x-show="isDirty" x-cloak
+                    class="px-2 py-0.5 rounded-full bg-accent-100 dark:bg-accent-500/20 text-accent-800 dark:text-accent-300 text-[11px] font-medium">
+                Đã chỉnh sửa
+              </span>
             </div>
             <span class="font-mono text-zinc-500">{{ ap.created_at | localtime("%H:%M · %d/%m") }}</span>
           </div>
 
-          <div x-show="!editingDraft" class="text-sm bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3 whitespace-pre-wrap leading-relaxed">{{ ap.preview_text }}</div>
+          <div x-show="!editingDraft && !isDirty" class="text-sm bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3 whitespace-pre-wrap leading-relaxed">{{ ap.preview_text }}</div>
+
+          <div x-show="!editingDraft && isDirty" x-cloak class="space-y-1">
+            <div class="text-[11px] text-accent-700 dark:text-accent-400 font-medium">Nội dung bạn đã chỉnh sửa (sẽ được gửi đi khi bấm Duyệt):</div>
+            <div class="text-sm bg-accent-50/40 dark:bg-accent-500/5 border border-accent-500/40 rounded-xl p-3 whitespace-pre-wrap leading-relaxed" x-text="editedText"></div>
+          </div>
 
           <div x-show="editingDraft" x-cloak class="space-y-1.5">
-            <label class="text-xs text-zinc-500">Chỉnh sửa nội dung sẽ gửi:</label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs text-zinc-500">Chỉnh sửa nội dung sẽ gửi:</label>
+              <template x-if="isDirty && !confirmReset">
+                <button type="button" @click="confirmReset = true"
+                        class="text-[11px] text-amber-700 dark:text-amber-400 hover:underline">
+                  Khôi phục bản gốc
+                </button>
+              </template>
+              <template x-if="isDirty && confirmReset">
+                <span class="inline-flex items-center gap-1.5 text-[11px]">
+                  <span class="text-amber-700 dark:text-amber-300">Bỏ các thay đổi vừa sửa?</span>
+                  <button type="button" @click="editedText = origText; confirmReset = false"
+                          class="px-2 py-0.5 rounded bg-amber-600 text-white font-medium">Khôi phục</button>
+                  <button type="button" @click="confirmReset = false"
+                          class="px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700">Giữ lại</button>
+                </span>
+              </template>
+            </div>
             <textarea x-model="editedText" rows="5"
                       class="w-full rounded-xl border border-accent-500 bg-white dark:bg-zinc-950 p-3 text-sm leading-relaxed focus:outline-none"></textarea>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" :disabled="busy"
-                    @click="busy=true; approveDraft({{ ap.id }}, editingDraft ? editedText : null).then(ok => { busy=false; if(ok) done=true; })"
+                    @click="busy=true; approveDraft({{ ap.id }}, isDirty ? editedText : null).then(ok => { busy=false; if(ok) done=true; })"
                     class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold disabled:opacity-50">
               <i class="ph-bold ph-paper-plane-tilt"></i>
-              <span x-text="busy ? 'Đang gửi...' : 'Duyệt & Gửi ngay'"></span>
+              <span x-text="busy ? 'Đang gửi...' : (isDirty ? 'Duyệt & Gửi bản đã sửa' : 'Duyệt & Gửi ngay')"></span>
             </button>
             {% if ap.editable_text %}
-            <button type="button" @click="editingDraft = !editingDraft"
+            <button type="button" @click="editingDraft = !editingDraft; confirmReset = false"
                     class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800">
               <i class="ph ph-pencil-simple"></i>
-              <span x-text="editingDraft ? 'Xem bản gốc' : 'Sửa nội dung trước khi gửi'"></span>
+              <span x-text="editingDraft ? 'Xong (thu gọn ô sửa)' : (isDirty ? 'Tiếp tục sửa' : 'Sửa nội dung trước khi gửi')"></span>
             </button>
             {% endif %}
             <button type="button" :disabled="busy"
@@ -206,10 +232,24 @@
                    class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800">
                   <i class="ph ph-download-simple"></i> Tải về
                 </a>
-                <button type="button" @click="deleteFile(activePath)"
-                        class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
-                  <i class="ph ph-trash"></i> Xoá
-                </button>
+                <template x-if="confirmDeletePath !== activePath">
+                  <button type="button" @click="confirmDeletePath = activePath"
+                          class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+                    <i class="ph ph-trash"></i> Xoá
+                  </button>
+                </template>
+                <template x-if="confirmDeletePath === activePath">
+                  <span class="inline-flex items-center gap-1">
+                    <button type="button" @click="deleteFile(activePath)"
+                            class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold">
+                      Chắc chắn xoá
+                    </button>
+                    <button type="button" @click="confirmDeletePath = null"
+                            class="press px-2 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
+                      Huỷ
+                    </button>
+                  </span>
+                </template>
               </div>
             </div>
 
@@ -242,6 +282,7 @@ function inboxPage() {
     query: '',
     pendingCount: {{ approvals|length }},
     activePath: {{ (files[0].path if files else none) | tojson }},
+    confirmDeletePath: null,
     fileContent: '',
     fileHtml: '',
     loadingFile: false,
@@ -254,6 +295,7 @@ function inboxPage() {
 
     async openFile(path) {
       this.activePath = path;
+      this.confirmDeletePath = null;
       this.loadingFile = true;
       try {
         const r = await fetch('/api/files/content?path=' + encodeURIComponent(path));
@@ -271,11 +313,13 @@ function inboxPage() {
     },
 
     async deleteFile(path) {
-      if (!confirm('Xoá tệp "' + path + '"?')) return;
+      this.confirmDeletePath = null;
       const r = await fetch('/api/files?path=' + encodeURIComponent(path), { method: 'DELETE' });
       if (r.ok) {
         window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã xoá tệp', kind: 'success' } }));
         setTimeout(() => { location.hash = '#files'; location.reload(); }, 300);
+      } else {
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✗ Không xoá được tệp', kind: 'error' } }));
       }
     },
 

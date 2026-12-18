@@ -34,6 +34,22 @@ def is_two_way_enabled() -> bool:
         return False
 
 
+def validate_two_way_ready() -> tuple[bool, str]:
+    """Ensure an enabled Telegram connector has both bot_token and default_chat_id (S2)."""
+    tg_list = conn_db.list_by_type("telegram", enabled_only=True)
+    if not tg_list:
+        return False, "Chưa có kết nối Telegram nào đang bật. Hãy thêm kết nối Telegram trước."
+    for row in tg_list:
+        creds = row.get("credentials") or {}
+        if str(creds.get("bot_token") or "").strip() and str(creds.get("default_chat_id") or "").strip():
+            return True, ""
+    return (
+        False,
+        "Kết nối Telegram chưa có Chat ID mặc định (default_chat_id). "
+        "Hãy bấm Sửa kết nối Telegram → bấm 'Tự tìm Chat ID' rồi lưu trước khi bật Chat 2 chiều.",
+    )
+
+
 def set_two_way_enabled(enabled: bool) -> bool:
     db.set_settings({SETTING_KEY: "1" if enabled else "0"})
     sync_poller_state()
@@ -57,7 +73,9 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
             "Bạn có thể gõ tự nhiên một việc muốn tự động (VD: \"Mỗi sáng 7h báo thời tiết Hà Nội qua Telegram\" "
             "hoặc \"Sau 20 phút nữa nhắc mình tắt bếp\"), hoặc dùng lệnh nhanh:\n"
             "• /list — Xem danh sách công việc\n"
-            "• /run <số> — Chạy ngay một việc (VD: /run 1)\n"
+            "• /run <số> — Chạy thử ngay một việc (VD: /run 1)\n"
+            "• /enable <số> — Bật chạy tự động một việc\n"
+            "• /disable <số> — Tạm tắt một việc\n"
             "• /status — Xem tình trạng hôm nay & bản nháp chờ duyệt\n"
             "• /approve <số> — Duyệt & gửi bản nháp\n"
             "• /reject <số> — Huỷ bản nháp"
@@ -71,7 +89,7 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
         for a in acts[:25]:
             dot = "🟢" if a.get("enabled") else "⚪"
             lines.append(f"{dot} #{a['id']} — {a['name']}")
-        lines.append("\nGõ /run <mã số> để chạy ngay một việc.")
+        lines.append("\nGõ /run <số> để chạy thử, /enable <số> để bật, /disable <số> để tạm tắt.")
         return "\n".join(lines)
 
     if low.startswith("/status"):
@@ -89,6 +107,26 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
             lines.append(f"  ✋ #{p['id']} ({p.get('activity_name') or p['tool_name']}) — gõ /approve {p['id']} để gửi")
         return "\n".join(lines)
 
+    m_en = re.match(r"^/enable\s+#?(\d+)\b", low)
+    if m_en:
+        aid = int(m_en.group(1))
+        act = db.get_activity(aid)
+        if not act:
+            return f"❌ Không tìm thấy công việc #{aid}. Gõ /list để xem danh sách."
+        db.update_activity(aid, enabled=True)
+        notify_scheduler_reload()
+        return f"🟢 Đã bật lịch chạy tự động cho #{aid}: {act['name']}."
+
+    m_dis = re.match(r"^/disable\s+#?(\d+)\b", low)
+    if m_dis:
+        aid = int(m_dis.group(1))
+        act = db.get_activity(aid)
+        if not act:
+            return f"❌ Không tìm thấy công việc #{aid}. Gõ /list để xem danh sách."
+        db.update_activity(aid, enabled=False)
+        notify_scheduler_reload()
+        return f"⚪ Đã tạm tắt công việc #{aid}: {act['name']}."
+
     m_run = re.match(r"^/run\s+#?(\d+)\b", low)
     if m_run:
         aid = int(m_run.group(1))
@@ -96,7 +134,7 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
         if not act:
             return f"❌ Không tìm thấy công việc #{aid}. Gõ /list để xem danh sách."
         tool_registry.load_builtin_tools()
-        res = await run_activity(aid)
+        res = await run_activity(aid, force=True)
         st = res.get("status")
         if st == "success":
             out = str(res.get("output") or "(Hoàn tất)").strip()
@@ -117,7 +155,8 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
         ok = db.resolve_pending_approval(ap_id, "rejected")
         return f"🗑 Đã huỷ bản nháp #{ap_id}." if ok else f"Không tìm thấy bản nháp #{ap_id}."
 
-    # Otherwise: treat natural Vietnamese sentence as One-Prompt activity creation!
+    # Otherwise: treat natural Vietnamese sentence as One-Prompt activity draft!
+    # Security (S1): create paused (enabled=False) until user confirms via /enable or /run.
     proposal = await propose_activity(msg)
     if not proposal.get("ok"):
         return f"🤔 Tôi chưa hiểu rõ yêu cầu: {proposal.get('error')}"
@@ -132,17 +171,23 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
         trigger_type=proposal["trigger_type"],
         trigger_config=proposal["trigger_config"] or {},
         tools=proposal["tools"],
-        enabled=True,
+        enabled=False,
     )
     notify_scheduler_reload()
     sched = proposal.get("schedule_vi") or "Chạy khi bấm nút"
     tools_str = ", ".join(proposal.get("tool_labels") or []) or "Trả lời trực tiếp"
+    warn_lines = ""
+    if proposal.get("missing_connectors"):
+        warn_lines = f"\n⚠️ Lưu ý: Chưa kết nối {', '.join(proposal['missing_connectors'])}."
     return (
-        f"✨ Đã tạo và bật công việc mới #{aid}: {proposal['name']}\n"
+        f"✨ Đã tạo bản nháp công việc mới #{aid}: {proposal['name']} (đang tạm tắt để an toàn)\n"
         f"• Lịch chạy: {sched}\n"
-        f"• Công cụ: {tools_str}\n\n"
-        f"Gõ /run {aid} nếu bạn muốn chạy thử ngay lập tức!"
+        f"• Công cụ: {tools_str}{warn_lines}\n\n"
+        f"👉 Gõ /enable {aid} để bật chạy tự động, hoặc /run {aid} để chạy thử ngay!"
     )
+
+
+_MAX_CONSECUTIVE_POLL_ERRORS = 3
 
 
 class TelegramBotPoller:
@@ -150,6 +195,8 @@ class TelegramBotPoller:
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._offset = 0
+        self._consecutive_errors = 0
+        self._error_notified = False
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -166,6 +213,29 @@ class TelegramBotPoller:
         if self._task and not self._task.done():
             self._task.cancel()
         self._task = None
+
+    def _record_poll_success(self) -> None:
+        self._consecutive_errors = 0
+        self._error_notified = False
+
+    def _record_poll_error(self, detail: str) -> float:
+        """Increment consecutive error counter, emit 1 in-app alert at threshold, return backoff seconds."""
+        self._consecutive_errors += 1
+        if self._consecutive_errors >= _MAX_CONSECUTIVE_POLL_ERRORS and not self._error_notified:
+            self._error_notified = True
+            try:
+                db.create_notification(
+                    title="Bot Telegram 2 chiều bị gián đoạn kết nối",
+                    body=(
+                        f"Bot gặp lỗi {self._consecutive_errors} lần liên tiếp ({detail[:200]}). "
+                        "Hãy kiểm tra lại Bot Token hoặc Webhook trong trang Kết nối ứng dụng."
+                    ),
+                    level="error",
+                    source="telegram",
+                )
+            except Exception:
+                pass
+        return min(60.0, 8.0 * (2 ** min(self._consecutive_errors - 1, 3)))
 
     async def _loop(self) -> None:
         logger.info("Telegram 2-way assistant poller active")
@@ -187,6 +257,7 @@ class TelegramBotPoller:
                         params={"offset": self._offset, "timeout": 15, "allowed_updates": '["message"]'},
                     )
                     if r.status_code == 200:
+                        self._record_poll_success()
                         for upd in (r.json().get("result") or []):
                             uid = int(upd.get("update_id") or 0)
                             if uid >= self._offset:
@@ -202,12 +273,14 @@ class TelegramBotPoller:
                                         json={"chat_id": cid, "text": reply[:4000]},
                                     )
                     else:
-                        await asyncio.sleep(10.0)
+                        backoff = self._record_poll_error(f"HTTP {r.status_code}: {r.text[:120]}")
+                        await asyncio.sleep(backoff)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 logger.debug("Telegram poll cycle warning: %s", exc)
-                await asyncio.sleep(8.0)
+                backoff = self._record_poll_error(str(exc))
+                await asyncio.sleep(backoff)
 
 
 _poller = TelegramBotPoller()

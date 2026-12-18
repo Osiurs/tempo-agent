@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import html as html_lib
 from html.parser import HTMLParser
+import os
 import re
+import time
 import unicodedata
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -19,6 +21,20 @@ from tools.http_tools import _check_url
 
 _MAX_HTML_BYTES = 256 * 1024
 _UA = "Mozilla/5.0 (compatible; TempoAgent/0.8; +https://github.com/Osiurs/tempo-agent)"
+
+# Bounded in-memory URL cache (10 min TTL) & gentle same-host cooldown (S4)
+_PAGE_CACHE_TTL = 600.0
+_PAGE_CACHE_MAX = 64
+_HOST_MIN_INTERVAL = 10.0
+_HOST_TRACK_MAX = 128
+_PAGE_CACHE: dict[tuple[str, int], tuple[float, dict]] = {}
+_HOST_LAST_FETCH: dict[str, float] = {}
+
+
+def clear_everyday_caches() -> None:
+    """Reset in-memory page cache and host rate-limit trackers (used in tests)."""
+    _PAGE_CACHE.clear()
+    _HOST_LAST_FETCH.clear()
 
 
 class _ReadableHTMLParser(HTMLParser):
@@ -93,7 +109,7 @@ def extract_readable_text(raw_html: str, max_chars: int = 8000) -> dict:
     name="web_read_page",
     description=(
         "Đọc nội dung văn bản sạch (tiêu đề, mô tả, nội dung chính) của một trang web hoặc bài báo "
-        "từ đường link URL mà không cần RSS."
+        "từ đường link URL mà không cần RSS. Tự động lưu đệm 10 phút theo URL để tránh gọi quá dày."
     ),
     parameters={
         "type": "object",
@@ -108,10 +124,34 @@ async def web_read_page(url: str, max_chars: int = 8000) -> dict:
     err = _check_url(url)
     if err:
         return {"ok": False, "error": err}
+    clean_url = url.strip()
     limit = max(500, min(int(max_chars or 8000), 20000))
+    now = time.monotonic()
+
+    # 1. Return cached copy if fresh (protects target sites & speeds up frequent schedules)
+    cache_key = (clean_url, limit)
+    cached = _PAGE_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _PAGE_CACHE_TTL:
+        return {**cached[1], "cached": True}
+
+    # 2. Gentle same-host rate-limit so misconfigured schedules don't hammer one domain
+    host = (urlparse(clean_url).hostname or "").lower()
+    if host:
+        last_ts = _HOST_LAST_FETCH.get(host)
+        if last_ts is not None and (now - last_ts) < _HOST_MIN_INTERVAL:
+            wait_s = int(_HOST_MIN_INTERVAL - (now - last_ts)) + 1
+            return {
+                "ok": False,
+                "rate_limited": True,
+                "error": f"Trang '{host}' vừa được đọc gần đây — vui lòng đợi khoảng {wait_s} giây để tránh bị trang web chặn.",
+            }
+        if len(_HOST_LAST_FETCH) >= _HOST_TRACK_MAX:
+            _HOST_LAST_FETCH.pop(next(iter(_HOST_LAST_FETCH)), None)
+        _HOST_LAST_FETCH[host] = now
+
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"User-Agent": _UA}) as client:
-            async with client.stream("GET", url.strip()) as r:
+            async with client.stream("GET", clean_url) as r:
                 chunks: list[bytes] = []
                 total = 0
                 async for chunk in r.aiter_bytes():
@@ -123,7 +163,15 @@ async def web_read_page(url: str, max_chars: int = 8000) -> dict:
                 if not r.is_success:
                     return {"ok": False, "status": r.status_code, "error": f"Trang web trả về mã lỗi {r.status_code}."}
                 extracted = extract_readable_text(raw, max_chars=limit)
-                return {"ok": True, "url": str(r.url), **extracted}
+                res = {"ok": True, "url": str(r.url), "cached": False, **extracted}
+                if len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
+                    expired = [k for k, (ts, _) in _PAGE_CACHE.items() if (now - ts) >= _PAGE_CACHE_TTL]
+                    for k in expired:
+                        _PAGE_CACHE.pop(k, None)
+                    while len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
+                        _PAGE_CACHE.pop(next(iter(_PAGE_CACHE)), None)
+                _PAGE_CACHE[cache_key] = (now, res)
+                return res
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Không đọc được trang web: {exc}"}
 
@@ -162,9 +210,24 @@ def _parse_ddg_html(raw_html: str, limit: int = 5) -> list[dict]:
     return results
 
 
+def _get_brave_search_key() -> str:
+    key = (os.getenv("BRAVE_SEARCH_API_KEY") or "").strip()
+    if key:
+        return key
+    try:
+        from core import db
+        return (db.get_setting("BRAVE_SEARCH_API_KEY") or "").strip()
+    except Exception:
+        return ""
+
+
 @tool(
     name="web_search",
-    description="Tìm kiếm thông tin, tin tức trên Internet theo từ khoá (không cần API Key). Trả về danh sách tiêu đề, link và tóm tắt.",
+    description=(
+        "Tìm kiếm thông tin, tin tức trên Internet theo từ khoá (best-effort miễn phí không cần API Key; "
+        "tự động ưu tiên Brave Search API nếu đã cấu hình BRAVE_SEARCH_API_KEY để ổn định hơn). "
+        "Trả về danh sách tiêu đề, link và tóm tắt."
+    ),
     parameters={
         "type": "object",
         "properties": {
@@ -179,6 +242,33 @@ async def web_search(query: str, limit: int = 5) -> dict:
     if not q:
         return {"ok": False, "error": "Vui lòng nhập từ khoá tìm kiếm."}
     lim = max(1, min(int(limit or 5), 10))
+
+    # Optional Tier-1: Official Brave Search API (2,000 free queries/month, zero captcha risk)
+    brave_key = _get_brave_search_key()
+    if brave_key:
+        try:
+            async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": _UA}) as client:
+                br = await client.get(
+                    "https://api.search.brave.com/res/v1/web/search",
+                    params={"q": q, "count": lim, "search_lang": "vi"},
+                    headers={"Accept": "application/json", "X-Subscription-Token": brave_key},
+                )
+            if br.status_code == 200:
+                web_items = ((br.json() or {}).get("web") or {}).get("results") or []
+                items = [
+                    {
+                        "title": str(it.get("title") or "").strip(),
+                        "url": str(it.get("url") or "").strip(),
+                        "snippet": str(it.get("description") or "").strip()[:300],
+                    }
+                    for it in web_items[:lim]
+                    if it.get("title") and it.get("url")
+                ]
+                return {"ok": True, "source": "brave", "query": q, "count": len(items), "results": items}
+        except Exception:
+            pass  # Fall through gracefully to free DuckDuckGo HTML
+
+    # Tier-2: Zero-key best-effort DuckDuckGo HTML search
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"User-Agent": _UA}) as client:
             r = await client.post(
@@ -188,7 +278,7 @@ async def web_search(query: str, limit: int = 5) -> dict:
         if r.status_code not in (200, 202):
             return {"ok": False, "status": r.status_code, "error": f"Công cụ tìm kiếm tạm bận (HTTP {r.status_code})."}
         items = _parse_ddg_html(r.text, limit=lim)
-        return {"ok": True, "query": q, "count": len(items), "results": items}
+        return {"ok": True, "source": "duckduckgo", "query": q, "count": len(items), "results": items}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Không tìm kiếm được: {exc}"}
 

@@ -158,6 +158,57 @@ _CONNECTOR_HINTS: list[tuple[str, str, tuple[str, ...]]] = [
     ("Máy cá nhân (tempo-local)", "_local_machine", ("may ca nhan", "tren laptop", "chay lenh shell")),
 ]
 
+# Tool name prefix/exact -> (friendly Vietnamese connector label, connector type)
+_TOOL_CONNECTOR_MAP: dict[str, tuple[str, str]] = {
+    "telegram_send_message": ("Telegram", "telegram"),
+    "imap_list_inbox": ("Email (IMAP)", "imap"),
+    "imap_search": ("Email (IMAP)", "imap"),
+    "imap_read_message": ("Email (IMAP)", "imap"),
+    "smtp_send_mail": ("Email (SMTP)", "smtp"),
+    "discord_send": ("Discord", "discord_webhook"),
+    "slack_send": ("Slack", "slack_webhook"),
+    "notion_create_page": ("Notion", "notion"),
+    "notion_query_database": ("Notion", "notion"),
+    "notion_append_text": ("Notion", "notion"),
+    "github_list_issues": ("GitHub", "github"),
+    "github_create_issue": ("GitHub", "github"),
+    "github_read_file": ("GitHub", "github"),
+}
+
+
+def get_connected_status() -> tuple[set[str], bool]:
+    """Return (enabled_connector_types, has_paired_local_machine)."""
+    enabled_connector_types: set[str] = set()
+    has_paired_machine = False
+    try:
+        from core import connectors as conn_db, db
+        enabled_connector_types = {c["type"] for c in conn_db.list_connectors() if c.get("enabled")}
+        has_paired_machine = len(db.list_machines()) > 0
+    except Exception:
+        pass
+    return enabled_connector_types, has_paired_machine
+
+
+def tool_connector_status(
+    tool_name: str,
+    enabled_connector_types: set[str] | None = None,
+    has_paired_machine: bool | None = None,
+) -> dict:
+    """Return {'ready': bool, 'missing_connector': str | None} for a single tool."""
+    if enabled_connector_types is None or has_paired_machine is None:
+        enabled_connector_types, has_paired_machine = get_connected_status()
+    if tool_name.startswith("local_"):
+        if has_paired_machine:
+            return {"ready": True, "missing_connector": None}
+        return {"ready": False, "missing_connector": "Máy cá nhân (tempo-local)"}
+    req = _TOOL_CONNECTOR_MAP.get(tool_name)
+    if not req:
+        return {"ready": True, "missing_connector": None}
+    label, ctype = req
+    if ctype in enabled_connector_types:
+        return {"ready": True, "missing_connector": None}
+    return {"ready": False, "missing_connector": label}
+
 
 def _extract_tool_dicts(available_tools: list[ToolSpec] | list[dict]) -> list[dict]:
     out = []
@@ -179,25 +230,30 @@ def _extract_tool_dicts(available_tools: list[ToolSpec] | list[dict]) -> list[di
     return out
 
 
-def detect_missing_connectors(prompt: str, available_names: set[str] | None = None) -> list[str]:
+def detect_missing_connectors(
+    prompt: str,
+    available_names: set[str] | None = None,
+    selected_tools: list[str] | None = None,
+) -> list[str]:
     norm = _normalize(prompt)
-    enabled_connector_types: set[str] = set()
-    has_paired_machine = False
-    try:
-        from core import connectors as conn_db, db
-        enabled_connector_types = {c["type"] for c in conn_db.list_connectors() if c.get("enabled")}
-        has_paired_machine = len(db.list_machines()) > 0
-    except Exception:
-        pass
+    enabled_connector_types, has_paired_machine = get_connected_status()
 
     missing: list[str] = []
     for label, ctype, keywords in _CONNECTOR_HINTS:
         if any(kw in norm for kw in keywords):
             if ctype == "_local_machine":
-                if not has_paired_machine:
+                if not has_paired_machine and label not in missing:
                     missing.append(label)
-            elif ctype not in enabled_connector_types:
+            elif ctype not in enabled_connector_types and label not in missing:
                 missing.append(label)
+
+    # Also detect connectors required by any selected tool (e.g. LLM picked notion_create_page)
+    for tname in (selected_tools or []):
+        st = tool_connector_status(tname, enabled_connector_types, has_paired_machine)
+        lbl = st.get("missing_connector")
+        if lbl and lbl not in missing:
+            missing.append(lbl)
+
     return missing
 
 
@@ -326,6 +382,7 @@ async def suggest_tools(
             picks, reason = _parse_llm_tool_json(resp.content, avail_set)
             if picks or (resp.content and "tools" in resp.content):
                 labels = [friendly_tool_label(n) for n in picks]
+                missing = detect_missing_connectors(clean_prompt, avail_set, selected_tools=picks)
                 if not reason:
                     reason = (
                         "AI đã chọn sẵn: " + ", ".join(labels)
@@ -344,6 +401,7 @@ async def suggest_tools(
             logger.debug("LLM tool suggestion fell back to heuristics: %s", exc)
 
     labels = [friendly_tool_label(n) for n in heuristic_picks]
+    missing = detect_missing_connectors(clean_prompt, avail_set, selected_tools=heuristic_picks)
     if labels:
         reason = "Đã tự động chọn công cụ phù hợp: " + ", ".join(labels) + "."
     else:

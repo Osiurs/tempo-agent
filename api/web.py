@@ -275,67 +275,12 @@ def _nav_counts():
         return None
 
 
-# ---------- LLM health check (cached ~5 minutes) ----------
-_LLM_HEALTH_CACHE: dict = {"ts": 0.0, "ok": True, "error": None, "code": None, "checked": False}
-_LLM_HEALTH_TTL = 300.0  # seconds
-
-
-async def _check_llm_health(force: bool = False) -> dict:
-    """Ping LLM endpoint with a minimal request to detect dead key / dead server.
-    Caches result for ~5 minutes. Returns {ok, error, code, checked_at_sec}."""
-    import time
-    now = time.time()
-    if not force and _LLM_HEALTH_CACHE["checked"] and (now - _LLM_HEALTH_CACHE["ts"]) < _LLM_HEALTH_TTL:
-        return _snapshot_llm_health(now)
-    base = (config.llm_api_base or "").strip().rstrip("/")
-    key = (config.llm_api_key or "").strip()
-    model = (config.llm_model or "").strip()
-    provider = (config.llm_provider or "openai").strip().lower()
-    if not base or not model:
-        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": "Chưa cài đặt endpoint hoặc model.", "code": None, "checked": True})
-        return _snapshot_llm_health(now)
-    if not key and not is_local_endpoint(base):
-        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": "Chưa có API Key.", "code": None, "checked": True})
-        return _snapshot_llm_health(now)
-    try:
-        import httpx
-        if provider == "anthropic":
-            anth_base = base[:-3] if base.endswith("/v1") else base
-            url = f"{anth_base}/v1/messages"
-            headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
-            body = {"model": model, "max_tokens": 4, "messages": [{"role": "user", "content": "ping"}]}
-        else:
-            url = f"{base}/chat/completions"
-            headers = {"Content-Type": "application/json"}
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
-            body = {"model": model, "max_tokens": 4, "messages": [{"role": "user", "content": "ping"}]}
-        async with httpx.AsyncClient(timeout=8) as c:
-            r = await c.post(url, headers=headers, json=body)
-        if r.status_code == 200:
-            _LLM_HEALTH_CACHE.update({"ts": now, "ok": True, "error": None, "code": 200, "checked": True})
-        else:
-            from agent.errors import translate_http_status
-            err = translate_http_status(r.status_code, body=r.text, url=url)
-            _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": err.user_message, "code": r.status_code, "checked": True})
-    except Exception as e:  # noqa: BLE001
-        from agent.errors import translate_llm_error
-        err = translate_llm_error(e)
-        _LLM_HEALTH_CACHE.update({"ts": now, "ok": False, "error": err.user_message, "code": None, "checked": True})
-    return _snapshot_llm_health(now)
-
-
-def _snapshot_llm_health(now: float) -> dict:
-    import time as _t
-    ts = _LLM_HEALTH_CACHE.get("ts") or 0.0
-    age = max(0, int((now or _t.time()) - ts)) if ts else None
-    return {
-        "ok": bool(_LLM_HEALTH_CACHE.get("ok")),
-        "error": _LLM_HEALTH_CACHE.get("error"),
-        "code": _LLM_HEALTH_CACHE.get("code"),
-        "age_seconds": age,
-        "checked": bool(_LLM_HEALTH_CACHE.get("checked")),
-    }
+# ---------- LLM health check (cached ~5 minutes OK, 30s error; auto-clears on live LLM success) ----------
+from agent.health import (  # noqa: E402
+    _STATE as _LLM_HEALTH_CACHE,
+    check_llm_health as _check_llm_health,
+    snapshot_llm_health as _snapshot_llm_health,
+)
 
 
 def _system_status() -> dict:

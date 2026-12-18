@@ -157,10 +157,15 @@
 
       <div class="text-zinc-500 md:text-right">Khả năng sử dụng</div>
       <div class="flex flex-wrap gap-1.5">
-        <template x-for="(label, i) in (proposal && proposal.tool_labels) || []" :key="i">
-          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs">
-            <i class="ph ph-check-circle text-accent-600 text-[11px]"></i>
-            <span class="font-medium" x-text="label"></span>
+        <template x-for="(item, i) in (proposal && (proposal.tool_items || (proposal.tool_labels || []).map(l => ({label: l, ready: true})))) || []" :key="i">
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs border"
+                :class="item.ready === false
+                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-400/50 text-amber-800 dark:text-amber-300'
+                  : 'bg-zinc-100 dark:bg-zinc-800 border-transparent'">
+            <i class="ph text-[11px]"
+               :class="item.ready === false ? 'ph-warning text-amber-600 dark:text-amber-400' : 'ph-check-circle text-accent-600'"></i>
+            <span class="font-medium" x-text="item.label"></span>
+            <span x-show="item.ready === false" class="text-[10.5px] opacity-80">(Chưa kết nối)</span>
           </span>
         </template>
         <template x-if="proposal && (!proposal.tool_labels || proposal.tool_labels.length === 0)">
@@ -170,11 +175,22 @@
     </div>
 
     <template x-if="proposal && proposal.warnings && proposal.warnings.length > 0">
-      <div class="rounded-lg border border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/5 p-2.5 text-xs text-amber-800 dark:text-amber-300 space-y-1">
-        <template x-for="(w, i) in proposal.warnings" :key="i">
-          <div class="flex items-start gap-1.5">
-            <i class="ph ph-warning text-amber-600 dark:text-amber-400 mt-0.5 shrink-0"></i>
-            <span x-text="w"></span>
+      <div class="rounded-lg border border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300 space-y-2">
+        <div class="space-y-1">
+          <template x-for="(w, i) in proposal.warnings" :key="i">
+            <div class="flex items-start gap-1.5">
+              <i class="ph ph-warning text-amber-600 dark:text-amber-400 mt-0.5 shrink-0"></i>
+              <span x-text="w"></span>
+            </div>
+          </template>
+        </div>
+        <template x-if="proposal.missing_connectors && proposal.missing_connectors.length > 0">
+          <div class="pt-0.5">
+            <a href="/connectors"
+               class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium text-[11.5px] transition-colors">
+              <i class="ph ph-plugs-connected"></i>
+              <span>Mở Kết nối ứng dụng ngay →</span>
+            </a>
           </div>
         </template>
       </div>
@@ -379,6 +395,9 @@
             return;
           }
           this.proposal = body;
+          if (body.source === 'llm') {
+            window.dispatchEvent(new CustomEvent('llm-health-ok'));
+          }
         } catch (e) {
           window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✗ Không kết nối được máy chủ', kind: 'error'}}));
         } finally {
@@ -401,6 +420,9 @@
             })
           });
           this.previewResult = await r.json();
+          if (this.previewResult && this.previewResult.ok) {
+            window.dispatchEvent(new CustomEvent('llm-health-ok'));
+          }
         } catch (e) {
           this.previewResult = { ok: false, error: 'Không kết nối được máy chủ' };
         } finally {
@@ -425,6 +447,7 @@
             return;
           }
           this.enhanceResult = body;
+          window.dispatchEvent(new CustomEvent('llm-health-ok'));
         } catch (e) {
           window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✗ Không kết nối được máy chủ', kind: 'error'}}));
         } finally {
