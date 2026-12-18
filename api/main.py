@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.6.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.7.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -331,6 +331,38 @@ async def api_propose_activity(data: _ProposeActivityIn):
     the UI calls POST /api/activities afterwards if the user confirms."""
     from agent.activity_wizard import propose_activity
     return await propose_activity(data.text)
+
+
+class _PromptHintsIn(_BM):
+    text: str
+
+
+@app.post("/api/activities/prompt-hints")
+def api_prompt_hints(data: _PromptHintsIn):
+    """Layer 1 — passive vagueness detection. Pure regex, no LLM. Returns one
+    tip + which fields are missing. Safe to call on every keystroke."""
+    from agent.prompt_hints import detect_missing_fields, suggest_hint
+    fields = detect_missing_fields(data.text)
+    return {
+        "ok": True,
+        "has_time": fields["has_time"],
+        "has_action": fields["has_action"],
+        "has_destination": fields["has_destination"],
+        "missing": fields["missing"],
+        "hint": suggest_hint(data.text),
+    }
+
+
+class _EnhancePromptIn(_BM):
+    text: str
+
+
+@app.post("/api/activities/enhance-prompt")
+async def api_enhance_prompt(data: _EnhancePromptIn):
+    """Layer 3 — rewrite a vague sentence through the LLM, returning both
+    original and enhanced so the UI can show the diff. Does NOT auto-apply."""
+    from agent.activity_wizard import enhance_prompt
+    return await enhance_prompt(data.text)
 
 
 class _CreateFromPromptIn(_BM):

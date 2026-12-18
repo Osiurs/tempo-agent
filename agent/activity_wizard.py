@@ -32,6 +32,10 @@ import re
 
 from agent import tools as tool_registry
 from agent.llm import get_llm, is_local_endpoint
+from agent.prompt_hints import (
+    detect_missing_fields,
+    generate_clarification_questions,
+)
 from agent.suggest import (
     detect_missing_connectors,
     heuristic_suggest_tools,
@@ -247,6 +251,14 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
     else:
         confidence = "low"
 
+    # Layer 2: only surface clarification questions when the proposal is weak
+    # AND the sentence is genuinely missing something concrete. On "high" we
+    # trust the LLM filled the gaps itself (e.g. picked a sensible default
+    # schedule); nagging the user then would feel worse than the gain.
+    clarification_questions: list[dict] = []
+    if confidence != "high":
+        clarification_questions = generate_clarification_questions(text)
+
     return {
         "ok": True,
         "name": name,
@@ -261,4 +273,90 @@ async def propose_activity(user_text: str, *, timeout: float = 12.0) -> dict:
         "warnings": warnings,
         "source": source,
         "confidence": confidence,
+        "needs_clarification": bool(clarification_questions),
+        "clarification_questions": clarification_questions,
+    }
+
+
+# ---- Layer 3: enhance_prompt ------------------------------------------------
+
+_ENHANCE_SYSTEM_PROMPT = (
+    "Bạn là trợ lý Tempo. Người dùng viết một câu mô tả việc họ muốn Tempo "
+    "tự động làm, nhưng câu đó CHƯA ĐỦ RÕ để một AI khác có thể chạy ngay.\n\n"
+    "Hãy VIẾT LẠI câu đó thành một yêu cầu rõ ràng, giữ nguyên ý định, bổ "
+    "sung những phần thiếu (thời gian chạy, hành động cụ thể, nơi nhận kết "
+    "quả) bằng giả định hợp lý và khả thi. Không bịa thông tin cá nhân.\n\n"
+    "Trả về ĐÚNG MỘT JSON:\n"
+    "{\n"
+    '  "enhanced":    "Câu đã viết lại — 1 đến 2 câu, tiếng Việt tự nhiên",\n'
+    '  "explanation": "1 câu NGẮN giải thích bạn đã thêm/làm rõ phần nào '
+    '(VD: Đã thêm thời gian chạy và nơi nhận kết quả)"\n'
+    "}\n"
+)
+
+
+async def enhance_prompt(text: str, *, timeout: float = 10.0) -> dict:
+    """Layer 3 — rewrite a vague sentence into something Tempo can work with.
+
+    Returns {"ok": bool, "original": str, "enhanced": str, "explanation": str,
+             "error": str|None}. Never raises.
+    """
+    original = (text or "").strip()
+    if not original:
+        return {
+            "ok": False,
+            "original": "",
+            "enhanced": "",
+            "explanation": "",
+            "error": "Hãy gõ vài chữ trước khi nhờ Tempo viết lại.",
+        }
+
+    llm_ready = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
+    if not llm_ready:
+        return {
+            "ok": False,
+            "original": original,
+            "enhanced": "",
+            "explanation": "",
+            "error": "Chưa cấu hình API Key AI — mở trang Thiết lập để bật.",
+        }
+
+    try:
+        llm = get_llm()
+        resp = await asyncio.wait_for(
+            llm.chat(
+                messages=[{"role": "user", "content": original}],
+                tools=None,
+                system=_ENHANCE_SYSTEM_PROMPT,
+                max_retries=1,
+            ),
+            timeout=timeout,
+        )
+        parsed = _coerce_proposal_json(resp.content) or {}
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("enhance_prompt LLM call failed: %s", exc)
+        return {
+            "ok": False,
+            "original": original,
+            "enhanced": "",
+            "explanation": "",
+            "error": "AI không trả lời kịp — thử lại sau.",
+        }
+
+    enhanced = _clamp(parsed.get("enhanced") or "", _MAX_PROMPT_CHARS)
+    explanation = _clamp(parsed.get("explanation") or "", 160)
+    if not enhanced or enhanced == original:
+        return {
+            "ok": False,
+            "original": original,
+            "enhanced": "",
+            "explanation": "",
+            "error": "AI không có gì để viết lại — câu của bạn đã khá rõ.",
+        }
+    return {
+        "ok": True,
+        "original": original,
+        "enhanced": enhanced,
+        "explanation": explanation or "Tempo đã làm rõ câu của bạn.",
+        "error": None,
     }
