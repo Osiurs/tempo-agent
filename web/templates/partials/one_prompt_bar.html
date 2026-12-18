@@ -1,0 +1,253 @@
+{# One-prompt mode UI.
+
+Flow:
+1. User types a sentence, hits "Tạo giúp tôi" (or Ctrl+Enter).
+2. Alpine POSTs to /api/activities/propose and swaps the preview in.
+3. User reviews name / prompt / schedule / tools / warnings.
+4. "Tạo và bật" calls /api/activities (via proposal fields) -> /activities.
+   "Chỉnh lại thủ công" -> dispatches 'open-activity-form' with the proposal
+   so the existing form opens pre-filled (user can tweak before save).
+#}
+<section x-data="onePrompt()" class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-br from-accent-50/60 to-transparent dark:from-accent-500/5 p-5 space-y-3">
+  <div class="flex items-start gap-3">
+    <div class="shrink-0 w-10 h-10 rounded-xl bg-accent-100 dark:bg-accent-500/15 flex items-center justify-center">
+      <i class="ph-fill ph-sparkle text-accent-700 dark:text-accent-400 text-lg"></i>
+    </div>
+    <div class="flex-1 min-w-0">
+      <h2 class="font-semibold tracking-tight">Nói với Tempo bạn muốn làm gì tự động</h2>
+      <p class="text-xs text-zinc-500 mt-0.5">
+        Gõ 1 câu — Tempo tự đoán tên việc, câu lệnh cho AI, lịch chạy và công cụ cần bật. Bạn chỉ cần xem lại rồi bấm Tạo.
+      </p>
+    </div>
+  </div>
+
+  <div class="relative">
+    <textarea x-model="text" @keydown.ctrl.enter.prevent="propose()" @keydown.meta.enter.prevent="propose()"
+              :disabled="loading"
+              rows="2"
+              placeholder="VD: Mỗi sáng 7h gửi tóm tắt tin tức VnExpress qua Telegram cho tôi"
+              class="w-full px-4 py-3 pr-32 rounded-xl border border-zinc-200 dark:border-zinc-800
+                     bg-white dark:bg-zinc-900 text-sm leading-relaxed
+                     focus:outline-none focus:border-accent-500 dark:focus:border-accent-500 resize-none
+                     disabled:opacity-60"></textarea>
+    <button type="button" @click="propose()"
+            :disabled="loading || !text.trim()"
+            class="absolute right-2 bottom-2 press inline-flex items-center gap-1.5 px-3 h-9 rounded-lg
+                   bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold
+                   disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+      <i class="ph ph-sparkle" :class="loading ? 'animate-spin' : ''" x-show="!loading" x-cloak></i>
+      <i class="ph ph-circle-notch animate-spin" x-show="loading" x-cloak></i>
+      <span x-text="loading ? 'Đang phân tích...' : 'Tạo giúp tôi'"></span>
+    </button>
+  </div>
+
+  <!-- Example chips (click to fill) -->
+  <div class="flex flex-wrap gap-1.5 text-[11px]">
+    <span class="text-zinc-400">Thử nhanh:</span>
+    <template x-for="ex in examples" :key="ex">
+      <button type="button" @click="text = ex; $nextTick(() => propose())"
+              class="px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
+                     hover:border-accent-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors"
+              x-text="ex"></button>
+    </template>
+  </div>
+
+  <!-- Preview card -->
+  <div x-show="proposal" x-cloak x-transition
+       class="rounded-xl border bg-white dark:bg-zinc-900 p-4 space-y-3"
+       :class="confidenceBorder">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-[10px] font-mono uppercase tracking-wider mb-1"
+             :class="confidenceLabel.color"
+             x-text="confidenceLabel.text"></div>
+        <div class="font-semibold tracking-tight text-base" x-text="proposal && proposal.name"></div>
+        <div x-show="proposal && proposal.description" x-cloak
+             class="text-xs text-zinc-500 mt-0.5" x-text="proposal && proposal.description"></div>
+      </div>
+      <button type="button" @click="proposal = null"
+              class="shrink-0 p-1 rounded-md text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Đóng xem trước">
+        <i class="ph ph-x"></i>
+      </button>
+    </div>
+
+    <div class="grid gap-3 md:grid-cols-[auto_1fr] text-xs items-start">
+      <div class="text-zinc-500 md:text-right">Yêu cầu cho AI khi chạy</div>
+      <pre class="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5
+                  text-xs font-mono whitespace-pre-wrap max-h-40 overflow-auto"
+           x-text="proposal && proposal.prompt"></pre>
+
+      <div class="text-zinc-500 md:text-right">Lịch chạy</div>
+      <div>
+        <template x-if="proposal && proposal.trigger_type === 'schedule'">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400 font-medium">
+            <i class="ph ph-calendar"></i>
+            <span x-text="proposal.schedule_vi"></span>
+          </div>
+        </template>
+        <template x-if="proposal && proposal.trigger_type !== 'schedule'">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+            <i class="ph ph-hand-pointing"></i>
+            <span>Chạy khi bấm nút</span>
+          </div>
+        </template>
+      </div>
+
+      <div class="text-zinc-500 md:text-right">Công cụ AI sẽ dùng</div>
+      <div class="flex flex-wrap gap-1.5">
+        <template x-for="(label, i) in (proposal && proposal.tool_labels) || []" :key="i">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-xs">
+            <i class="ph ph-wrench text-accent-600 text-[10px]"></i>
+            <span class="font-medium" x-text="label"></span>
+          </span>
+        </template>
+        <template x-if="proposal && (!proposal.tool_labels || proposal.tool_labels.length === 0)">
+          <span class="text-zinc-400 text-xs italic">(không cần tool đặc biệt)</span>
+        </template>
+      </div>
+    </div>
+
+    <!-- Warnings -->
+    <template x-if="proposal && proposal.warnings && proposal.warnings.length > 0">
+      <div class="rounded-lg border border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/5 p-2.5 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+        <template x-for="(w, i) in proposal.warnings" :key="i">
+          <div class="flex items-start gap-1.5">
+            <i class="ph ph-warning text-amber-600 dark:text-amber-400 mt-0.5 shrink-0"></i>
+            <span x-text="w"></span>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <div class="flex flex-wrap items-center gap-2 pt-1">
+      <button type="button" @click="createNow(true)"
+              :disabled="creating"
+              class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg
+                     bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold
+                     disabled:opacity-60 disabled:cursor-wait transition-colors">
+        <i class="ph-bold ph-check" x-show="!creating" x-cloak></i>
+        <i class="ph ph-circle-notch animate-spin" x-show="creating" x-cloak></i>
+        <span x-text="creating ? 'Đang tạo...' : 'Tạo và bật ngay'"></span>
+      </button>
+      <button type="button" @click="createNow(false)"
+              :disabled="creating"
+              class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-lg
+                     border border-zinc-200 dark:border-zinc-800 text-sm font-medium
+                     hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-60">
+        <i class="ph ph-pause"></i> Tạo nhưng chưa bật
+      </button>
+      <button type="button" @click="editInForm()"
+              class="press inline-flex items-center gap-1.5 px-3 py-2 rounded-lg
+                     border border-zinc-200 dark:border-zinc-800 text-sm font-medium
+                     hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
+        <i class="ph ph-pencil-simple"></i> Chỉnh lại thủ công
+      </button>
+      <span class="text-[11px] text-zinc-400 ml-auto" x-show="proposal && proposal.source === 'heuristic'" x-cloak>
+        ⚠ Tạo không có AI (vì API Key chưa sẵn sàng) — kiểm tra kỹ trước khi bật
+      </span>
+    </div>
+  </div>
+</section>
+
+<script>
+  window.onePrompt = function () {
+    return {
+      text: '',
+      loading: false,
+      creating: false,
+      proposal: null,
+      examples: [
+        'Mỗi sáng 7h gửi tóm tắt tin VnExpress qua Telegram',
+        'Mỗi giờ ghi vào nhật ký nhiệt độ hiện tại từ wttr.in',
+        'Mỗi Chủ nhật 20h tạo file review-tuan.md'
+      ],
+      get confidenceBorder() {
+        if (!this.proposal) return 'border-zinc-200 dark:border-zinc-800';
+        if (this.proposal.confidence === 'high') return 'border-accent-500/50';
+        if (this.proposal.confidence === 'medium') return 'border-amber-500/40';
+        return 'border-zinc-300 dark:border-zinc-700';
+      },
+      get confidenceLabel() {
+        if (!this.proposal) return {text: '', color: ''};
+        if (this.proposal.confidence === 'high') return {
+          text: '✨ TEMPO HIỂU RÕ YÊU CẦU',
+          color: 'text-accent-700 dark:text-accent-400'
+        };
+        if (this.proposal.confidence === 'medium') return {
+          text: '⚠ TEMPO ĐOÁN — HÃY XEM LẠI',
+          color: 'text-amber-700 dark:text-amber-400'
+        };
+        return {
+          text: '⚠ ĐOÁN THEO QUY TẮC (KHÔNG DÙNG AI)',
+          color: 'text-zinc-500 dark:text-zinc-400'
+        };
+      },
+      async propose() {
+        const text = this.text.trim();
+        if (!text || this.loading) return;
+        this.loading = true;
+        this.proposal = null;
+        try {
+          const r = await fetch('/api/activities/propose', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({text})
+          });
+          const body = await r.json();
+          if (!r.ok || !body.ok) {
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: '✗ ' + (body.error || 'Không phân tích được yêu cầu')
+            }));
+            return;
+          }
+          this.proposal = body;
+        } catch (e) {
+          window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Không kết nối được máy chủ'}));
+        } finally {
+          this.loading = false;
+        }
+      },
+      async createNow(enabled) {
+        if (!this.proposal || this.creating) return;
+        this.creating = true;
+        try {
+          const r = await fetch('/api/activities/from-prompt', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({text: this.text.trim(), enabled})
+          });
+          const body = await r.json();
+          if (!r.ok) {
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: '✗ ' + (body.detail || body.error || 'Tạo thất bại')
+            }));
+            return;
+          }
+          window.dispatchEvent(new CustomEvent('toast', {
+            detail: '✓ Đã tạo: ' + body.name
+          }));
+          setTimeout(() => { location.href = '/activities/' + body.id; }, 500);
+        } catch (e) {
+          window.dispatchEvent(new CustomEvent('toast', {detail: '✗ Không kết nối được máy chủ'}));
+        } finally {
+          this.creating = false;
+        }
+      },
+      editInForm() {
+        if (!this.proposal) return;
+        // Open the existing activity form pre-filled with the proposal.
+        const seed = {
+          id: null,
+          name: this.proposal.name,
+          description: this.proposal.description,
+          prompt: this.proposal.prompt,
+          trigger_type: this.proposal.trigger_type,
+          trigger_config: this.proposal.trigger_config,
+          tools: this.proposal.tools,
+          enabled: true
+        };
+        window.dispatchEvent(new CustomEvent('open-activity-form', {detail: seed}));
+      }
+    };
+  };
+</script>

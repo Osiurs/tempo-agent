@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.5.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.6.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -318,6 +318,64 @@ async def api_suggest_tools(data: _SuggestToolsIn):
         available_tools=tool_registry.list_tools(),
         use_llm=data.use_llm,
     )
+
+
+class _ProposeActivityIn(_BM):
+    text: str
+
+
+@app.post("/api/activities/propose")
+async def api_propose_activity(data: _ProposeActivityIn):
+    """One-prompt mode — user gives a sentence, agent drafts {name, prompt,
+    schedule, tools, warnings} for them to review. Does NOT create anything;
+    the UI calls POST /api/activities afterwards if the user confirms."""
+    from agent.activity_wizard import propose_activity
+    return await propose_activity(data.text)
+
+
+class _CreateFromPromptIn(_BM):
+    text: str
+    profile_id: int | None = None
+    enabled: bool = True
+
+
+@app.post("/api/activities/from-prompt", response_model=ActivityRead)
+async def api_create_activity_from_prompt(data: _CreateFromPromptIn):
+    """Create AND save in one shot — intended ONLY for callers that have
+    already shown the user the preview and gotten a confirm. The generic
+    `/api/activities/propose` endpoint is what the Dashboard prompt bar
+    uses for the preview step."""
+    from agent.activity_wizard import propose_activity
+    proposal = await propose_activity(data.text)
+    if not proposal.get("ok"):
+        raise HTTPException(400, proposal.get("error") or "Không hiểu yêu cầu.")
+
+    pid = data.profile_id
+    if not pid or not db.get_profile(pid):
+        existing = db.list_profiles()
+        if existing:
+            pid = existing[0]["id"]
+        else:
+            pid = db.create_profile(
+                name="Mặc định",
+                description="Nhóm công việc tự động 24/7",
+                time_window=None,
+                enabled=True,
+            )
+
+    _validate_schedule_trigger(proposal["trigger_type"], proposal["trigger_config"])
+    aid = db.create_activity(
+        profile_id=pid,
+        name=proposal["name"],
+        description=proposal["description"],
+        prompt=proposal["prompt"],
+        trigger_type=proposal["trigger_type"],
+        trigger_config=proposal["trigger_config"],
+        tools=proposal["tools"],
+        enabled=bool(data.enabled),
+    )
+    notify_scheduler_reload()
+    return db.get_activity(aid)
 
 
 class _NaturalCronIn(_BM):

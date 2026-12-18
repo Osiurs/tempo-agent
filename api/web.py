@@ -657,6 +657,10 @@ def page_dashboard(request: Request):
     onboarding["all_done"] = onboarding["has_llm"] and onboarding["has_profile"] and onboarding["has_activity"]
     manual_only_count = sum(1 for a in activities if a.get("trigger_type") != "schedule")
 
+    # Form modal (included via partials/activity_form_script.html) needs
+    # profiles + chain_choices to render its dropdowns. The One-prompt bar's
+    # "Chỉnh lại thủ công" button triggers that form.
+    chain_choices = [{"id": item["id"], "name": item["name"]} for item in activities]
     return _tpl(request, "dashboard.html",
         status=sys_status,
         onboarding=onboarding,
@@ -677,6 +681,8 @@ def page_dashboard(request: Request):
         error_items=error_items,
         recent_runs=recent_runs,
         next_minute_label=next_minute_label,
+        profiles=profiles,
+        chain_choices=chain_choices,
     )
 
 

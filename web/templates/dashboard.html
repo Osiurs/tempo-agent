@@ -164,6 +164,9 @@
     </div>
   </div>
 
+  <!-- One-prompt mode: say what you want, Tempo drafts the whole Activity -->
+  {% include 'partials/one_prompt_bar.html' %}
+
   <!-- Header -->
   <header class="flex flex-wrap items-end justify-between gap-4">
     <div>
@@ -522,4 +525,8 @@
   </section>
 
 </div>
+
+{# Activity form modal — registered so the One-prompt bar's "Chỉnh lại thủ công"
+   button can dispatch 'open-activity-form' with the proposal as seed. #}
+{% include 'partials/activity_form_script.html' %}
 {% endblock %}
