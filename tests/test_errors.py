@@ -141,14 +141,19 @@ def test_normalize_success_passes_through():
 
 
 def test_normalize_http_status_translates_to_friendly():
-    """Connector returns raw body + status — the dispatcher must translate."""
+    """Connector returns raw body + status — the dispatcher must translate with connector wording (not LLM/model wording)."""
+    from tools.connectors.testing import CONNECTOR_STATUS_MESSAGES
     raw = {"ok": False, "status": 401, "error": '{"message":"bad token"}'}
     out = _normalize_failure(raw)
     assert out["ok"] is False
     assert out["status"] == 401
-    assert out["error"] == STATUS_MESSAGES[401]
+    assert out["error"] == CONNECTOR_STATUS_MESSAGES[401]
     assert "HTTP 401" in out["raw"]
     assert "bad token" in out["raw"]
+
+    out_404 = _normalize_failure({"ok": False, "status": 404, "error": "Not Found"}, ctype="telegram")
+    assert "model không tồn tại" not in out_404["error"].lower()
+    assert "telegram" in out_404["error"].lower()
 
 
 def test_normalize_application_error_kept_but_raw_mirrored():

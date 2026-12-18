@@ -146,6 +146,10 @@ def test_ssrf_open_redirect_blocked_before_second_hop(monkeypatch):
         called_urls.append(str(url))
         return _FakeRedirectResp(301, "http://[::ffff:169.254.169.254]/latest/meta-data/")
 
+    monkeypatch.setattr(
+        "tools.net_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
     monkeypatch.setattr("tools.http_tools.httpx.AsyncClient.request", fake_request)
     monkeypatch.setattr("httpx.Client.stream", fake_sync_stream)
     monkeypatch.setattr("tools.everyday.httpx.AsyncClient.stream", fake_async_stream)

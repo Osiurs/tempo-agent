@@ -1,14 +1,19 @@
 """CRUD + credential encryption for external-service connectors.
 
-Credentials are encrypted at rest with Fernet (symmetric AES). The key is
-auto-generated on first use and stored in the settings table so the user
-never sees it. If the key is lost, all saved credentials become
-unrecoverable — users will have to re-enter them.
+Credentials are encrypted at rest with Fernet (symmetric AES).
+Key loading priority (#3.4 hardening — key is NEVER stored inside tempo.db):
+1. `FERNET_KEY` environment variable (recommended for production / Docker).
+   Set `REQUIRE_ENV_FERNET_KEY=true` to refuse starting without an env key.
+2. Separate `0600`-permissioned keyfile (`FERNET_KEY_FILE` env var, or
+   `<db_dir>/.fernet.key` by default). Any legacy `FERNET_KEY` row found in
+   the `settings` table of `tempo.db` is migrated once to the keyfile and
+   immediately deleted from SQLite so a leaked `.db` backup never exposes the key.
 """
 from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -19,7 +24,46 @@ from core.config import config
 
 _SETTINGS_KEY = "FERNET_KEY"
 _cipher: Fernet | None = None
-_cipher_scope: tuple[str, str] | None = None
+_cipher_scope: tuple[str, str, str] | None = None
+_cipher_key_cache: str = ""
+_cipher_source: str = "keyfile"
+
+
+def fernet_key_file_path() -> Path:
+    """Return the resolved path of the external 0600 Fernet key file."""
+    override = (os.getenv("FERNET_KEY_FILE") or "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    db_file = Path(config.database_path).expanduser().resolve()
+    return db_file.parent / ".fernet.key"
+
+
+def fernet_key_source() -> str:
+    """Return 'env' if FERNET_KEY comes from environment, else 'keyfile'."""
+    _get_cipher()
+    return _cipher_source
+
+
+def _write_key_file_0600(path: Path, key: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(str(path), flags, 0o600)
+    try:
+        os.write(fd, (key.strip() + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _purge_legacy_db_key() -> None:
+    try:
+        with db.connect() as conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (_SETTINGS_KEY,))
+    except Exception:
+        pass
 
 
 def get_secret_key_bytes() -> bytes:
@@ -28,33 +72,60 @@ def get_secret_key_bytes() -> bytes:
     return (_cipher_key_cache or "tempo-default").encode("utf-8")
 
 
-_cipher_key_cache: str = ""
-
-
 def _get_cipher() -> Fernet:
-    global _cipher, _cipher_scope, _cipher_key_cache
+    global _cipher, _cipher_scope, _cipher_key_cache, _cipher_source
     env_key = (os.getenv(_SETTINGS_KEY) or config.fernet_key or "").strip()
-    scope = (str(config.database_path), env_key)
-    if _cipher is not None and _cipher_scope == scope:
+    key_file = fernet_key_file_path()
+    require_env = (os.getenv("REQUIRE_ENV_FERNET_KEY") or "").strip().lower() in ("1", "true", "yes")
+    scope = (str(config.database_path), env_key, str(key_file))
+    if _cipher is not None and _cipher_scope == scope and (env_key or key_file.exists()):
         return _cipher
 
-    key = env_key
-    if key:
+    if env_key:
         try:
-            _cipher = Fernet(key.encode("ascii"))
+            _cipher = Fernet(env_key.encode("ascii"))
             _cipher_scope = scope
-            _cipher_key_cache = key
+            _cipher_key_cache = env_key
+            _cipher_source = "env"
+            _purge_legacy_db_key()
             return _cipher
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            if require_env:
+                raise RuntimeError("Biến môi trường FERNET_KEY không đúng định dạng Fernet base64 32-byte.") from exc
 
-    key = db.get_setting(_SETTINGS_KEY) or ""
+    if require_env:
+        raise RuntimeError(
+            "REQUIRE_ENV_FERNET_KEY đang bật nhưng chưa đặt biến môi trường FERNET_KEY."
+        )
+
+    key = ""
+    if key_file.exists():
+        try:
+            key = key_file.read_text(encoding="ascii").strip()
+            Fernet(key.encode("ascii"))  # validate
+        except Exception:
+            key = ""
+
+    legacy_key = (db.get_setting(_SETTINGS_KEY) or "").strip()
+    if not key and legacy_key:
+        try:
+            Fernet(legacy_key.encode("ascii"))
+            key = legacy_key
+            _write_key_file_0600(key_file, key)
+        except Exception:
+            key = ""
+
+    if legacy_key:
+        _purge_legacy_db_key()
+
     if not key:
         key = Fernet.generate_key().decode("ascii")
-        db.set_settings({_SETTINGS_KEY: key})
+        _write_key_file_0600(key_file, key)
+
     _cipher = Fernet(key.encode("ascii"))
     _cipher_scope = scope
     _cipher_key_cache = key
+    _cipher_source = "keyfile"
     return _cipher
 
 

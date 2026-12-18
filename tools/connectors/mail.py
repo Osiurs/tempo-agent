@@ -228,6 +228,10 @@ def test_imap(creds: dict) -> dict:
     host_err = validate_public_host(host)
     if host_err:
         return {"ok": False, "error": host_err}
+    uname = str(creds.get("username") or "").strip()
+    pwd = _clean_mail_password(creds)
+    if not uname or not pwd:
+        return {"ok": False, "error": "Vui lòng nhập đầy đủ địa chỉ Email và Mật khẩu ứng dụng (App Password) trước khi kiểm tra."}
     m = _connect_imap(creds)
     m.select("INBOX", readonly=True)
     _typ, data = m.status("INBOX", "(MESSAGES)")
@@ -243,7 +247,9 @@ def test_smtp(creds: dict) -> dict:
         return {"ok": False, "error": host_err}
     port = int(creds.get("port") or 587)
     pwd = _clean_mail_password(creds)
-    uname = str(creds["username"]).strip()
+    uname = str(creds.get("username") or "").strip()
+    if not uname or not pwd:
+        return {"ok": False, "error": "Vui lòng nhập đầy đủ địa chỉ Email và Mật khẩu ứng dụng (App Password) trước khi kiểm tra."}
     if port == 465:
         ctx = ssl.create_default_context()
         with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as s:

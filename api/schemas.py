@@ -13,15 +13,15 @@ class TimeWindow(BaseModel):
 
 
 class ProfileCreate(BaseModel):
-    name: str
-    description: str = ""
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
     time_window: TimeWindow | None = None   # optional; None = 24/7
     enabled: bool = True
 
 
 class ProfileUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
     time_window: TimeWindow | None = None
     enabled: bool | None = None
 
@@ -38,30 +38,30 @@ class ProfileRead(BaseModel):
 
 class ActivityCreate(BaseModel):
     profile_id: int | None = None   # None → backend auto-picks or creates "Mặc định"
-    name: str
-    description: str = ""
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
     trigger_type: Literal["schedule", "event", "manual"] = "manual"
     trigger_config: dict = Field(default_factory=dict)
-    prompt: str
-    tools: list[str] = Field(default_factory=list)
+    prompt: str = Field(..., min_length=1, max_length=8000)
+    tools: list[str] = Field(default_factory=list, max_length=30)
     conditions: dict = Field(default_factory=dict)
     enabled: bool = True
-    max_retries: int = 3
-    timeout_seconds: int = 300
+    max_retries: int = Field(default=3, ge=0, le=10)
+    timeout_seconds: int = Field(default=300, ge=10, le=3600)
 
 
 class ActivityUpdate(BaseModel):
     profile_id: int | None = None
-    name: str | None = None
-    description: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
     trigger_type: Literal["schedule", "event", "manual"] | None = None
     trigger_config: dict | None = None
-    prompt: str | None = None
-    tools: list[str] | None = None
+    prompt: str | None = Field(default=None, min_length=1, max_length=8000)
+    tools: list[str] | None = Field(default=None, max_length=30)
     conditions: dict | None = None
     enabled: bool | None = None
-    max_retries: int | None = None
-    timeout_seconds: int | None = None
+    max_retries: int | None = Field(default=None, ge=0, le=10)
+    timeout_seconds: int | None = Field(default=None, ge=10, le=3600)
 
 
 class ActivityRead(BaseModel):

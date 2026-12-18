@@ -148,11 +148,11 @@ def _summarize_prop(prop: dict) -> str:
 
 
 def test_notion(creds: dict) -> dict:
-    try:
-        r = httpx.get(f"{API}/users/me", headers=_headers(creds), timeout=15)
-        if r.status_code == 200:
-            me = r.json()
-            return {"ok": True, "info": f"{me.get('name','?')} ({me.get('type','?')})"}
-        return {"ok": False, "status": r.status_code, "error": r.text[:300]}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
+    tok = str(creds.get("token") or "").strip()
+    if not tok:
+        return {"ok": False, "error": "Vui lòng dán Internal Integration Secret của Notion trước khi bấm kiểm tra."}
+    r = httpx.get(f"{API}/users/me", headers=_headers(creds), timeout=15)
+    if r.status_code == 200:
+        me = r.json()
+        return {"ok": True, "info": f"{me.get('name','?')} ({me.get('type','?')})"}
+    return {"ok": False, "status": r.status_code, "error": r.text[:300]}

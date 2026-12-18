@@ -8,7 +8,9 @@ import httpx
 
 def telegram_send(creds: dict, text: str, chat_id: str | None = None,
                   parse_mode: str | None = None) -> dict:
-    token = creds["bot_token"]
+    token = str(creds.get("bot_token") or "").strip()
+    if not token:
+        return {"ok": False, "error": "Vui lòng nhập Bot Token của Telegram (lấy từ @BotFather)."}
     cid = chat_id or creds.get("default_chat_id")
     if not cid:
         return {"ok": False, "error": "Thiếu chat_id (và không có default_chat_id)"}
@@ -25,6 +27,8 @@ def telegram_send(creds: dict, text: str, chat_id: str | None = None,
 def test_telegram(creds: dict) -> dict:
     # Exceptions bubble up — the dispatcher translates them into friendly messages.
     token = str(creds.get("bot_token") or "").strip()
+    if not token:
+        return {"ok": False, "error": "Vui lòng dán Bot Token của Telegram (lấy từ @BotFather) trước khi bấm kiểm tra."}
     r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
     if r.status_code == 200:
         me = r.json().get("result", {})

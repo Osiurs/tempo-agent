@@ -76,6 +76,9 @@ def github_read_file(creds: dict, path: str, repo: str | None = None,
 
 def test_github(creds: dict) -> dict:
     # Exceptions bubble up so the dispatcher can translate them.
+    tok = str(creds.get("token") or "").strip()
+    if not tok:
+        return {"ok": False, "error": "Vui lòng dán Personal Access Token (PAT) của GitHub trước khi bấm kiểm tra."}
     r = httpx.get("https://api.github.com/user", headers=_headers(creds), timeout=15)
     if r.status_code == 200:
         u = r.json()

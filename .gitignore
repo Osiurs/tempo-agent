@@ -11,10 +11,12 @@ env/
 dist/
 build/
 
-# Env
+# Env & Secret Keys
 .env
 .env.local
 .env.*.local
+.fernet.key
+*.key
 
 # Database
 storage/

@@ -28,7 +28,10 @@ from core.connectors import get_secret_key_bytes
 
 COOKIE_NAME = "tempo_session"
 _PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
-_PUBLIC_EXACT = {"/login", "/logout", "/api/healthz", "/sw.js", "/manifest.json", "/favicon.ico"}
+_PUBLIC_EXACT = {
+    "/login", "/logout", "/api/healthz", "/sw.js",
+    "/manifest.json", "/favicon.ico", "/tempo-local/client.py",
+}
 
 # --- In-memory login rate limiter (per client IP, sliding window, bounded RAM) ---
 # Protects /login from brute-force without pulling in slowapi or redis.
@@ -165,6 +168,37 @@ def is_https_request(request: Request) -> bool:
     return proto == "https"
 
 
+def is_public_unprotected_request(request: Request) -> bool:
+    """True when Tempo is accessed via a public domain/IP (e.g. ngrok, Cloudflare Tunnel, VPS)
+    while APP_PASSWORD is still empty."""
+    if (config.app_password or "").strip():
+        return False
+    peer = request.client.host if request.client else ""
+    raw_host = ""
+    if _is_trusted_proxy_peer(peer):
+        raw_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if not raw_host:
+        raw_host = (request.headers.get("host") or request.url.netloc or "").strip()
+    if not raw_host:
+        return False
+    # Strip port & IPv6 brackets
+    if raw_host.startswith("["):
+        host = raw_host.split("]", 1)[0].lstrip("[").lower()
+    else:
+        host = raw_host.split(":", 1)[0].strip().lower()
+    if not host or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "testserver"}:
+        return False
+    if host.endswith((".local", ".localhost", ".internal")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_private or ip.is_link_local:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
 def _expected_hosts(request: Request) -> set[str]:
     hosts: set[str] = set()
     if request.url.netloc:
@@ -203,7 +237,17 @@ def _is_cross_site_mutation(request: Request) -> bool:
             return True
         from urllib.parse import urlparse
         orig_host = (urlparse(origin).netloc or "").strip().lower()
-        if orig_host and orig_host not in _expected_hosts(request):
+        if not orig_host or orig_host not in _expected_hosts(request):
+            return True
+        return False
+
+    # Legacy browser fallback (N2): if neither Sec-Fetch-Site nor Origin was sent,
+    # verify Referer host whenever Referer is present.
+    referer = (request.headers.get("referer") or "").strip()
+    if referer:
+        from urllib.parse import urlparse
+        ref_host = (urlparse(referer).netloc or "").strip().lower()
+        if not ref_host or ref_host not in _expected_hosts(request):
             return True
     return False
 

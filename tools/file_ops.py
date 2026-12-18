@@ -15,12 +15,29 @@ def _storage_root() -> Path:
 
 def _protected_db_files() -> set[Path]:
     db_file = Path(config.database_path).expanduser().resolve()
-    return {
+    files = {
         db_file,
         Path(f"{db_file}-wal"),
         Path(f"{db_file}-shm"),
         Path(f"{db_file}-journal"),
+        db_file.parent / ".fernet.key",
     }
+    override_kf = (os.getenv("FERNET_KEY_FILE") or "").strip()
+    if override_kf:
+        try:
+            files.add(Path(override_kf).expanduser().resolve())
+        except OSError:
+            pass
+    return files
+
+
+def _is_protected_secret_file(candidate: Path) -> bool:
+    name_low = candidate.name.lower()
+    if candidate in _protected_db_files():
+        return True
+    if name_low.startswith(".env") or name_low == ".fernet.key" or name_low.endswith(".key"):
+        return True
+    return False
 
 
 def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
@@ -28,7 +45,7 @@ def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
 
     - Relative paths that aren't already rooted at an allowed folder (e.g. "notes.txt")
       are placed neatly inside the storage folder so non-technical prompts work out of the box.
-    - Direct access to tempo.db* or .env files is always blocked.
+    - Direct access to tempo.db*, .fernet.key / *.key, or .env files is always blocked.
     """
     raw = (raw_path or "").strip()
     if not raw:
@@ -64,8 +81,8 @@ def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
     if not _inside_allowed(candidate) and not expanded.is_absolute() and ".." not in expanded.parts:
         candidate = (storage_dir / expanded).resolve()
 
-    if candidate in _protected_db_files() or candidate.name.startswith(".env"):
-        return None, "Vì lý do bảo mật, không được đọc hoặc ghi đè lên file cơ sở dữ liệu hệ thống và file cấu hình mật (.env)."
+    if _is_protected_secret_file(candidate):
+        return None, "Vì lý do bảo mật, không được đọc hoặc ghi đè lên file cơ sở dữ liệu hệ thống, khoá mã hoá (.key) và file cấu hình mật (.env)."
 
     if not _inside_allowed(candidate):
         return (
@@ -182,7 +199,7 @@ def list_storage_files(limit: int = 200) -> list[dict]:
             if not p.is_file():
                 continue
             resolved = p.resolve()
-            if resolved in protected or p.name.startswith("."):
+            if _is_protected_secret_file(resolved) or p.name.startswith("."):
                 continue
             rel = resolved.relative_to(root).as_posix()
             if any(seg.startswith(".") for seg in rel.split("/")):

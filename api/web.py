@@ -302,14 +302,14 @@ def _fmt_compact_tokens(n: int) -> str:
     return str(n)
 
 
-def _system_status() -> dict:
+def _system_status(request: Request | None = None) -> dict:
     try:
         from api.main import START_TIME, app as _fastapi_app
         uptime = _format_uptime(datetime.now(timezone.utc) - START_TIME)
         ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
-        ver = "v0.8.2"
+        ver = "v0.8.3"
     try:
         from scheduler.engine import get_vacation_state
         vacation = get_vacation_state()
@@ -335,6 +335,18 @@ def _system_status() -> dict:
         }
     except Exception:
         budget = {"enabled": False, "pct": 0.0, "used": 0, "limit": 0, "exceeded": False, "period_label_vi": "hôm nay", "short_limit": "0", "short_label": "Chưa đặt"}
+    public_unprotected = False
+    if request is not None:
+        try:
+            from api.auth import is_public_unprotected_request
+            public_unprotected = is_public_unprotected_request(request)
+        except Exception:
+            public_unprotected = False
+    try:
+        from core.connectors import fernet_key_source
+        fernet_src = fernet_key_source()
+    except Exception:
+        fernet_src = "keyfile"
     model = (config.llm_model or "").split(":")[-1][:20] or None
     llm_ok = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
     return {
@@ -345,6 +357,8 @@ def _system_status() -> dict:
         "scheduler_running": is_scheduler_running(),
         "llm_configured": llm_ok,
         "password_enabled": bool((config.app_password or "").strip()),
+        "public_unprotected": public_unprotected,
+        "fernet_source": fernet_src,
         "failure_alert_channel": config.failure_alert_channel,
         "vacation": vacation,
         "budget": budget,
@@ -353,7 +367,7 @@ def _system_status() -> dict:
 
 def _tpl(request: Request, name: str, **ctx):
     ctx.setdefault("nav_counts", _nav_counts())
-    ctx.setdefault("status", _system_status())
+    ctx.setdefault("status", _system_status(request))
     return templates.TemplateResponse(request=request, name=name, context=ctx)
 
 
@@ -724,7 +738,7 @@ def page_dashboard(request: Request):
             next_minute_label = queue[0].get("eta")
 
     runs_delta = runs_today - len(prev_day)
-    sys_status = _system_status()
+    sys_status = _system_status(request)
     has_conn = len(conn_db.list_connectors()) > 0
     onboarding = {
         "has_llm": sys_status["llm_configured"],

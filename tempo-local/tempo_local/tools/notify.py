@@ -41,9 +41,63 @@ async def _notify_linux(title: str, body: str) -> bool:
     return (await proc.wait()) == 0
 
 
+_WINDOWS_TOAST_PS = (
+    "$ErrorActionPreference='Stop';"
+    "$t=[string]$env:TEMPO_NOTIFY_TITLE;$b=[string]$env:TEMPO_NOTIFY_BODY;"
+    "try{"
+    "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;"
+    "[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]|Out-Null;"
+    "$xml=New-Object Windows.Data.Xml.Dom.XmlDocument;"
+    "$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text></text><text></text></binding></visual></toast>');"
+    "$nodes=$xml.GetElementsByTagName('text');"
+    "$nodes.Item(0).AppendChild($xml.CreateTextNode($t))|Out-Null;"
+    "$nodes.Item(1).AppendChild($xml.CreateTextNode($b))|Out-Null;"
+    "$toast=[Windows.UI.Notifications.ToastNotification]::new($xml);"
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Windows PowerShell').Show($toast);"
+    "exit 0"
+    "}catch{"
+    "Add-Type -AssemblyName System.Windows.Forms;"
+    "Add-Type -AssemblyName System.Drawing;"
+    "$n=New-Object System.Windows.Forms.NotifyIcon;"
+    "$n.Icon=[System.Drawing.SystemIcons]::Information;"
+    "$n.Visible=$true;"
+    "$n.BalloonTipTitle=$t;"
+    "$n.BalloonTipText=if($b){$b}else{$t};"
+    "$n.ShowBalloonTip(5000);"
+    "Start-Sleep -Milliseconds 1200;"
+    "$n.Dispose();"
+    "exit 0"
+    "}"
+)
+
+
 async def _notify_windows(title: str, body: str) -> bool:
-    # Avoid PowerShell security prompts; just print to stderr and hope the user is watching.
-    return False
+    import os
+    ps_bin = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+    if not ps_bin:
+        return False
+    env = {
+        **os.environ,
+        "TEMPO_NOTIFY_TITLE": title[:200],
+        "TEMPO_NOTIFY_BODY": body[:500],
+    }
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            ps_bin,
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            _WINDOWS_TOAST_PS,
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        code = await asyncio.wait_for(proc.wait(), timeout=8.0)
+        return code == 0
+    except Exception:
+        return False
 
 
 async def desktop_notify(cfg: Config, args: dict) -> dict:

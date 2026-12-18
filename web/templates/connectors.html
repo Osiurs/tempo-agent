@@ -5,7 +5,7 @@
 <section x-data="connectorsPage()" x-init="init()">
 
   <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
-    <div>
+    <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-plugs"></i>
         <span>DỊCH VỤ KẾT NỐI</span>
@@ -15,7 +15,7 @@
         Kết nối Telegram, Email, Notion, Slack, Discord hoặc GitHub để trợ lý AI có thể đọc thông tin và gửi báo cáo về tận tay bạn. Toàn bộ mật khẩu được mã hoá an toàn.
       </p>
     </div>
-    <div class="flex flex-wrap gap-2 shrink-0">
+    <div class="w-full sm:w-auto flex flex-wrap gap-2">
       <button type="button" @click="openQuickEmail()"
               class="press inline-flex items-center gap-2 border border-accent-600/40 bg-accent-50/70 dark:bg-accent-500/10 text-accent-700 dark:text-accent-400
                      px-4 py-2 rounded-xl text-sm font-semibold hover:bg-accent-100 dark:hover:bg-accent-500/20 transition-colors">

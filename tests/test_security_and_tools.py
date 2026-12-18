@@ -179,9 +179,12 @@ def test_connector_cipher_switches_cleanly_across_databases(tmp_path, monkeypatc
     c1 = conn_db.create_connector("telegram", "Bot 1", {"bot_token": "secret_one_1234"})
     assert conn_db.get_credentials(c1)["bot_token"] == "secret_one_1234"
 
-    # Switch to a brand new second database — must generate its own key and decrypt cleanly
+    # Switch to a brand new second database — must generate its own 0600 keyfile outside tempo.db
     monkeypatch.setattr(config, "database_path", str(db2))
     db.init_db()
     c2 = conn_db.create_connector("telegram", "Bot 2", {"bot_token": "secret_two_5678"})
     assert conn_db.get_credentials(c2)["bot_token"] == "secret_two_5678"
-    assert db.get_setting("FERNET_KEY") is not None
+    assert db.get_setting("FERNET_KEY") is None
+    kf = db2.parent / ".fernet.key"
+    assert kf.exists()
+    assert (kf.stat().st_mode & 0o777) == 0o600

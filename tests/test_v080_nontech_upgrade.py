@@ -433,6 +433,10 @@ def test_everyday_tools_web_read_search_and_vietnamese_weather(monkeypatch):
         async def aiter_bytes(self):
             yield sample_html.encode("utf-8")
 
+    monkeypatch.setattr(
+        "tools.net_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
     monkeypatch.setattr("tools.everyday.httpx.AsyncClient.stream", lambda self, method, url, **kw: _FakeStreamResp())
     page_res = asyncio.run(everyday.web_read_page("https://example.org/bai-viet"))
     assert page_res["ok"] is True
@@ -788,6 +792,10 @@ def test_vacation_mode_duplicate_notifications_models_prune_and_backup_restore(c
     # 4. Live Model Fetcher (/api/settings/models)
     fake_models_resp = MagicMock(status_code=200)
     fake_models_resp.json.return_value = {"data": [{"id": "models/gemini-2.5-flash"}, {"id": "gemini-2.5-pro"}]}
+    monkeypatch.setattr(
+        "tools.net_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("142.250.190.42", 0))],
+    )
     monkeypatch.setattr("httpx.AsyncClient.get", AsyncMock(return_value=fake_models_resp))
     m_res = client.post("/api/settings/models", json={
         "LLM_API_BASE": "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -1116,6 +1124,10 @@ def test_s3_s4_web_read_page_cache_rate_limit_and_brave_search_tier(monkeypatch)
         async def aiter_bytes(self):
             yield b"<html><head><title>Tin 1</title></head><body><p>Noi dung tin 1</p></body></html>"
 
+    monkeypatch.setattr(
+        "tools.net_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
     monkeypatch.setattr("tools.everyday.httpx.AsyncClient.stream", lambda self, method, url, **kw: _CountingStreamResp())
 
     # 1st read hits network; 2nd read of same URL hits cache (fetch_count stays 1)

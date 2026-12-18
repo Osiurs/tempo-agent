@@ -335,8 +335,14 @@
             </template>
 
             <template x-if="!dryRunning && dryResult && dryResult.ok">
-              <div class="whitespace-pre-wrap text-sm bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 max-h-48 overflow-auto text-zinc-800 dark:text-zinc-200 leading-relaxed"
-                   x-text="dryResult.output || '(AI hoàn tất không kèm văn bản trả về)'"></div>
+              <div>
+                <div x-show="dryResult.output_html"
+                     class="whitespace-pre-wrap text-sm bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 max-h-48 overflow-auto text-zinc-800 dark:text-zinc-200 leading-relaxed"
+                     x-html="dryResult.output_html"></div>
+                <div x-show="!dryResult.output_html"
+                     class="whitespace-pre-wrap text-sm bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 max-h-48 overflow-auto text-zinc-800 dark:text-zinc-200 leading-relaxed"
+                     x-text="dryResult.output || '(AI hoàn tất không kèm văn bản trả về)'"></div>
+              </div>
             </template>
 
             <template x-if="!dryRunning && dryResult && !dryResult.ok">

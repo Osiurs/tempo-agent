@@ -250,6 +250,25 @@
     <!-- Main content area -->
     <main class="flex-1 md:ml-[252px] pb-24 md:pb-10 min-w-0">
       <div class="max-w-[1240px] mx-auto px-5 md:px-10 py-6 md:py-8">
+        {% if status and status.public_unprotected and request.url.path != '/setup' %}
+          <div class="mb-5 rounded-2xl border border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-start gap-2.5 min-w-0 flex-1">
+              <i class="ph-fill ph-shield-warning text-rose-600 dark:text-rose-400 text-xl mt-0.5 shrink-0"></i>
+              <div class="text-xs">
+                <div class="font-semibold text-sm text-rose-900 dark:text-rose-200">
+                  Cảnh báo bảo mật: Tempo đang mở qua tên miền công khai nhưng chưa đặt mật khẩu!
+                </div>
+                <div class="text-rose-700 dark:text-rose-300 mt-0.5">
+                  Bất kỳ ai biết đường dẫn này (ngrok / Cloudflare / VPS) đều có thể xem và tạo tác vụ. Hãy đặt mật khẩu quản trị ngay.
+                </div>
+              </div>
+            </div>
+            <a href="/setup#security"
+               class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
+              <i class="ph ph-lock-key"></i> Đặt mật khẩu ngay →
+            </a>
+          </div>
+        {% endif %}
         {% block content %}{% endblock %}
       </div>
     </main>

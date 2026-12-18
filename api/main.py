@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.8.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.8.3", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -223,24 +223,29 @@ from pydantic import BaseModel as _BM, Field as _Field
 
 
 class _DryRunIn(_BM):
-    prompt: str
-    tools: list[str] = _Field(default_factory=list)
-    name: str = "Chạy thử xem trước"
-    timeout_seconds: int = 60
+    prompt: str = _Field(..., min_length=1, max_length=8000)
+    tools: list[str] = _Field(default_factory=list, max_length=30)
+    name: str = _Field(default="Chạy thử xem trước", max_length=120)
+    timeout_seconds: int = _Field(default=60, ge=5, le=300)
     safe_mode: bool = True
 
 
 @app.post("/api/activities/dry-run")
 async def api_dry_run_activity(data: _DryRunIn):
     from agent.runner import dry_run_activity
+    from api.web import _output_md
     tool_registry.load_builtin_tools()
-    return await dry_run_activity(
+    res = await dry_run_activity(
         prompt=data.prompt,
         tools=data.tools,
         name=data.name,
         timeout_seconds=data.timeout_seconds,
         safe_mode=data.safe_mode,
     )
+    if isinstance(res, dict):
+        raw_out = res.get("output")
+        res["output_html"] = str(_output_md(raw_out)) if raw_out else ""
+    return res
 
 
 @app.get("/api/activities/{activity_id}", response_model=ActivityRead)

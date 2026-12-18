@@ -51,8 +51,8 @@ def _hello_params() -> dict[str, Any]:
     }
 
 
-def _ws_url(server: str, *, token: str | None = None, code: str | None = None) -> str:
-    """Build the full WebSocket URL.
+def _ws_url(server: str) -> str:
+    """Build the clean WebSocket URL without credentials in the query string.
 
     `server` can be given as http(s)://, ws(s)://, or a bare host; we normalise."""
     base = server.strip().rstrip("/")
@@ -62,9 +62,21 @@ def _ws_url(server: str, *, token: str | None = None, code: str | None = None) -
         base = "wss://" + base[len("https://"):]
     elif not (base.startswith("ws://") or base.startswith("wss://")):
         base = "wss://" + base
-    path = "/ws/mcp"
-    qs = f"token={token}" if token else f"code={code}"
-    return f"{base}{path}?{qs}"
+    return f"{base}/ws/mcp"
+
+
+def _ws_connect_kwargs(*, token: str | None = None, code: str | None = None) -> dict[str, Any]:
+    """Build `websockets.connect` header kwargs compatible with websockets 10..17+."""
+    import inspect
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if code:
+        headers["X-Tempo-Pair-Code"] = code
+    params = inspect.signature(websockets.connect).parameters
+    if "additional_headers" in params:
+        return {"additional_headers": headers}
+    return {"extra_headers": headers}
 
 
 class CompanionServer:
@@ -140,13 +152,14 @@ class CompanionServer:
 
 
 async def pair_once(server: str, code: str) -> dict[str, Any]:
-    """Open a short-lived WS using a pair code and expect the token back.
+    """Open a short-lived WS using a pair code header and expect the token back.
 
     Returns {"ok": True, "token": "...", "machine_name": "..."} or {"ok": False, ...}.
     """
-    url = _ws_url(server, code=code)
+    url = _ws_url(server)
+    hdr_kw = _ws_connect_kwargs(code=code)
     try:
-        async with websockets.connect(url, max_size=2**20) as ws:
+        async with websockets.connect(url, max_size=2**20, **hdr_kw) as ws:
             # Server sends auth/ok (with token) or auth/failed.
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=15)
@@ -192,10 +205,11 @@ async def run_forever(cfg: config_mod.Config) -> None:
     delay = RECONNECT_MIN
     srv = CompanionServer(cfg)
     while True:
-        url = _ws_url(cfg.server, token=cfg.token)
+        url = _ws_url(cfg.server)
+        hdr_kw = _ws_connect_kwargs(token=cfg.token)
         try:
             async with websockets.connect(
-                url, max_size=2**20, ping_interval=20, ping_timeout=20,
+                url, max_size=2**20, ping_interval=20, ping_timeout=20, **hdr_kw,
             ) as ws:
                 # Check for auth/failed on first frame.
                 first = await asyncio.wait_for(ws.recv(), timeout=20)

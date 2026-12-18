@@ -20,18 +20,20 @@
               :disabled="loading"
               rows="2"
               placeholder="VD: Mỗi sáng 6h45 báo thời tiết Hà Nội và nhắc mang áo mưa trên màn hình"
-              class="w-full px-4 py-3 pr-32 rounded-xl border border-zinc-200 dark:border-zinc-800
+              class="w-full px-4 py-3 sm:pr-36 rounded-xl border border-zinc-200 dark:border-zinc-800
                      bg-white dark:bg-zinc-900 text-sm leading-relaxed
                      focus:outline-none focus:border-accent-500 dark:focus:border-accent-500 resize-none
                      disabled:opacity-60"></textarea>
     <button type="button" @click="propose()"
             :disabled="loading || !text.trim()"
-            class="absolute right-2 bottom-2 press inline-flex items-center gap-1.5 px-3 h-9 rounded-lg
+            class="mt-2 w-full justify-center sm:mt-0 sm:w-auto sm:absolute sm:right-2.5 sm:bottom-2.5
+                   press inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg
                    bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold
                    disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-      <i class="ph ph-sparkle" x-show="!loading" x-cloak></i>
+      <i class="ph ph-sparkle" x-show="!loading && !proposal" x-cloak></i>
+      <i class="ph ph-arrows-clockwise" x-show="!loading && proposal" x-cloak></i>
       <i class="ph ph-circle-notch animate-spin" x-show="loading" x-cloak></i>
-      <span x-text="loading ? 'Đang phân tích...' : 'Tạo giúp tôi'"></span>
+      <span x-text="loading ? 'Đang phân tích...' : (proposal ? 'Phân tích lại' : 'Tạo giúp tôi')"></span>
     </button>
   </div>
 
@@ -51,7 +53,7 @@
     <template x-for="ex in examples" :key="ex">
       <button type="button" @click="text = ex; hintDismissed = false; $nextTick(() => propose())"
               class="px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400
-                     hover:border-accent-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors"
+                     hover:border-accent-500 hover:text-accent-700 dark:hover:text-accent-400 transition-colors text-left"
               x-text="ex"></button>
     </template>
     <button type="button" @click="askEnhance()"
@@ -68,20 +70,29 @@
   {# -- Layer 2: clarification questions (only when needs_clarification) --- #}
   <template x-if="proposal && proposal.needs_clarification && !clarificationDismissed && proposal.clarification_questions && proposal.clarification_questions.length > 0">
     <div class="rounded-xl border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5 p-3 space-y-2">
-      <div class="flex items-start gap-2">
-        <i class="ph-fill ph-question text-amber-600 dark:text-amber-400 mt-0.5"></i>
-        <div class="flex-1 min-w-0">
-          <div class="text-xs font-semibold text-amber-800 dark:text-amber-300">
-            Tempo cần làm rõ thêm vài điều để làm đúng ý bạn
-          </div>
-          <div class="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
-            Bấm vào gợi ý để thêm vào câu, hoặc chỉnh trực tiếp ở ô bên trên rồi bấm "Phân tích lại".
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="flex items-start gap-2 min-w-0 flex-1">
+          <i class="ph-fill ph-question text-amber-600 dark:text-amber-400 mt-0.5 shrink-0"></i>
+          <div class="flex-1 min-w-0">
+            <div class="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              Tempo cần làm rõ thêm vài điều để làm đúng ý bạn
+            </div>
+            <div class="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
+              Bấm vào gợi ý để thêm vào câu, hoặc chỉnh trực tiếp ở ô bên trên rồi bấm <strong>"Phân tích lại"</strong>.
+            </div>
           </div>
         </div>
-        <button type="button" @click="dismissClarification()"
-                class="shrink-0 text-xs text-amber-700/70 dark:text-amber-400/70 hover:text-amber-900 dark:hover:text-amber-200 underline">
-          Bỏ qua, xem bản nháp
-        </button>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" @click="propose()" :disabled="loading || !text.trim()"
+                  class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-50">
+            <i class="ph ph-arrows-clockwise" :class="loading ? 'animate-spin' : ''"></i>
+            <span>Phân tích lại</span>
+          </button>
+          <button type="button" @click="dismissClarification()"
+                  class="text-xs text-amber-700/80 dark:text-amber-400/80 hover:text-amber-900 dark:hover:text-amber-200 underline">
+            Bỏ qua, xem bản nháp
+          </button>
+        </div>
       </div>
 
       <template x-for="(q, qi) in proposal.clarification_questions" :key="qi">
@@ -213,9 +224,15 @@
             </template>
           </div>
         </template>
-        <template x-if="!previewRunning && previewResult && previewResult.ok && previewResult.output">
-          <div class="rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-2.5 whitespace-pre-wrap text-sm leading-relaxed max-h-40 overflow-y-auto"
-               x-text="previewResult.output"></div>
+        <template x-if="!previewRunning && previewResult && previewResult.ok && (previewResult.output_html || previewResult.output)">
+          <div>
+            <div x-show="previewResult.output_html"
+                 class="rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-2.5 whitespace-pre-wrap text-sm leading-relaxed max-h-48 overflow-y-auto"
+                 x-html="previewResult.output_html"></div>
+            <div x-show="!previewResult.output_html"
+                 class="rounded-lg bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-2.5 whitespace-pre-wrap text-sm leading-relaxed max-h-48 overflow-y-auto"
+                 x-text="previewResult.output"></div>
+          </div>
         </template>
       </div>
     </template>

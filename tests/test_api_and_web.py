@@ -427,6 +427,10 @@ def test_connector_test_merges_saved_credentials_when_editing(client, monkeypatc
         return {"ok": True, "info": "login OK"}
 
     monkeypatch.setattr("api.main._test_connector", fake_test)
+    monkeypatch.setattr(
+        "tools.net_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("142.250.185.109", 0))],
+    )
     create_res = client.post(
         "/api/connectors",
         json={

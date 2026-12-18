@@ -168,15 +168,60 @@ def _authenticate(code: str | None, token: str | None) -> tuple[dict | None, str
     return None, "thiếu code hoặc token"
 
 
+def _extract_ws_header_credentials(ws: WebSocket) -> tuple[str | None, str | None]:
+    """Read machine credentials from WebSocket handshake headers (preferred over URL query string)."""
+    token: str | None = None
+    code: str | None = None
+
+    auth_hdr = (ws.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        cand = auth_hdr[7:].strip()
+        if cand:
+            token = cand
+    if not token:
+        xtok = (ws.headers.get("x-tempo-token") or "").strip()
+        if xtok:
+            token = xtok
+
+    xcode = (ws.headers.get("x-tempo-pair-code") or "").strip()
+    if xcode:
+        code = xcode
+    return code, token
+
+
 @router.websocket("/ws/mcp")
 async def mcp_endpoint(ws: WebSocket):
     """Reverse MCP channel: the companion speaks as an MCP server, but connects
-    out to us, so JSON-RPC requests flow server → companion."""
+    out to us, so JSON-RPC requests flow server → companion.
+
+    Auth priority (#3.3 hardening — avoids leaking secrets in proxy URL logs):
+    1. HTTP headers: `Authorization: Bearer <token>` / `X-Tempo-Token` / `X-Tempo-Pair-Code`
+    2. First WebSocket JSON-RPC frame: `{"jsonrpc":"2.0","method":"client/auth","params":{"token":"..."}}`
+    3. Legacy query string fallback (`?code=...` / `?token=...`) for older clients.
+    """
     await ws.accept()
 
+    code, token = _extract_ws_header_credentials(ws)
     params = dict(ws.query_params)
-    code = params.get("code")
-    token = params.get("token")
+    if not code and params.get("code"):
+        code = params.get("code")
+    if not token and params.get("token"):
+        log.warning("Machine connected using deprecated ?token= query param; upgrade tempo-local to use Authorization header.")
+        token = params.get("token")
+
+    buffered_first_frame: dict | None = None
+    if not code and not token:
+        try:
+            raw_auth = await asyncio.wait_for(ws.receive_text(), timeout=3.0)
+            parsed_auth = json.loads(raw_auth)
+            if isinstance(parsed_auth, dict) and parsed_auth.get("method") == "client/auth":
+                ap = parsed_auth.get("params") or {}
+                token = (ap.get("token") or "").strip() or None
+                code = (ap.get("code") or "").strip() or None
+            elif isinstance(parsed_auth, dict):
+                buffered_first_frame = parsed_auth
+        except (asyncio.TimeoutError, json.JSONDecodeError, WebSocketDisconnect):
+            pass
 
     row, failure = _authenticate(code, token)
     if row is None:
@@ -223,12 +268,16 @@ async def mcp_endpoint(ws: WebSocket):
     # or process companion-initiated notifications (platform/hostname + tools list).
     try:
         while True:
-            raw = await ws.receive_text()
-            try:
-                frame = json.loads(raw)
-            except json.JSONDecodeError:
-                log.warning("machine %s sent invalid JSON", machine_id)
-                continue
+            if buffered_first_frame is not None:
+                frame = buffered_first_frame
+                buffered_first_frame = None
+            else:
+                raw = await ws.receive_text()
+                try:
+                    frame = json.loads(raw)
+                except json.JSONDecodeError:
+                    log.warning("machine %s sent invalid JSON", machine_id)
+                    continue
 
             now_mono = _time.monotonic()
             if now_mono - last_touched >= 30.0:
@@ -281,3 +330,208 @@ async def _discover_tools(session: mcp_bridge.MCPSession) -> None:
         log.info("tools/list on machine %s skipped: %s", session.machine_id, e)
     except Exception:
         log.exception("tools/list failed for machine %s", session.machine_id)
+
+
+_STANDALONE_CLIENT_PY = '''#!/usr/bin/env python3
+"""Tempo Local Companion — tệp kết nối máy tính cá nhân độc lập (không cần git clone).
+
+Cài đặt thư viện duy nhất (1 lần):
+    pip install websockets
+
+Ghép nối lần đầu:
+    python tempo_local_client.py pair --server https://<dia-chi-tempo> --code ABC123
+
+Chạy kết nối nền:
+    python tempo_local_client.py run
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import inspect
+import json
+import os
+import platform
+import shutil
+import socket
+import sys
+from pathlib import Path
+
+import websockets
+
+CONFIG_PATH = Path.home() / ".config" / "tempo-local" / "client.json"
+WINDOWS_PS = (
+    "$ErrorActionPreference='Stop';"
+    "$t=[string]$env:TEMPO_NOTIFY_TITLE;$b=[string]$env:TEMPO_NOTIFY_BODY;"
+    "try{"
+    "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;"
+    "[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]|Out-Null;"
+    "$xml=New-Object Windows.Data.Xml.Dom.XmlDocument;"
+    "$xml.LoadXml('<toast><visual><binding template=\\"ToastGeneric\\"><text></text><text></text></binding></visual></toast>');"
+    "$nodes=$xml.GetElementsByTagName('text');"
+    "$nodes.Item(0).AppendChild($xml.CreateTextNode($t))|Out-Null;"
+    "$nodes.Item(1).AppendChild($xml.CreateTextNode($b))|Out-Null;"
+    "$toast=[Windows.UI.Notifications.ToastNotification]::new($xml);"
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Windows PowerShell').Show($toast);exit 0"
+    "}catch{"
+    "Add-Type -AssemblyName System.Windows.Forms;Add-Type -AssemblyName System.Drawing;"
+    "$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;"
+    "$n.Visible=$true;$n.BalloonTipTitle=$t;$n.BalloonTipText=if($b){$b}else{$t};"
+    "$n.ShowBalloonTip(5000);Start-Sleep -Milliseconds 1200;$n.Dispose();exit 0}"
+)
+
+
+def _ws_url(server: str) -> str:
+    base = server.strip().rstrip("/")
+    if base.startswith("http://"):
+        base = "ws://" + base[7:]
+    elif base.startswith("https://"):
+        base = "wss://" + base[8:]
+    elif not base.startswith(("ws://", "wss://")):
+        base = "wss://" + base
+    return f"{base}/ws/mcp"
+
+
+def _ws_headers(*, token: str = "", code: str = "") -> dict:
+    h = {}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    if code:
+        h["X-Tempo-Pair-Code"] = code
+    key = "additional_headers" if "additional_headers" in inspect.signature(websockets.connect).parameters else "extra_headers"
+    return {key: h}
+
+
+def _save_cfg(data: dict) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(CONFIG_PATH), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(data, indent=2).encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
+def _load_cfg() -> dict:
+    return json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+
+
+async def _desktop_notify(args: dict) -> dict:
+    title = str(args.get("title") or "").strip()
+    body = str(args.get("body") or "").strip()
+    if not title:
+        return {"ok": False, "error": "Thiếu title"}
+    ok = False
+    if sys.platform == "darwin":
+        esc = lambda s: s.replace("\\\\", "\\\\\\\\").replace(\'"\', \'\\\\"\')
+        p = await asyncio.create_subprocess_exec("osascript", "-e", f\'display notification "{esc(body)}" with title "{esc(title)}"\')
+        ok = (await p.wait()) == 0
+    elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+        p = await asyncio.create_subprocess_exec("notify-send", title, body)
+        ok = (await p.wait()) == 0
+    elif sys.platform in ("win32", "cygwin"):
+        ps = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+        if ps:
+            env = {**os.environ, "TEMPO_NOTIFY_TITLE": title[:200], "TEMPO_NOTIFY_BODY": body[:500]}
+            p = await asyncio.create_subprocess_exec(ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_PS, env=env)
+            ok = (await asyncio.wait_for(p.wait(), timeout=8.0)) == 0
+    if not ok:
+        print(f"[Tempo] {title}: {body}", file=sys.stderr, flush=True)
+        return {"ok": True, "fallback_printed": True}
+    return {"ok": True}
+
+
+TOOLS_SPEC = [{
+    "name": "desktop_notify",
+    "description": "Hiển thị thông báo đẩy trực tiếp trên màn hình máy tính cá nhân của bạn.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+        "required": ["title"],
+    },
+}]
+
+
+async def do_pair(server: str, code: str) -> int:
+    async with websockets.connect(_ws_url(server), **_ws_headers(code=code)) as ws:
+        msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        if msg.get("method") != "auth/ok":
+            print("✗ Ghép máy thất bại:", (msg.get("params") or {}).get("reason", msg), file=sys.stderr)
+            return 1
+        params = msg.get("params") or {}
+        await ws.send(json.dumps({"jsonrpc": "2.0", "method": "client/hello", "params": {
+            "platform": sys.platform, "hostname": socket.gethostname(), "python": platform.python_version(),
+        }}))
+        await asyncio.sleep(0.05)
+        _save_cfg({"server": server, "token": params["token"]})
+        print(f"✓ Đã ghép máy \'{params.get(\'machine_name\')}\' thành công! Chạy tiếp: python tempo_local_client.py run")
+        return 0
+
+
+async def do_run() -> int:
+    cfg = _load_cfg()
+    if not cfg.get("server") or not cfg.get("token"):
+        print("✗ Chưa ghép máy. Hãy chạy lệnh `pair` trước.", file=sys.stderr)
+        return 1
+    delay = 2.0
+    print(f"→ Đang kết nối máy tính cá nhân tới {cfg[\'server\']} (Ctrl+C để dừng)...")
+    while True:
+        try:
+            async with websockets.connect(_ws_url(cfg["server"]), ping_interval=20, **_ws_headers(token=cfg["token"])) as ws:
+                first = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+                if first.get("method") == "auth/failed":
+                    print("✗ Token không hợp lệ hoặc máy đã bị tắt trên Tempo.", file=sys.stderr)
+                    return 1
+                delay = 2.0
+                await ws.send(json.dumps({"jsonrpc": "2.0", "method": "client/hello", "params": {
+                    "platform": sys.platform, "hostname": socket.gethostname(), "python": platform.python_version(),
+                }}))
+                print("✓ Đã trực tuyến! Sẵn sàng nhận thông báo từ Tempo.")
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    mid, method = msg.get("id"), msg.get("method")
+                    if mid is None:
+                        continue
+                    if method == "initialize":
+                        res = {"protocolVersion": "tempo-mcp/0.1", "capabilities": {"tools": {}}}
+                    elif method == "tools/list":
+                        res = {"tools": TOOLS_SPEC}
+                    elif method == "tools/call":
+                        p = msg.get("params") or {}
+                        res = await _desktop_notify(p.get("arguments") or {}) if p.get("name") == "desktop_notify" else {"ok": False, "error": "Tool không hỗ trợ"}
+                    else:
+                        await ws.send(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Unknown"}}))
+                        continue
+                    await ws.send(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}))
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:
+            print(f"! Mất kết nối ({exc}), thử lại sau {delay:.0f}s...", file=sys.stderr)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Tempo Local Companion")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_pair = sub.add_parser("pair")
+    p_pair.add_argument("--server", "-s", required=True)
+    p_pair.add_argument("--code", "-c", required=True)
+    sub.add_parser("run")
+    args = ap.parse_args()
+    sys.exit(asyncio.run(do_pair(args.server, args.code) if args.cmd == "pair" else do_run()))
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+@router.get("/tempo-local/client.py")
+def download_standalone_local_client():
+    """Serve a single-file standalone companion client so end-users never need git clone."""
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(
+        content=_STANDALONE_CLIENT_PY,
+        media_type="text/x-python; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="tempo_local_client.py"'},
+    )
