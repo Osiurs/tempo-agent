@@ -150,28 +150,39 @@ async def web_read_page(url: str, max_chars: int = 8000) -> dict:
         _HOST_LAST_FETCH[host] = now
 
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"User-Agent": _UA}) as client:
-            async with client.stream("GET", clean_url) as r:
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in r.aiter_bytes():
-                    chunks.append(chunk)
-                    total += len(chunk)
-                    if total >= _MAX_HTML_BYTES:
-                        break
-                raw = b"".join(chunks).decode(r.encoding or "utf-8", errors="replace")
-                if not r.is_success:
-                    return {"ok": False, "status": r.status_code, "error": f"Trang web trả về mã lỗi {r.status_code}."}
-                extracted = extract_readable_text(raw, max_chars=limit)
-                res = {"ok": True, "url": str(r.url), "cached": False, **extracted}
-                if len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
-                    expired = [k for k, (ts, _) in _PAGE_CACHE.items() if (now - ts) >= _PAGE_CACHE_TTL]
-                    for k in expired:
-                        _PAGE_CACHE.pop(k, None)
-                    while len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
-                        _PAGE_CACHE.pop(next(iter(_PAGE_CACHE)), None)
-                _PAGE_CACHE[cache_key] = (now, res)
-                return res
+        from tools.net_guard import MAX_REDIRECTS, REDIRECT_STATUSES, resolve_redirect_url
+        current_url = clean_url
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, headers={"User-Agent": _UA}) as client:
+            for _ in range(MAX_REDIRECTS + 1):
+                async with client.stream("GET", current_url) as r:
+                    loc = r.headers.get("location") if hasattr(r, "headers") else None
+                    if r.status_code in REDIRECT_STATUSES and loc:
+                        nxt, rerr = resolve_redirect_url(current_url, loc)
+                        if rerr or not nxt:
+                            return {"ok": False, "error": rerr or "Chuyển hướng bị chặn."}
+                        current_url = nxt
+                        continue
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in r.aiter_bytes():
+                        chunks.append(chunk)
+                        total += len(chunk)
+                        if total >= _MAX_HTML_BYTES:
+                            break
+                    raw = b"".join(chunks).decode(r.encoding or "utf-8", errors="replace")
+                    if not r.is_success:
+                        return {"ok": False, "status": r.status_code, "error": f"Trang web trả về mã lỗi {r.status_code}."}
+                    extracted = extract_readable_text(raw, max_chars=limit)
+                    res = {"ok": True, "url": str(r.url), "cached": False, **extracted}
+                    if len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
+                        expired = [k for k, (ts, _) in _PAGE_CACHE.items() if (now - ts) >= _PAGE_CACHE_TTL]
+                        for k in expired:
+                            _PAGE_CACHE.pop(k, None)
+                        while len(_PAGE_CACHE) >= _PAGE_CACHE_MAX:
+                            _PAGE_CACHE.pop(next(iter(_PAGE_CACHE)), None)
+                    _PAGE_CACHE[cache_key] = (now, res)
+                    return res
+            return {"ok": False, "error": "Trang web chuyển hướng quá nhiều lần (tối đa 5 bước)."}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Không đọc được trang web: {exc}"}
 

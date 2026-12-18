@@ -110,6 +110,12 @@ async def check_llm_health(force: bool = False) -> dict:
         mark_llm_error("Chưa có API Key.", code=None)
         return snapshot_llm_health(now)
 
+    from tools.net_guard import validate_public_url
+    url_err = validate_public_url(base, allow_local=True)
+    if url_err:
+        mark_llm_error(url_err, code=None)
+        return snapshot_llm_health(now)
+
     try:
         import httpx
         if provider == "anthropic":
@@ -128,7 +134,7 @@ async def check_llm_health(force: bool = False) -> dict:
                 headers["Authorization"] = f"Bearer {key}"
             body = {"model": model, "max_tokens": 4, "messages": [{"role": "user", "content": "ping"}]}
 
-        async with httpx.AsyncClient(timeout=8) as c:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as c:
             r = await c.post(url, headers=headers, json=body)
         if r.status_code == 200:
             mark_llm_ok(200)

@@ -144,6 +144,16 @@
           <span>AI</span><span class="text-right text-zinc-300 truncate">{{ (status.model if status else none) or '—' }}</span>
           <span>Giờ</span><span class="text-right text-zinc-300 truncate">{{ (status.timezone if status else none) or '—' }}</span>
           <span>Chạy</span><span class="text-right text-zinc-300">{{ (status.uptime if status else none) or '—' }}</span>
+          <span>Hạn mức</span>
+          <a href="/setup#budget"
+             title="Mở cài đặt Hạn mức token chống tốn phí"
+             class="text-right truncate hover:underline {% if status and status.budget and status.budget.exceeded %}text-rose-400 font-semibold{% elif status and status.budget and status.budget.enabled and status.budget.pct >= 80 %}text-amber-300 font-semibold{% elif status and status.budget and status.budget.enabled %}text-accent-400{% else %}text-zinc-400 hover:text-zinc-200{% endif %}">
+            {% if status and status.budget and status.budget.enabled %}
+              {{ status.budget.short_label }}
+            {% else %}
+              Chưa đặt · Bật
+            {% endif %}
+          </a>
         </div>
         <div class="flex items-center gap-1 mt-1">
           <button type="button" id="theme-toggle" aria-label="Đổi chủ đề"

@@ -157,8 +157,65 @@ def is_request_authenticated(request: Request) -> bool:
     return False
 
 
+def is_https_request(request: Request) -> bool:
+    """True when the request arrived over HTTPS (directly or behind a TLS-terminating proxy)."""
+    if request.url.scheme == "https":
+        return True
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+def _expected_hosts(request: Request) -> set[str]:
+    hosts: set[str] = set()
+    if request.url.netloc:
+        hosts.add(request.url.netloc.lower())
+    hdr_host = (request.headers.get("host") or "").strip().lower()
+    if hdr_host:
+        hosts.add(hdr_host)
+    peer = request.client.host if request.client else ""
+    if _is_trusted_proxy_peer(peer):
+        xfh = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
+        if xfh:
+            hosts.add(xfh)
+    return hosts
+
+
+def _is_cross_site_mutation(request: Request) -> bool:
+    """Defense-in-depth CSRF check for state-changing requests (POST/PUT/PATCH/DELETE).
+
+    Allows same-origin browser requests and non-browser API clients (no Origin/Sec-Fetch-Site),
+    while blocking cross-site browser requests even if cookies are present.
+    """
+    if request.method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
+        return False
+    # Bearer / Basic API clients are immune to browser cookie CSRF
+    auth_hdr = (request.headers.get("authorization") or "").strip().lower()
+    if auth_hdr.startswith(("bearer ", "basic ")):
+        return False
+
+    sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch == "cross-site":
+        return True
+
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        if origin.lower() == "null":
+            return True
+        from urllib.parse import urlparse
+        orig_host = (urlparse(origin).netloc or "").strip().lower()
+        if orig_host and orig_host not in _expected_hosts(request):
+            return True
+    return False
+
+
 class OptionalAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        if _is_cross_site_mutation(request):
+            return JSONResponse(
+                {"detail": "Yêu cầu từ nguồn bên ngoài bị chặn để bảo vệ an toàn (CSRF)."},
+                status_code=403,
+            )
+
         if not (config.app_password or "").strip():
             return await call_next(request)
 
@@ -284,6 +341,7 @@ async def login_submit(request: Request):
                 COOKIE_NAME,
                 make_session_token(expected),
                 httponly=True,
+                secure=is_https_request(request),
                 samesite="lax",
                 max_age=30 * 86400,
             )
@@ -294,7 +352,12 @@ async def login_submit(request: Request):
 
 @router.post("/logout")
 @router.get("/logout")
-def logout():
+def logout(request: Request):
     resp = RedirectResponse(url="/login", status_code=303)
-    resp.delete_cookie(COOKIE_NAME)
+    resp.delete_cookie(
+        COOKIE_NAME,
+        httponly=True,
+        secure=is_https_request(request),
+        samesite="lax",
+    )
     return resp

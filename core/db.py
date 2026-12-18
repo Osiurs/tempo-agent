@@ -744,8 +744,14 @@ def export_backup_data() -> dict:
     }
 
 
+_MAX_IMPORT_PROFILES = 50
+_MAX_IMPORT_ACTIVITIES = 200
+_MAX_IMPORT_SETTINGS = 30
+
+
 def import_backup_data(data: dict) -> dict:
-    """Import profiles & activities from a backup dict without wiping existing data."""
+    """Import profiles & activities from a backup dict without wiping existing data.
+    Bounded to prevent DoS via oversized JSON payloads."""
     if not isinstance(data, dict):
         raise ValueError("Dữ liệu sao lưu không hợp lệ.")
     if isinstance(data.get("backup"), dict) and "activities" not in data:
@@ -754,22 +760,41 @@ def import_backup_data(data: dict) -> dict:
     activities_in = data.get("activities") or []
     settings_in = data.get("settings") or {}
 
+    if not isinstance(profiles_in, list) or not isinstance(activities_in, list):
+        raise ValueError("Cấu trúc danh sách nhóm/công việc trong tệp sao lưu không hợp lệ.")
+    if len(profiles_in) > _MAX_IMPORT_PROFILES:
+        raise ValueError(f"Tệp sao lưu vượt quá giới hạn tối đa {_MAX_IMPORT_PROFILES} nhóm công việc.")
+    if len(activities_in) > _MAX_IMPORT_ACTIVITIES:
+        raise ValueError(f"Tệp sao lưu vượt quá giới hạn tối đa {_MAX_IMPORT_ACTIVITIES} công việc.")
+    if isinstance(settings_in, dict) and len(settings_in) > _MAX_IMPORT_SETTINGS:
+        raise ValueError(f"Tệp sao lưu chứa quá nhiều mục cài đặt (tối đa {_MAX_IMPORT_SETTINGS}).")
+
+    def _safe_int(val, default: int) -> int:
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return default
+
     old_to_new_profile: dict[int, int] = {}
     created_profiles = 0
     for p in profiles_in:
         if not isinstance(p, dict) or not p.get("name"):
             continue
-        existing = get_profile_by_name(str(p["name"]).strip())
+        pname = str(p["name"]).strip()[:120]
+        if not pname:
+            continue
+        old_pid = _safe_int(p.get("id"), 0)
+        existing = get_profile_by_name(pname)
         if existing:
-            old_to_new_profile[int(p.get("id", 0))] = existing["id"]
+            old_to_new_profile[old_pid] = existing["id"]
         else:
             new_pid = create_profile(
-                name=str(p["name"]).strip(),
-                time_window=p.get("time_window"),
-                description=str(p.get("description") or ""),
+                name=pname,
+                time_window=p.get("time_window") if isinstance(p.get("time_window"), dict) else None,
+                description=str(p.get("description") or "")[:500],
                 enabled=bool(p.get("enabled", True)),
             )
-            old_to_new_profile[int(p.get("id", 0))] = new_pid
+            old_to_new_profile[old_pid] = new_pid
             created_profiles += 1
 
     # Ensure at least one fallback profile exists
@@ -780,21 +805,30 @@ def import_backup_data(data: dict) -> dict:
     for a in activities_in:
         if not isinstance(a, dict) or not a.get("name") or not a.get("prompt"):
             continue
-        target_pid = old_to_new_profile.get(int(a.get("profile_id", 0)), fallback_pid)
+        aname = str(a["name"]).strip()[:120]
+        aprompt = str(a["prompt"]).strip()[:8000]
+        if not aname or not aprompt:
+            continue
+        ttype = str(a.get("trigger_type") or "manual").strip().lower()
+        if ttype not in ("manual", "schedule", "event"):
+            ttype = "manual"
+        raw_tools = a.get("tools") if isinstance(a.get("tools"), list) else []
+        safe_tools = [str(x).strip()[:80] for x in raw_tools[:30] if isinstance(x, str) and x.strip()]
+        target_pid = old_to_new_profile.get(_safe_int(a.get("profile_id"), 0), fallback_pid)
         raw_conds = a.get("conditions") if isinstance(a.get("conditions"), dict) else {}
         safe_conds = {"require_approval": True} if raw_conds.get("require_approval") else {}
         create_activity(
             profile_id=target_pid,
-            name=str(a["name"]).strip(),
-            description=str(a.get("description") or ""),
-            trigger_type=str(a.get("trigger_type") or "manual"),
+            name=aname,
+            description=str(a.get("description") or "")[:500],
+            trigger_type=ttype,
             trigger_config=a.get("trigger_config") if isinstance(a.get("trigger_config"), dict) else {},
-            prompt=str(a["prompt"]),
-            tools=a.get("tools") if isinstance(a.get("tools"), list) else [],
+            prompt=aprompt,
+            tools=safe_tools,
             conditions=safe_conds,  # Reset chain IDs to avoid dangling ID references
             enabled=bool(a.get("enabled", False)),
-            max_retries=int(a.get("max_retries") or 3),
-            timeout_seconds=int(a.get("timeout_seconds") or 300),
+            max_retries=max(0, min(_safe_int(a.get("max_retries"), 3), 10)),
+            timeout_seconds=max(10, min(_safe_int(a.get("timeout_seconds"), 300), 3600)),
         )
         created_activities += 1
 
@@ -804,9 +838,14 @@ def import_backup_data(data: dict) -> dict:
         "TOKEN_BUDGET_LIMIT", "TOKEN_BUDGET_PERIOD", "TOKEN_BUDGET_ACTION",
     }
     filtered_settings = {
-        str(k): str(v) for k, v in settings_in.items()
+        str(k): str(v)[:500] for k, v in settings_in.items()
         if k in safe_keys and v is not None
     } if isinstance(settings_in, dict) else {}
+    if filtered_settings.get("LLM_API_BASE"):
+        from tools.net_guard import validate_public_url
+        base_err = validate_public_url(filtered_settings["LLM_API_BASE"], allow_local=True)
+        if base_err and "Không phân giải được tên miền" not in base_err:
+            raise ValueError(f"LLM_API_BASE trong tệp sao lưu không hợp lệ: {base_err}")
     if filtered_settings:
         set_settings(filtered_settings)
 

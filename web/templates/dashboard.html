@@ -490,10 +490,23 @@
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
       <div class="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
         <span>Lượng từ AI đã dùng</span>
-        <a href="/setup#budget" class="text-accent-700 dark:text-accent-400 hover:underline font-medium">Hạn mức →</a>
+        <a href="/setup#budget" class="text-accent-700 dark:text-accent-400 hover:underline font-medium">
+          {% if status and status.budget and status.budget.enabled %}Điều chỉnh →{% else %}Đặt hạn mức →{% endif %}
+        </a>
       </div>
       <div class="font-mono text-2xl md:text-3xl font-semibold mt-1 num">{{ tokens_today }}</div>
-      <div class="text-xs text-zinc-500 mt-0.5">token trong hôm nay</div>
+      {% if status and status.budget and status.budget.enabled %}
+        {% set _bpct = [status.budget.pct, 100]|min %}
+        <div class="mt-1.5 h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+          <div class="h-full rounded-full {% if status.budget.exceeded %}bg-rose-500{% elif status.budget.pct >= 80 %}bg-amber-500{% else %}bg-accent-600{% endif %}"
+               style="width: {{ _bpct }}%"></div>
+        </div>
+        <div class="text-xs mt-1 {% if status.budget.exceeded %}text-rose-600 dark:text-rose-400 font-medium{% elif status.budget.pct >= 80 %}text-amber-600 dark:text-amber-400 font-medium{% else %}text-zinc-500{% endif %}">
+          {{ status.budget.pct|int }}% hạn mức {{ status.budget.period_label_vi }} (trần {{ status.budget.short_limit }})
+        </div>
+      {% else %}
+        <div class="text-xs text-zinc-500 mt-0.5">token hôm nay · chưa đặt trần</div>
+      {% endif %}
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
       <div class="text-xs text-zinc-500 dark:text-zinc-400">Thời gian xử lý TB</div>

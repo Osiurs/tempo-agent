@@ -256,7 +256,10 @@
             <div x-show="loadingFile" class="py-12 text-center text-sm text-zinc-500">
               <i class="ph ph-circle-notch animate-spin mr-1"></i> Đang mở tệp...
             </div>
-            <div x-show="!loadingFile"
+            <div x-show="!loadingFile && fileError" x-cloak
+                 class="flex-1 text-sm bg-rose-50/70 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-xl p-4"
+                 x-text="fileError"></div>
+            <div x-show="!loadingFile && !fileError"
                  class="flex-1 text-sm bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 whitespace-pre-wrap leading-relaxed overflow-y-auto max-h-[520px]"
                  x-html="fileHtml"></div>
           </div>
@@ -285,6 +288,7 @@ function inboxPage() {
     confirmDeletePath: null,
     fileContent: '',
     fileHtml: '',
+    fileError: '',
     loadingFile: false,
 
     init() {
@@ -296,17 +300,24 @@ function inboxPage() {
     async openFile(path) {
       this.activePath = path;
       this.confirmDeletePath = null;
+      this.fileError = '';
       this.loadingFile = true;
       try {
         const r = await fetch('/api/files/content?path=' + encodeURIComponent(path));
-        const d = await r.json();
+        const d = await r.json().catch(() => ({}));
         if (r.ok && d.ok) {
           this.fileContent = d.content || '';
           this.fileHtml = d.html || '';
+          this.fileError = '';
         } else {
           this.fileContent = '';
-          this.fileHtml = '<span class="text-rose-600">' + (d.error || 'Không mở được tệp') + '</span>';
+          this.fileHtml = '';
+          this.fileError = d.detail || d.error || 'Không mở được tệp.';
         }
+      } catch (e) {
+        this.fileContent = '';
+        this.fileHtml = '';
+        this.fileError = 'Không kết nối được máy chủ để mở tệp.';
       } finally {
         this.loadingFile = false;
       }

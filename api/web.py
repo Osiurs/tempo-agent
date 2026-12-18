@@ -198,25 +198,35 @@ def _error_raw(err) -> str:
     return _parse_error(err)["raw"]
 
 
-_MD_LINK = __import__("re").compile(r"\[([^\[\]\n]+?)\]\((https?://[^\s\)]+?)\)")
-_MD_BOLD = __import__("re").compile(r"\*\*([^*\n]+?)\*\*")
-_MD_ITALIC = __import__("re").compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
-_MD_CODE = __import__("re").compile(r"`([^`\n]+?)`")
-_MD_H = __import__("re").compile(r"^(#{1,6})\s+(.+)$", __import__("re").MULTILINE)
-_MD_LI = __import__("re").compile(r"^\s*[-*]\s+(.+)$", __import__("re").MULTILINE)
+_MD_LINK = re.compile(r"\[([^\[\]\n]+?)\]\((https?://[^\s\)\"'\<\>]+?)\)")
+_MD_BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
+_MD_ITALIC = re.compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
+_MD_CODE = re.compile(r"`([^`\n]+?)`")
+_MD_H = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+_MD_LI = re.compile(r"^\s*[-*]\s+(.+)$", re.MULTILINE)
+
+
+def _safe_md_link(match: re.Match) -> str:
+    label, raw_url = match.group(1), match.group(2)
+    # Reject escaped quotes / angle brackets inside URLs to prevent attribute injection
+    if any(tok in raw_url for tok in ("&quot;", "&#34;", "&#39;", "&lt;", "&gt;", "\"", "'", "<", ">")):
+        return match.group(0)
+    if not raw_url.lower().startswith(("http://", "https://")):
+        return match.group(0)
+    return (
+        f'<a href="{raw_url}" target="_blank" rel="noopener noreferrer" '
+        f'class="text-accent-700 dark:text-accent-400 underline font-medium">{label}</a>'
+    )
 
 
 def _output_md(text) -> "Markup":
     """Render minimal markdown in a trusted-size AI output: links, bold, italic,
-    inline code, headings, bullets. HTML-escapes first."""
+    inline code, headings, bullets. HTML-escapes first so raw tags/scripts can never execute."""
     from markupsafe import Markup, escape
     if text is None:
         return Markup("")
     t = str(escape(str(text)))
-    t = _MD_LINK.sub(
-        r'<a href="\2" target="_blank" rel="noopener noreferrer" class="text-accent-700 dark:text-accent-400 underline font-medium">\1</a>',
-        t,
-    )
+    t = _MD_LINK.sub(_safe_md_link, t)
     t = _MD_BOLD.sub(r"<strong>\1</strong>", t)
     t = _MD_ITALIC.sub(r"<em>\1</em>", t)
     t = _MD_CODE.sub(r'<code class="bg-zinc-200 dark:bg-zinc-800 rounded px-1 font-mono text-[11px]">\1</code>', t)
@@ -283,6 +293,15 @@ from agent.health import (  # noqa: E402
 )
 
 
+def _fmt_compact_tokens(n: int) -> str:
+    n = max(0, int(n or 0))
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M".replace(".0M", "M")
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K".replace(".0K", "K")
+    return str(n)
+
+
 def _system_status() -> dict:
     try:
         from api.main import START_TIME, app as _fastapi_app
@@ -290,12 +309,32 @@ def _system_status() -> dict:
         ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
-        ver = "v0.8.0"
+        ver = "v0.8.2"
     try:
         from scheduler.engine import get_vacation_state
         vacation = get_vacation_state()
     except Exception:
         vacation = {"paused": False, "until": None}
+    try:
+        from core.token_budget import calculate_usage
+        b = calculate_usage()
+        budget = {
+            "enabled": bool(b.get("enabled")),
+            "pct": float(b.get("pct") or 0.0),
+            "used": int(b.get("used") or 0),
+            "limit": int(b.get("limit") or 0),
+            "exceeded": bool(b.get("exceeded")),
+            "period_label_vi": b.get("period_label_vi") or "hôm nay",
+            "short_limit": _fmt_compact_tokens(int(b.get("limit") or 0)),
+            "short_label": (
+                f"{int(round(float(b.get('pct') or 0)))}% · "
+                f"{_fmt_compact_tokens(int(b.get('used') or 0))}/{_fmt_compact_tokens(int(b.get('limit') or 0))}"
+                if b.get("enabled")
+                else "Chưa đặt"
+            ),
+        }
+    except Exception:
+        budget = {"enabled": False, "pct": 0.0, "used": 0, "limit": 0, "exceeded": False, "period_label_vi": "hôm nay", "short_limit": "0", "short_label": "Chưa đặt"}
     model = (config.llm_model or "").split(":")[-1][:20] or None
     llm_ok = bool((config.llm_api_key or "").strip() or is_local_endpoint(config.llm_api_base))
     return {
@@ -308,6 +347,7 @@ def _system_status() -> dict:
         "password_enabled": bool((config.app_password or "").strip()),
         "failure_alert_channel": config.failure_alert_channel,
         "vacation": vacation,
+        "budget": budget,
     }
 
 

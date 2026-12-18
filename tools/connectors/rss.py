@@ -24,24 +24,46 @@ from agent.tools import tool
 def rss_fetch(url: str, limit: int = 10) -> dict:
     import feedparser  # lazy import
     import httpx
+    from tools.net_guard import (
+        MAX_REDIRECTS,
+        REDIRECT_STATUSES,
+        resolve_redirect_url,
+        validate_public_url,
+    )
 
     clean_url = (url or "").strip()
-    if not clean_url.startswith(("http://", "https://")):
-        return {"ok": False, "error": "Địa chỉ RSS phải bắt đầu bằng http:// hoặc https://"}
+    url_err = validate_public_url(clean_url)
+    if url_err:
+        return {"ok": False, "error": url_err}
 
     max_bytes = 2 * 1024 * 1024  # 2 MB cap to protect low-RAM machines
-    headers = {"User-Agent": "Tempo-Agent/0.2 (+https://github.com/Osiurs/tempo-agent)"}
+    headers = {"User-Agent": "Tempo-Agent/0.8 (+https://github.com/Osiurs/tempo-agent)"}
     try:
         chunks: list[bytes] = []
         total = 0
-        with httpx.stream("GET", clean_url, headers=headers, timeout=15.0, follow_redirects=True) as resp:
-            if resp.status_code >= 400:
-                return {"ok": False, "status": resp.status_code, "error": f"Máy chủ RSS trả về lỗi HTTP {resp.status_code}"}
-            for chunk in resp.iter_bytes():
-                chunks.append(chunk)
-                total += len(chunk)
-                if total >= max_bytes:
+        current_url = clean_url
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            fetched = False
+            for _ in range(MAX_REDIRECTS + 1):
+                with client.stream("GET", current_url, headers=headers) as resp:
+                    loc = resp.headers.get("location") if hasattr(resp, "headers") else None
+                    if resp.status_code in REDIRECT_STATUSES and loc:
+                        nxt, rerr = resolve_redirect_url(current_url, loc)
+                        if rerr or not nxt:
+                            return {"ok": False, "error": rerr or "Chuyển hướng RSS bị chặn."}
+                        current_url = nxt
+                        continue
+                    if resp.status_code >= 400:
+                        return {"ok": False, "status": resp.status_code, "error": f"Máy chủ RSS trả về lỗi HTTP {resp.status_code}"}
+                    for chunk in resp.iter_bytes():
+                        chunks.append(chunk)
+                        total += len(chunk)
+                        if total >= max_bytes:
+                            break
+                    fetched = True
                     break
+            if not fetched:
+                return {"ok": False, "error": "Địa chỉ RSS chuyển hướng quá nhiều lần (tối đa 5 bước)."}
         raw_xml = b"".join(chunks)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Không tải được RSS feed: {exc}"}

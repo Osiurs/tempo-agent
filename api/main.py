@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.8.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.8.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -74,7 +74,7 @@ async def _add_security_headers(request, call_next):
     return response
 
 
-from api.auth import COOKIE_NAME, OptionalAuthMiddleware, make_session_token, router as auth_router  # noqa: E402
+from api.auth import COOKIE_NAME, OptionalAuthMiddleware, is_https_request, make_session_token, router as auth_router  # noqa: E402
 app.add_middleware(OptionalAuthMiddleware)
 
 if config.cors_origins:
@@ -532,12 +532,20 @@ class _SettingsUpdate(_BM):
 
 
 @app.post("/api/settings")
-def api_save_settings(data: _SettingsUpdate):
+def api_save_settings(request: Request, data: _SettingsUpdate):
     payload = data.model_dump(exclude_none=True)
     clear_pwd = bool(payload.pop("CLEAR_APP_PASSWORD", False))
     # Treat empty string for the API key as "keep what's already stored".
     if payload.get("LLM_API_KEY", None) == "":
         payload.pop("LLM_API_KEY")
+
+    if "LLM_API_BASE" in payload:
+        base_val = (payload["LLM_API_BASE"] or "").strip()
+        if base_val:
+            from tools.net_guard import validate_public_url
+            base_err = validate_public_url(base_val, allow_local=True)
+            if base_err and "Không phân giải được tên miền" not in base_err:
+                raise HTTPException(400, f"Địa chỉ máy chủ AI không hợp lệ: {base_err}")
 
     new_pwd: str | None = None
     if clear_pwd:
@@ -581,13 +589,15 @@ def api_save_settings(data: _SettingsUpdate):
     invalidate_llm_health()
 
     resp = JSONResponse({"saved": len(payload), "keys": list(payload.keys())})
+    https = is_https_request(request)
     if clear_pwd:
-        resp.delete_cookie(COOKIE_NAME)
+        resp.delete_cookie(COOKIE_NAME, httponly=True, secure=https, samesite="lax")
     elif new_pwd:
         resp.set_cookie(
             COOKIE_NAME,
             make_session_token(new_pwd),
             httponly=True,
+            secure=https,
             samesite="lax",
             max_age=30 * 86400,
         )
@@ -621,11 +631,15 @@ async def api_settings_test(data: _SettingsUpdate):
     """Ping the LLM endpoint with the proposed (or current) config."""
     from agent.errors import translate_http_status, translate_llm_error
     from core.config import config as _cfg
+    from tools.net_guard import validate_public_url
     payload = data.model_dump(exclude_none=True)
     base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).strip().rstrip("/")
     key = (payload.get("LLM_API_KEY") or _cfg.llm_api_key).strip()
     model = (payload.get("LLM_MODEL") or _cfg.llm_model).strip()
     provider = (payload.get("LLM_PROVIDER") or _cfg.llm_provider).strip().lower()
+    base_err = validate_public_url(base, allow_local=True)
+    if base_err:
+        return {"ok": False, "error": f"Địa chỉ máy chủ AI không hợp lệ: {base_err}", "raw": base_err}
     if not key and not is_local_endpoint(base):
         return {"ok": False, "error": "Chưa có API Key — vui lòng dán API Key rồi bấm kiểm tra lại.", "raw": "Missing LLM_API_KEY"}
     try:
@@ -644,7 +658,7 @@ async def api_settings_test(data: _SettingsUpdate):
             body = {"model": model, "max_tokens": 16,
                     "messages": [{"role": "user", "content": "ping"}]}
         import httpx
-        async with httpx.AsyncClient(timeout=15) as c:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
             r = await c.post(url, headers=headers, json=body)
         if r.status_code == 200:
             if (
@@ -666,6 +680,7 @@ async def api_settings_test(data: _SettingsUpdate):
 async def api_settings_models(data: _SettingsUpdate):
     """Fetch available model IDs from the configured/proposed AI provider so users can pick from a dropdown."""
     from core.config import config as _cfg
+    from tools.net_guard import validate_public_url
     payload = data.model_dump(exclude_none=True)
     base = (payload.get("LLM_API_BASE") or _cfg.llm_api_base).strip().rstrip("/")
     key = (payload.get("LLM_API_KEY") or _cfg.llm_api_key).strip()
@@ -682,6 +697,9 @@ async def api_settings_models(data: _SettingsUpdate):
                 "claude-3-5-haiku-latest",
             ],
         }
+    base_err = validate_public_url(base, allow_local=True)
+    if base_err:
+        return {"ok": False, "error": f"Địa chỉ máy chủ AI không hợp lệ: {base_err}"}
     if not key and not is_local_endpoint(base):
         return {"ok": False, "error": "Vui lòng dán API Key trước khi bấm tải danh sách model."}
     try:
@@ -689,7 +707,7 @@ async def api_settings_models(data: _SettingsUpdate):
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        async with httpx.AsyncClient(timeout=12.0) as c:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as c:
             r = await c.get(f"{base}/models", headers=headers)
         if r.status_code != 200:
             return {"ok": False, "error": f"Máy chủ AI không trả danh sách model (HTTP {r.status_code}). Bạn vẫn có thể nhập tay tên model."}
@@ -797,11 +815,28 @@ def api_list_connectors():
     return conn_db.list_connectors()
 
 
+def _validate_connector_credentials(ctype: str, creds: dict | None) -> None:
+    """Reject internal/SSRF hosts or spoofed webhook URLs before persisting connector credentials."""
+    from tools.net_guard import validate_public_host, validate_webhook_url
+    c = creds or {}
+    if ctype in ("discord_webhook", "slack_webhook"):
+        err = validate_webhook_url(ctype, str(c.get("webhook_url") or ""))
+        if err:
+            raise HTTPException(400, err)
+    elif ctype in ("imap", "smtp"):
+        host = str(c.get("host") or "").strip()
+        if host:
+            err = validate_public_host(host)
+            if err:
+                raise HTTPException(400, f"Địa chỉ máy chủ mail không hợp lệ: {err}")
+
+
 @app.post("/api/connectors")
 def api_create_connector(data: _ConnectorIn):
     t = get_type(data.type)
     if not t:
         raise HTTPException(400, f"Type '{data.type}' không hợp lệ")
+    _validate_connector_credentials(data.type, data.credentials)
     cid = conn_db.create_connector(data.type, data.name, data.credentials, data.enabled)
     conn_loader.register_all()
     return conn_db.get_connector(cid)
@@ -809,11 +844,15 @@ def api_create_connector(data: _ConnectorIn):
 
 @app.patch("/api/connectors/{cid}")
 def api_update_connector(cid: int, data: _ConnectorPatch):
+    existing_conn = conn_db.get_connector(cid)
+    if not existing_conn:
+        raise HTTPException(404, "Connector không tồn tại hoặc không có gì thay đổi")
     merged_creds = None
     if data.credentials is not None:
         existing = conn_db.get_credentials(cid)
         # Only overwrite fields the client actually sent values for
         merged_creds = {**existing, **{k: v for k, v in data.credentials.items() if v not in (None, "")}}
+        _validate_connector_credentials(existing_conn["type"], merged_creds)
     changed = conn_db.update_connector(
         cid, name=data.name, credentials=merged_creds, enabled=data.enabled,
     )
@@ -1103,8 +1142,24 @@ def api_export_backup():
     )
 
 
+_MAX_BACKUP_IMPORT_BYTES = 1_048_576  # 1 MiB
+
+
 @app.post("/api/backup/import")
-def api_import_backup(data: dict):
+async def api_import_backup(request: Request):
+    import json
+    raw = await request.body()
+    if len(raw) > _MAX_BACKUP_IMPORT_BYTES:
+        raise HTTPException(
+            413,
+            "Tệp sao lưu quá lớn (tối đa 1 MB). Vui lòng kiểm tra lại tệp JSON.",
+        )
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Tệp sao lưu không phải định dạng JSON hợp lệ.")
+    if not isinstance(data, dict):
+        raise HTTPException(400, "Nội dung tệp sao lưu phải là đối tượng JSON (object).")
     try:
         res = db.import_backup_data(data)
         from core.config import load_db_overrides

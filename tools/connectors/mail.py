@@ -27,7 +27,11 @@ def _clean_mail_password(creds: dict | str) -> str:
 
 
 def _connect_imap(creds: dict) -> imaplib.IMAP4_SSL:
+    from tools.net_guard import validate_public_host
     host = (creds.get("host") or "imap.gmail.com").strip()
+    host_err = validate_public_host(host)
+    if host_err:
+        raise ValueError(host_err)
     port = int(creds.get("port") or 993)
     ctx = ssl.create_default_context()
     m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=20)
@@ -191,7 +195,11 @@ def smtp_send_mail(creds: dict, to: str, subject: str, body: str,
     if cc:
         recipients += [a.strip() for a in cc.split(",") if a.strip()]
 
+    from tools.net_guard import validate_public_host
     host = (creds.get("host") or "smtp.gmail.com").strip()
+    host_err = validate_public_host(host)
+    if host_err:
+        return {"ok": False, "error": host_err}
     port = int(creds.get("port") or 587)
     pwd = _clean_mail_password(creds)
     uname = str(creds["username"]).strip()
@@ -213,8 +221,13 @@ def smtp_send_mail(creds: dict, to: str, subject: str, body: str,
 # ---------- Test ----------
 
 def test_imap(creds: dict) -> dict:
-    # Let exceptions bubble up so tools.connectors.testing.test() can translate
-    # socket errors / auth failures into friendly Vietnamese messages.
+    # Let network/auth exceptions bubble up so tools.connectors.testing.test() can translate
+    # socket errors / auth failures into friendly Vietnamese messages, while SSRF blocks return directly.
+    from tools.net_guard import validate_public_host
+    host = (creds.get("host") or "imap.gmail.com").strip()
+    host_err = validate_public_host(host)
+    if host_err:
+        return {"ok": False, "error": host_err}
     m = _connect_imap(creds)
     m.select("INBOX", readonly=True)
     _typ, data = m.status("INBOX", "(MESSAGES)")
@@ -223,7 +236,11 @@ def test_imap(creds: dict) -> dict:
 
 
 def test_smtp(creds: dict) -> dict:
+    from tools.net_guard import validate_public_host
     host = (creds.get("host") or "smtp.gmail.com").strip()
+    host_err = validate_public_host(host)
+    if host_err:
+        return {"ok": False, "error": host_err}
     port = int(creds.get("port") or 587)
     pwd = _clean_mail_password(creds)
     uname = str(creds["username"]).strip()

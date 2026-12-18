@@ -96,20 +96,29 @@ def detect_telegram_chat(bot_token: str, send_greeting: bool = True) -> dict:
 # ---------- Discord webhook ----------
 
 def discord_send(creds: dict, content: str, username: str | None = None) -> dict:
+    from tools.net_guard import validate_webhook_url
+    url = str(creds.get("webhook_url") or "").strip()
+    err = validate_webhook_url("discord_webhook", url)
+    if err:
+        return {"ok": False, "error": err}
     payload = {"content": content[:2000]}  # Discord hard limit
     u = username or creds.get("default_username")
     if u:
         payload["username"] = u
-    r = httpx.post(creds["webhook_url"], json=payload, timeout=20)
+    r = httpx.post(url, json=payload, timeout=20, follow_redirects=False)
     if r.status_code in (200, 204):
         return {"ok": True}
     return {"ok": False, "status": r.status_code, "error": r.text[:300]}
 
 
 def test_discord(creds: dict) -> dict:
+    from tools.net_guard import validate_webhook_url
+    url = str(creds.get("webhook_url") or "").strip()
+    err = validate_webhook_url("discord_webhook", url)
+    if err:
+        return {"ok": False, "error": err}
     # Discord webhooks accept GET to return their config.
-    # Exceptions bubble up so the dispatcher can translate them.
-    r = httpx.get(creds["webhook_url"], timeout=15)
+    r = httpx.get(url, timeout=15, follow_redirects=False)
     if r.status_code == 200:
         info = r.json()
         return {"ok": True, "info": f"webhook: {info.get('name','?')} in #{info.get('channel_id','?')}"}
@@ -119,17 +128,25 @@ def test_discord(creds: dict) -> dict:
 # ---------- Slack webhook ----------
 
 def slack_send(creds: dict, text: str) -> dict:
-    r = httpx.post(creds["webhook_url"], json={"text": text}, timeout=20)
+    from tools.net_guard import validate_webhook_url
+    url = str(creds.get("webhook_url") or "").strip()
+    err = validate_webhook_url("slack_webhook", url)
+    if err:
+        return {"ok": False, "error": err}
+    r = httpx.post(url, json={"text": text}, timeout=20, follow_redirects=False)
     if r.status_code == 200 and r.text.strip() == "ok":
         return {"ok": True}
     return {"ok": False, "status": r.status_code, "error": r.text[:300]}
 
 
 def test_slack(creds: dict) -> dict:
+    from tools.net_guard import validate_webhook_url
+    url = str(creds.get("webhook_url") or "").strip()
+    err = validate_webhook_url("slack_webhook", url)
+    if err:
+        return {"ok": False, "error": err}
     # Only a real POST tells us if the webhook is live; we send a tiny ping.
-    # Exceptions bubble up so the dispatcher can translate them.
-    r = httpx.post(creds["webhook_url"],
-                   json={"text": "Tempo connection test"}, timeout=15)
+    r = httpx.post(url, json={"text": "Tempo connection test"}, timeout=15, follow_redirects=False)
     if r.status_code == 200 and r.text.strip() == "ok":
         return {"ok": True, "info": "Đã gửi 'Tempo connection test' vào channel"}
     return {"ok": False, "status": r.status_code, "error": r.text[:300]}
