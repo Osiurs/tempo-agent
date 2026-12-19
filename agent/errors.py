@@ -26,6 +26,10 @@ class LLMError(Exception):
 
 # status code → friendly Vietnamese message. Keep each one short and actionable.
 STATUS_MESSAGES: dict[int, str] = {
+    301: "Máy chủ AI yêu cầu đổi địa chỉ (301 Moved) — hãy đổi sang HTTPS hoặc địa chỉ mới trong API Base.",
+    302: "Máy chủ AI chuyển hướng tạm thời (302) — hãy dùng địa chỉ HTTPS chính thức của dịch vụ trong API Base.",
+    307: "Máy chủ AI yêu cầu chuyển hướng (307) — hãy dùng địa chỉ HTTPS chính thức trong API Base.",
+    308: "Máy chủ AI yêu cầu đổi địa chỉ vĩnh viễn (308) — hãy dùng HTTPS hoặc địa chỉ mới trong API Base.",
     400: "Yêu cầu gửi đến AI không hợp lệ (prompt quá dài hoặc cấu hình sai).",
     401: "API key không hợp lệ hoặc đã hết hạn — kiểm tra lại trong Cài đặt.",
     402: "Tài khoản dịch vụ AI đã hết hạn mức thanh toán.",

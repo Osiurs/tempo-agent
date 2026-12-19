@@ -117,6 +117,11 @@
         this.testing = true; this.testResult = null;
         const r = await fetch('/api/settings/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(this.form)});
         this.testResult = await r.json();
+        // If the server auto-upgraded http:// → https:// to follow a 3xx redirect,
+        // pull the new base into the form so the next "Lưu" saves the HTTPS address.
+        if (this.testResult && this.testResult.ok && this.testResult.upgraded_base) {
+          this.form.LLM_API_BASE = this.testResult.upgraded_base;
+        }
         this.testing = false;
       },
       async testAlert() {
@@ -540,6 +545,12 @@
           <span x-show="testResult.ok" x-text="`Kết nối AI thành công (${testResult.model}) — đừng quên bấm Lưu cài đặt!`"></span>
           <span x-show="!testResult.ok" x-text="testResult.error || 'Kết nối thất bại'"></span>
         </div>
+        <template x-if="testResult.ok && testResult.note">
+          <div class="mt-1.5 text-[12px] text-amber-700 dark:text-amber-300 flex items-start gap-1.5">
+            <i class="ph ph-info text-[14px] mt-[1px]"></i>
+            <span x-text="testResult.note"></span>
+          </div>
+        </template>
         <template x-if="!testResult.ok && testResult.raw && testResult.raw !== testResult.error">
           <details class="mt-2">
             <summary class="text-[11px] font-mono text-red-600/80 dark:text-red-400/80 cursor-pointer hover:text-red-700 dark:hover:text-red-300 select-none">

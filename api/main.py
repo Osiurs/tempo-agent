@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.8.6", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.8.7", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -663,8 +663,33 @@ async def api_settings_test(data: _SettingsUpdate):
             body = {"model": model, "max_tokens": 16,
                     "messages": [{"role": "user", "content": "ping"}]}
         import httpx
+        from urllib.parse import urlparse
+        upgraded_from: str | None = None
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
             r = await c.post(url, headers=headers, json=body)
+            # Auto-upgrade http:// → https:// when the server answers with a
+            # 3xx pointing to the same host over HTTPS. Only one hop, same
+            # hostname, same path — anything else falls through to the
+            # friendly 3xx message below.
+            if r.status_code in (301, 302, 307, 308) and url.startswith("http://"):
+                loc = (r.headers.get("Location", "") or "").strip()
+                orig = urlparse(url)
+                try:
+                    tgt = urlparse(loc)
+                except Exception:  # noqa: BLE001
+                    tgt = None
+                if (
+                    tgt
+                    and tgt.scheme == "https"
+                    and tgt.netloc.lower() == orig.netloc.lower()
+                    and (tgt.path or "/") == (orig.path or "/")
+                ):
+                    upgraded_base = base.replace("http://", "https://", 1)
+                    if not validate_public_url(upgraded_base, allow_local=True):
+                        upgraded_from = base
+                        base = upgraded_base
+                        url = loc
+                        r = await c.post(url, headers=headers, json=body)
         if r.status_code == 200:
             if (
                 base == (_cfg.llm_api_base or "").strip().rstrip("/")
@@ -673,7 +698,11 @@ async def api_settings_test(data: _SettingsUpdate):
             ):
                 from agent.health import mark_llm_ok
                 mark_llm_ok(200)
-            return {"ok": True, "model": model, "status": 200}
+            resp = {"ok": True, "model": model, "status": 200}
+            if upgraded_from:
+                resp["upgraded_base"] = base
+                resp["note"] = f"Đã tự nâng {upgraded_from} → {base} (máy chủ yêu cầu HTTPS)."
+            return resp
         err = translate_http_status(r.status_code, body=r.text, url=url)
         return {"ok": False, "status": r.status_code, "error": err.user_message, "raw": err.raw}
     except Exception as e:  # noqa: BLE001
