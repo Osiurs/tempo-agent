@@ -379,7 +379,7 @@ async def _agent_loop(
         sys_prompt = _current_system_prompt()
 
         # Inject short-term memory from previous run if present (hard-clamped to protect token budget)
-        _MAX_INJECTED_MEMORY_CHARS = 3000
+        _MAX_INJECTED_MEMORY_CHARS = 2000
         if aid and aid > 0:
             try:
                 mem = db.get_activity_memory(aid)
@@ -390,7 +390,7 @@ async def _agent_loop(
                     sys_prompt += (
                         f"\n[Trí nhớ từ lần chạy trước (cập nhật {mem.get('updated_at', '')})]:\n"
                         f"{raw_mem}\n"
-                        "(Dùng thông tin này để tránh gửi trùng nội dung cũ; nếu cần cập nhật trí nhớ mới, hãy gọi `remember_info` ngắn gọn dưới 3000 ký tự.)\n"
+                        "(Dùng thông tin này để tránh gửi trùng nội dung cũ; nếu cần cập nhật trí nhớ mới, hãy gọi `remember_info` ngắn gọn dưới 2000 ký tự.)\n"
                     )
             except Exception:
                 pass

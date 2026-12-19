@@ -56,6 +56,66 @@ def set_two_way_enabled(enabled: bool) -> bool:
     return enabled
 
 
+def _has_schedule_intent(msg: str) -> bool:
+    """Return True when a message asks to schedule/automate a recurring or future task
+    rather than asking an immediate question or direct assistant request."""
+    from core.natural_cron import _extract_time_of_day, _strip_accents, parse_natural_cron, parse_natural_schedule
+
+    plain = re.sub(r"\s+", " ", _strip_accents((msg or "").lower())).strip()
+    if not plain:
+        return False
+
+    explicit_sched_phrases = (
+        "len lich", "dat lich", "hen gio", "tao cong viec", "tao viec",
+        "tu dong ", "nhac toi", "nhac minh", "remind me", "schedule ",
+    )
+    if any(p in plain for p in explicit_sched_phrases):
+        return True
+
+    if parse_natural_cron(msg).get("ok"):
+        return True
+
+    sched = parse_natural_schedule(msg)
+    if sched.get("ok") and sched.get("kind") == "date":
+        if "(sau " in str(sched.get("human_vi") or ""):
+            return True
+        if _extract_time_of_day(plain) is not None:
+            return True
+
+    return False
+
+
+async def _create_paused_telegram_draft(msg: str) -> str:
+    proposal = await propose_activity(msg)
+    if not proposal.get("ok"):
+        return f"🤔 Tôi chưa hiểu rõ yêu cầu: {proposal.get('error')}"
+
+    profiles = db.list_profiles()
+    pid = profiles[0]["id"] if profiles else db.create_profile("Mặc định", description="Nhóm công việc tự động 24/7")
+    aid = db.create_activity(
+        profile_id=pid,
+        name=proposal["name"],
+        description=proposal.get("description") or "",
+        prompt=proposal["prompt"],
+        trigger_type=proposal["trigger_type"],
+        trigger_config=proposal["trigger_config"] or {},
+        tools=proposal["tools"],
+        enabled=False,
+    )
+    notify_scheduler_reload()
+    sched = proposal.get("schedule_vi") or "Chạy khi bấm nút"
+    tools_str = ", ".join(proposal.get("tool_labels") or []) or "Trả lời trực tiếp"
+    warn_lines = ""
+    if proposal.get("missing_connectors"):
+        warn_lines = f"\n⚠️ Lưu ý: Chưa kết nối {', '.join(proposal['missing_connectors'])}."
+    return (
+        f"✨ Đã tạo bản nháp công việc mới #{aid}: {proposal['name']} (đang tạm tắt để an toàn)\n"
+        f"• Lịch chạy: {sched}\n"
+        f"• Công cụ: {tools_str}{warn_lines}\n\n"
+        f"👉 Gõ /enable {aid} để bật chạy tự động, hoặc /run {aid} để chạy thử ngay!"
+    )
+
+
 async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str) -> str | None:
     """Process one incoming Telegram text message. Returns reply text or None if unauthorized."""
     if not allowed_chat_id or str(chat_id).strip() != str(allowed_chat_id).strip():
@@ -70,8 +130,11 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
     if low in ("/start", "/help", "help", "tro giup", "trợ giúp"):
         return (
             "👋 Xin chào! Tôi là trợ lý Tempo của bạn.\n\n"
-            "Bạn có thể gõ tự nhiên một việc muốn tự động (VD: \"Mỗi sáng 7h báo thời tiết Hà Nội qua Telegram\" "
-            "hoặc \"Sau 20 phút nữa nhắc mình tắt bếp\"), hoặc dùng lệnh nhanh:\n"
+            "• Nhắn câu hỏi hoặc yêu cầu bất kỳ (VD: \"Thời tiết Hà Nội hôm nay thế nào?\", \"Đọc file báo cáo trên máy tính\") → Tôi trả lời ngay!\n"
+            "• Nhắn câu có lịch hẹn (VD: \"Mỗi sáng 7h báo thời tiết qua Telegram\", \"Sau 20 phút nữa nhắc mình tắt bếp\") → Tôi tạo công việc hẹn giờ!\n\n"
+            "Lệnh nhanh:\n"
+            "• /ask <câu hỏi> — Hỏi trực tiếp trợ lý ngay lập tức\n"
+            "• /schedule <mô tả> — Tạo bản nháp công việc tự động\n"
             "• /list — Xem danh sách công việc\n"
             "• /run <số> — Chạy thử ngay một việc (VD: /run 1)\n"
             "• /enable <số> — Bật chạy tự động một việc\n"
@@ -155,36 +218,28 @@ async def handle_telegram_message(text: str, chat_id: str, allowed_chat_id: str)
         ok = db.resolve_pending_approval(ap_id, "rejected")
         return f"🗑 Đã huỷ bản nháp #{ap_id}." if ok else f"Không tìm thấy bản nháp #{ap_id}."
 
-    # Otherwise: treat natural Vietnamese sentence as One-Prompt activity draft!
-    # Security (S1): create paused (enabled=False) until user confirms via /enable or /run.
-    proposal = await propose_activity(msg)
-    if not proposal.get("ok"):
-        return f"🤔 Tôi chưa hiểu rõ yêu cầu: {proposal.get('error')}"
+    m_sched = re.match(r"^/(?:schedule|create)\s+(.+)$", msg, flags=re.IGNORECASE | re.DOTALL)
+    if m_sched:
+        return await _create_paused_telegram_draft(m_sched.group(1).strip())
 
-    profiles = db.list_profiles()
-    pid = profiles[0]["id"] if profiles else db.create_profile("Mặc định", description="Nhóm công việc tự động 24/7")
-    aid = db.create_activity(
-        profile_id=pid,
-        name=proposal["name"],
-        description=proposal.get("description") or "",
-        prompt=proposal["prompt"],
-        trigger_type=proposal["trigger_type"],
-        trigger_config=proposal["trigger_config"] or {},
-        tools=proposal["tools"],
-        enabled=False,
-    )
-    notify_scheduler_reload()
-    sched = proposal.get("schedule_vi") or "Chạy khi bấm nút"
-    tools_str = ", ".join(proposal.get("tool_labels") or []) or "Trả lời trực tiếp"
-    warn_lines = ""
-    if proposal.get("missing_connectors"):
-        warn_lines = f"\n⚠️ Lưu ý: Chưa kết nối {', '.join(proposal['missing_connectors'])}."
-    return (
-        f"✨ Đã tạo bản nháp công việc mới #{aid}: {proposal['name']} (đang tạm tắt để an toàn)\n"
-        f"• Lịch chạy: {sched}\n"
-        f"• Công cụ: {tools_str}{warn_lines}\n\n"
-        f"👉 Gõ /enable {aid} để bật chạy tự động, hoặc /run {aid} để chạy thử ngay!"
-    )
+    m_ask = re.match(r"^/(?:ask|chat)\s+(.+)$", msg, flags=re.IGNORECASE | re.DOTALL)
+    if m_ask:
+        from agent.assistant import run_assistant_turn
+        res = await run_assistant_turn(m_ask.group(1).strip(), require_approval=False)
+        if res.get("ok"):
+            return str(res.get("output") or "✅ Hoàn tất.")[:3900]
+        return f"⚠️ {res.get('error') or 'Trợ lý chưa thể xử lý yêu cầu này.'}"
+
+    # Scheduled / recurring automation sentence -> create paused draft (S1 security)
+    if _has_schedule_intent(msg):
+        return await _create_paused_telegram_draft(msg)
+
+    # Immediate question or everyday request -> execute assistant right away!
+    from agent.assistant import run_assistant_turn
+    res = await run_assistant_turn(msg, require_approval=False)
+    if res.get("ok"):
+        return str(res.get("output") or "✅ Hoàn tất.")[:3900]
+    return f"⚠️ {res.get('error') or 'Trợ lý chưa thể xử lý yêu cầu này.'}"
 
 
 _MAX_CONSECUTIVE_POLL_ERRORS = 3

@@ -1,6 +1,6 @@
 {# One-prompt mode UI — v0.8.0 with 3-layer prompt coaching, inline preview editing,
    safe 1-click dry-run preview, and single-LLM save (no double LLM call!). #}
-<section x-data="onePrompt()" class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-br from-accent-50/60 to-transparent dark:from-accent-500/5 p-5 space-y-3">
+<section x-data="onePrompt()" x-init="initOnePrompt()" class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-br from-accent-50/60 to-transparent dark:from-accent-500/5 p-5 space-y-3">
   <div class="flex items-start gap-3">
     <div class="shrink-0 w-10 h-10 rounded-xl bg-accent-100 dark:bg-accent-500/15 flex items-center justify-center">
       <i class="ph-fill ph-sparkle text-accent-700 dark:text-accent-400 text-lg"></i>
@@ -237,6 +237,11 @@
       </div>
     </template>
 
+    <label class="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none pt-1">
+      <input type="checkbox" x-model="requireApproval" class="rounded border-zinc-300 text-accent-700 focus:ring-accent-500">
+      <span>✋ Hỏi tôi kiểm tra &amp; duyệt trước khi gửi Email / Tin nhắn ra ngoài</span>
+    </label>
+
     <div class="flex flex-wrap items-center gap-2 pt-1">
       <button type="button" @click="createNow(true)"
               :disabled="creating"
@@ -327,6 +332,7 @@
       loading: false,
       creating: false,
       proposal: null,
+      requireApproval: false,
       previewRunning: false,
       previewResult: null,
       hint: null,
@@ -339,6 +345,16 @@
         'Mỗi sáng 7h30 tóm tắt 5 tin mới VnExpress lưu vào ghi chú',
         'Sau 30 phút nữa hiện thông báo nhắc tôi đứng dậy uống nước'
       ],
+      initOnePrompt() {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const prefill = params.get('prefill');
+          if (prefill && prefill.trim()) {
+            this.text = prefill.trim();
+            this.refreshHint();
+          }
+        } catch (e) {}
+      },
       get confidenceBorder() {
         if (!this.proposal) return 'border-zinc-200 dark:border-zinc-800';
         if (this.proposal.confidence === 'high') return 'border-accent-500/50';
@@ -483,6 +499,7 @@
         if (!this.proposal || this.creating) return;
         this.creating = true;
         try {
+          const conds = this.requireApproval ? { require_approval: true } : {};
           // Pass the exact reviewed/inline-edited proposal so backend saves in 1 shot with 0 extra LLM call!
           const r = await fetch('/api/activities/from-prompt', {
             method: 'POST',
@@ -496,7 +513,8 @@
                 prompt: this.proposal.prompt,
                 trigger_type: this.proposal.trigger_type,
                 trigger_config: this.proposal.trigger_config || {},
-                tools: this.proposal.tools || []
+                tools: this.proposal.tools || [],
+                conditions: conds
               }
             })
           });
@@ -527,6 +545,7 @@
           trigger_type: this.proposal.trigger_type,
           trigger_config: this.proposal.trigger_config || {},
           tools: this.proposal.tools || [],
+          conditions: this.requireApproval ? { require_approval: true } : {},
           enabled: true
         };
         window.dispatchEvent(new CustomEvent('open-activity-form', {detail: seed}));

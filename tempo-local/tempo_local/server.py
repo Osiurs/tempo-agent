@@ -209,7 +209,7 @@ async def run_forever(cfg: config_mod.Config) -> None:
         hdr_kw = _ws_connect_kwargs(token=cfg.token)
         try:
             async with websockets.connect(
-                url, max_size=2**20, ping_interval=20, ping_timeout=20, **hdr_kw,
+                url, max_size=8 * 2**20, ping_interval=20, ping_timeout=20, **hdr_kw,
             ) as ws:
                 # Check for auth/failed on first frame.
                 first = await asyncio.wait_for(ws.recv(), timeout=20)

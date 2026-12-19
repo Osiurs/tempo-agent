@@ -95,11 +95,11 @@ def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
 
 @tool(
     name="read_file",
-    description="Đọc nội dung file văn bản trong thư mục dữ liệu của Tempo. Trả về nội dung dạng chuỗi.",
+    description="Đọc nội dung file văn bản hoặc tài liệu (.docx, .xlsx, .pptx, .pdf, .md, .txt...) trong thư mục dữ liệu của Tempo.",
     parameters={
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Đường dẫn file (vd: './storage/notes.txt' hoặc 'notes.txt')"},
+            "path": {"type": "string", "description": "Đường dẫn file (vd: './storage/notes.txt' hoặc 'bao-cao.docx')"},
             "max_bytes": {"type": "integer", "description": "Số byte tối đa đọc (mặc định 100000)",
                           "default": 100000},
         },
@@ -114,6 +114,27 @@ def read_file(path: str, max_bytes: int = 100_000) -> dict:
         return {"ok": False, "error": f"Không tìm thấy file: {path}"}
     if not p.is_file():
         return {"ok": False, "error": f"Đường dẫn không phải là file: {path}"}
+
+    from tools.doc_reader import MAX_BINARY_DOC_BYTES, extract_document_bytes, is_binary_document_path
+    if is_binary_document_path(p):
+        st_size = p.stat().st_size
+        if st_size > MAX_BINARY_DOC_BYTES:
+            return {
+                "ok": False,
+                "error": f"Tệp tài liệu quá lớn ({st_size // 1024} KB, tối đa {MAX_BINARY_DOC_BYTES // (1024 * 1024)} MB).",
+            }
+        parsed = extract_document_bytes(p.read_bytes(), filename=p.name)
+        if not parsed.get("ok"):
+            return parsed
+        return {
+            "ok": True,
+            "path": str(p),
+            "format": parsed.get("format"),
+            "content": parsed["content"],
+            "bytes_read": st_size,
+            "truncated": bool(parsed.get("truncated")),
+        }
+
     limit = max(1, min(int(max_bytes or 100_000), 500_000))
     with p.open("rb") as f:
         data = f.read(limit + 1)

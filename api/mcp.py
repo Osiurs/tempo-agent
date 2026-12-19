@@ -21,7 +21,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from agent import mcp_bridge
@@ -333,35 +333,45 @@ async def _discover_tools(session: mcp_bridge.MCPSession) -> None:
 
 
 _STANDALONE_CLIENT_PY = '''#!/usr/bin/env python3
-"""Tempo Local Companion — tệp kết nối máy tính cá nhân độc lập (không cần git clone).
+"""Tempo Local Companion — ứng dụng kết nối máy tính cá nhân gọn nhẹ (Thin-Client).
 
-Cài đặt thư viện duy nhất (1 lần):
-    pip install websockets
+- Nhấp đúp (hoặc chạy `python tempo_local_client.py`) để mở giao diện cửa sổ tiếng Việt,
+  nhập mã 6 ký tự và chọn thư mục cho phép bằng chuột — KHÔNG cần gõ lệnh Terminal!
+- Toàn bộ xử lý AI và trích xuất tài liệu (.docx, .xlsx, .pptx, .pdf) đều thực hiện trên Server;
+  máy cá nhân chỉ tốn vài MB RAM cho kết nối WebSocket.
 
-Ghép nối lần đầu:
+Dành cho người dùng nâng cao (CLI):
     python tempo_local_client.py pair --server https://<dia-chi-tempo> --code ABC123
-
-Chạy kết nối nền (mặc định cho phép thư mục ~/Documents/Tempo):
-    python tempo_local_client.py run
-    python tempo_local_client.py run --allow-dir ~/Desktop/BaoCao
+    python tempo_local_client.py run --allow-dir ~/Documents/Tempo
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import inspect
 import json
 import os
 import platform
 import shutil
 import socket
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
-import websockets
+try:
+    import websockets
+except ImportError:
+    print("→ Đang tự động cài đặt thư viện kết nối gọn nhẹ (websockets)...", flush=True)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--user", "websockets"])
+    import websockets
 
+DEFAULT_SERVER = "__TEMPO_DEFAULT_SERVER__"
 CONFIG_PATH = Path.home() / ".config" / "tempo-local" / "client.json"
 DEFAULT_ALLOW_DIR = Path.home() / "Documents" / "Tempo"
+BINARY_DOC_EXTS = {".docx", ".xlsx", ".pptx", ".pdf"}
+MAX_BINARY_DOC_BYTES = 4 * 1024 * 1024
 WINDOWS_PS = (
     "$ErrorActionPreference='Stop';"
     "$t=[string]$env:TEMPO_NOTIFY_TITLE;$b=[string]$env:TEMPO_NOTIFY_BODY;"
@@ -408,13 +418,18 @@ def _save_cfg(data: dict) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(CONFIG_PATH), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, json.dumps(data, indent=2).encode("utf-8"))
+        os.write(fd, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
     finally:
         os.close(fd)
 
 
 def _load_cfg() -> dict:
-    return json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+    if not CONFIG_PATH.exists():
+        return {}
+    try:
+        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
 
 
 def _resolve_allowed_path(raw_path: str, roots: list[Path]) -> tuple[Path | None, str | None]:
@@ -445,9 +460,23 @@ def _read_file(args: dict, roots: list[Path]) -> dict:
         return {"ok": False, "error": err}
     if not target.exists() or not target.is_file():
         return {"ok": False, "error": "Tệp không tồn tại."}
+    st_size = target.stat().st_size
+    ext = target.suffix.lower()
+    if ext in BINARY_DOC_EXTS:
+        if st_size > MAX_BINARY_DOC_BYTES:
+            return {"ok": False, "error": f"Tệp tài liệu quá lớn ({st_size // 1024} KB, tối đa 4 MB)."}
+        raw = target.read_bytes()
+        return {
+            "ok": True,
+            "path": str(target),
+            "size": st_size,
+            "encoding": "base64",
+            "content_b64": base64.b64encode(raw).decode("ascii"),
+        }
     max_b = max(1, min(int(args.get("max_bytes") or 65536), 262144))
-    data = target.read_bytes()[:max_b]
-    return {"ok": True, "path": str(target), "size": target.stat().st_size, "content": data.decode("utf-8", errors="replace")}
+    with target.open("rb") as fp:
+        data = fp.read(max_b)
+    return {"ok": True, "path": str(target), "size": st_size, "content": data.decode("utf-8", errors="replace")}
 
 
 def _write_file(args: dict, roots: list[Path]) -> dict:
@@ -521,7 +550,7 @@ TOOLS_SPEC = [
     },
     {
         "name": "read_file",
-        "description": "Đọc tệp văn bản (tối đa 64KB) trong thư mục cho phép trên máy cá nhân.",
+        "description": "Đọc tệp văn bản hoặc tài liệu (.docx, .xlsx, .pptx, .pdf) trong thư mục cho phép trên máy cá nhân (Server sẽ tự trích xuất nội dung).",
         "inputSchema": {
             "type": "object",
             "properties": {"path": {"type": "string"}, "max_bytes": {"type": "integer", "default": 65536}},
@@ -553,11 +582,18 @@ TOOLS_SPEC = [
 ]
 
 
-async def do_pair(server: str, code: str) -> int:
-    async with websockets.connect(_ws_url(server), **_ws_headers(code=code)) as ws:
+async def do_pair(server: str, code: str, on_log=None) -> int:
+    def _emit(msg: str) -> None:
+        print(msg, flush=True)
+        if on_log:
+            on_log(msg)
+
+    clean_code = (code or "").strip().upper()
+    async with websockets.connect(_ws_url(server), max_size=8 * 2**20, **_ws_headers(code=clean_code)) as ws:
         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
         if msg.get("method") != "auth/ok":
-            print("✗ Ghép máy thất bại:", (msg.get("params") or {}).get("reason", msg), file=sys.stderr)
+            reason = (msg.get("params") or {}).get("reason", msg)
+            _emit(f"✗ Ghép máy thất bại: {reason}")
             return 1
         params = msg.get("params") or {}
         await ws.send(json.dumps({"jsonrpc": "2.0", "method": "client/hello", "params": {
@@ -565,35 +601,52 @@ async def do_pair(server: str, code: str) -> int:
         }}))
         await asyncio.sleep(0.05)
         old = _load_cfg()
-        _save_cfg({"server": server, "token": params["token"], "allow_dirs": old.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)]})
-        print(f"✓ Đã ghép máy \'{params.get(\'machine_name\')}\' thành công! Chạy tiếp: python tempo_local_client.py run")
+        _save_cfg({"server": server.strip(), "token": params["token"], "allow_dirs": old.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)]})
+        _emit(f"✓ Đã ghép máy '{params.get('machine_name')}' thành công!")
         return 0
 
 
-async def do_run(extra_dirs: list[str] | None = None) -> int:
+async def do_run(extra_dirs: list[str] | None = None, stop_event: asyncio.Event | None = None, on_status=None, on_log=None) -> int:
+    def _emit(msg: str) -> None:
+        print(msg, flush=True)
+        if on_log:
+            on_log(msg)
+
     cfg = _load_cfg()
     if not cfg.get("server") or not cfg.get("token"):
-        print("✗ Chưa ghép máy. Hãy chạy lệnh `pair` trước.", file=sys.stderr)
+        _emit("✗ Chưa ghép máy. Hãy nhập Mã ghép nối 6 ký tự trước.")
+        if on_status:
+            on_status("unpaired")
         return 1
     raw_dirs = list(extra_dirs or cfg.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)])
     roots = [Path(d).expanduser().resolve() for d in raw_dirs]
     for r in roots:
         r.mkdir(parents=True, exist_ok=True)
     delay = 2.0
-    print(f"→ Đang kết nối tới {cfg[\'server\']} | Thư mục cho phép: {\', \'.join(str(r) for r in roots)}")
-    while True:
+    _emit(f"→ Đang kết nối tới {cfg['server']} | Thư mục: {', '.join(str(r) for r in roots)}")
+    while not (stop_event and stop_event.is_set()):
         try:
-            async with websockets.connect(_ws_url(cfg["server"]), ping_interval=20, **_ws_headers(token=cfg["token"])) as ws:
+            if on_status:
+                on_status("connecting")
+            async with websockets.connect(_ws_url(cfg["server"]), max_size=8 * 2**20, ping_interval=20, **_ws_headers(token=cfg["token"])) as ws:
                 first = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
                 if first.get("method") == "auth/failed":
-                    print("✗ Token không hợp lệ hoặc máy đã bị tắt trên Tempo.", file=sys.stderr)
+                    _emit("✗ Mã kết nối hết hiệu lực hoặc máy đã bị tắt trên Tempo.")
+                    if on_status:
+                        on_status("auth_failed")
                     return 1
                 delay = 2.0
                 await ws.send(json.dumps({"jsonrpc": "2.0", "method": "client/hello", "params": {
                     "platform": sys.platform, "hostname": socket.gethostname(), "python": platform.python_version(),
                 }}))
-                print("✓ Đã trực tuyến! Sẵn sàng nhận thông báo & thao tác thư mục cho phép.")
-                async for raw in ws:
+                if on_status:
+                    on_status("online")
+                _emit("✓ Đã trực tuyến! Sẵn sàng nhận thông báo & hỗ trợ tệp trên máy bạn.")
+                while not (stop_event and stop_event.is_set()):
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                    except asyncio.TimeoutError:
+                        continue
                     msg = json.loads(raw)
                     mid, method = msg.get("id"), msg.get("method")
                     if mid is None:
@@ -605,6 +658,7 @@ async def do_run(extra_dirs: list[str] | None = None) -> int:
                     elif method == "tools/call":
                         p = msg.get("params") or {}
                         tname, targs = p.get("name"), (p.get("arguments") or {})
+                        _emit(f"⚡ Trợ lý thực hiện: {tname}")
                         if tname == "desktop_notify":
                             res = await _desktop_notify(targs)
                         elif tname == "read_file":
@@ -622,12 +676,208 @@ async def do_run(extra_dirs: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 0
         except Exception as exc:
-            print(f"! Mất kết nối ({exc}), thử lại sau {delay:.0f}s...", file=sys.stderr)
+            if stop_event and stop_event.is_set():
+                break
+            if on_status:
+                on_status("reconnecting")
+            _emit(f"! Tạm mất kết nối ({exc}), tự thử lại sau {delay:.0f}s...")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60.0)
+    return 0
+
+
+def _set_autostart(enabled: bool) -> bool:
+    script_path = Path(__file__).resolve()
+    try:
+        if sys.platform in ("win32", "cygwin"):
+            appdata = os.environ.get("APPDATA")
+            if not appdata:
+                return False
+            bat = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "TempoCompanion.bat"
+            if enabled:
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                exe = str(pyw if pyw.exists() else Path(sys.executable))
+                bat.write_text(f\'@echo off\\r\\nstart "" "{exe}" "{script_path}" gui\\r\\n\', encoding="utf-8")
+            elif bat.exists():
+                bat.unlink()
+            return True
+        if sys.platform == "darwin":
+            plist = Path.home() / "Library" / "LaunchAgents" / "com.tempo.companion.plist"
+            if enabled:
+                plist.parent.mkdir(parents=True, exist_ok=True)
+                plist.write_text(
+                    \'<?xml version="1.0" encoding="UTF-8"?>\'
+                    \'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\'
+                    \'<plist version="1.0"><dict><key>Label</key><string>com.tempo.companion</string>\'
+                    f\'<key>ProgramArguments</key><array><string>{sys.executable}</string><string>{script_path}</string><string>gui</string></array>\'
+                    \'<key>RunAtLoad</key><true/></dict></plist>\',
+                    encoding="utf-8",
+                )
+            elif plist.exists():
+                plist.unlink()
+            return True
+        desktop = Path.home() / ".config" / "autostart" / "tempo-companion.desktop"
+        if enabled:
+            desktop.parent.mkdir(parents=True, exist_ok=True)
+            desktop.write_text(
+                f"[Desktop Entry]\\nType=Application\\nName=Tempo Companion\\nExec={sys.executable} {script_path} gui\\nX-GNOME-Autostart-enabled=true\\n",
+                encoding="utf-8",
+            )
+        elif desktop.exists():
+            desktop.unlink()
+        return True
+    except Exception:
+        return False
+
+
+def run_gui(initial_server: str = "", initial_code: str = "") -> int:
+    try:
+        if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            raise RuntimeError("No GUI display")
+        import tkinter as tk
+        from tkinter import filedialog, messagebox
+    except Exception:
+        cfg = _load_cfg()
+        srv = initial_server or cfg.get("server") or (DEFAULT_SERVER if not DEFAULT_SERVER.startswith("__") else "")
+        if initial_code and srv:
+            rc = asyncio.run(do_pair(srv, initial_code))
+            if rc != 0:
+                return rc
+        return asyncio.run(do_run())
+
+    cfg = _load_cfg()
+    default_srv = initial_server or cfg.get("server") or ("" if DEFAULT_SERVER.startswith("__") else DEFAULT_SERVER)
+    allow_dirs: list[str] = list(cfg.get("allow_dirs") or [str(DEFAULT_ALLOW_DIR)])
+
+    root = tk.Tk()
+    root.title("Tempo Companion — Kết nối Máy tính cá nhân")
+    root.geometry("500x460")
+    root.configure(padx=16, pady=14)
+
+    status_var = tk.StringVar(value="⚪ Chưa kết nối")
+    server_var = tk.StringVar(value=default_srv)
+    code_var = tk.StringVar(value=(initial_code or "").strip().upper())
+    dir_var = tk.StringVar(value=allow_dirs[0])
+    autostart_var = tk.BooleanVar(value=bool(cfg.get("autostart", False)))
+
+    tk.Label(root, text="Tempo Companion", font=("Segoe UI", 14, "bold")).pack(anchor="w")
+    status_lbl = tk.Label(root, textvariable=status_var, font=("Segoe UI", 10, "bold"), fg="#047857")
+    status_lbl.pack(anchor="w", pady=(2, 10))
+
+    frm = tk.Frame(root)
+    frm.pack(fill="x")
+    tk.Label(frm, text="Địa chỉ máy chủ Tempo:").grid(row=0, column=0, sticky="w", pady=3)
+    tk.Entry(frm, textvariable=server_var, width=42).grid(row=0, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
+
+    tk.Label(frm, text="Mã ghép máy (6 ký tự):").grid(row=1, column=0, sticky="w", pady=3)
+    tk.Entry(frm, textvariable=code_var, width=18, font=("Consolas", 11, "bold")).grid(row=1, column=1, sticky="w", padx=(8, 0), pady=3)
+
+    tk.Label(frm, text="Thư mục cho phép AI:").grid(row=2, column=0, sticky="w", pady=3)
+    tk.Entry(frm, textvariable=dir_var, width=30).grid(row=2, column=1, sticky="ew", padx=(8, 4), pady=3)
+
+    def _pick_folder():
+        chosen = filedialog.askdirectory(initialdir=dir_var.get() or str(Path.home()))
+        if chosen:
+            dir_var.set(chosen)
+            cur = _load_cfg()
+            if cur:
+                cur["allow_dirs"] = [chosen]
+                _save_cfg(cur)
+
+    tk.Button(frm, text="Chọn...", command=_pick_folder).grid(row=2, column=2, sticky="e", pady=3)
+    frm.columnconfigure(1, weight=1)
+
+    def _toggle_autostart():
+        ok = _set_autostart(autostart_var.get())
+        cur = _load_cfg()
+        if cur:
+            cur["autostart"] = bool(autostart_var.get() and ok)
+            _save_cfg(cur)
+
+    tk.Checkbutton(root, text="Tự động mở kết nối khi bật máy tính", variable=autostart_var, command=_toggle_autostart).pack(anchor="w", pady=(8, 6))
+
+    log_box = tk.Text(root, height=9, state="disabled", font=("Consolas", 9), bg="#f4f4f5")
+    log_box.pack(fill="both", expand=True, pady=(4, 10))
+
+    worker_state: dict = {"loop": None, "stop": None, "thread": None}
+
+    def _append_log(line: str):
+        def _ui():
+            log_box.configure(state="normal")
+            log_box.insert("end", line + "\\n")
+            log_box.see("end")
+            log_box.configure(state="disabled")
+        root.after(0, _ui)
+
+    def _update_status(st: str):
+        mapping = {
+            "online": ("🟢 Đang trực tuyến — Trợ lý Tempo đã sẵn sàng!", "#047857"),
+            "connecting": ("🟡 Đang kết nối tới máy chủ Tempo...", "#b45309"),
+            "reconnecting": ("🟡 Mất mạng tạm thời — đang tự kết nối lại...", "#b45309"),
+            "auth_failed": ("🔴 Mã kết nối hết hạn — hãy nhập mã ghép 6 ký tự mới", "#be123c"),
+            "unpaired": ("⚪ Chưa ghép nối — nhập mã 6 ký tự rồi bấm Kết nối", "#52525b"),
+        }
+        txt, col = mapping.get(st, ("⚪ Đã dừng", "#52525b"))
+        root.after(0, lambda: (status_var.set(txt), status_lbl.configure(fg=col)))
+
+    def _stop_worker():
+        lp, st = worker_state.get("loop"), worker_state.get("stop")
+        if lp and st and not lp.is_closed():
+            lp.call_soon_threadsafe(st.set)
+
+    def _start_connect():
+        srv = server_var.get().strip()
+        code = code_var.get().strip().upper()
+        folder = dir_var.get().strip() or str(DEFAULT_ALLOW_DIR)
+        if not srv:
+            messagebox.showwarning("Thiếu địa chỉ", "Vui lòng nhập địa chỉ trang web Tempo của bạn.")
+            return
+        _stop_worker()
+
+        def _bg():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            stop_ev = asyncio.Event()
+            worker_state["loop"] = loop
+            worker_state["stop"] = stop_ev
+            try:
+                cur = _load_cfg()
+                if code:
+                    rc = loop.run_until_complete(do_pair(srv, code, on_log=_append_log))
+                    if rc == 0:
+                        root.after(0, lambda: code_var.set(""))
+                    elif not cur.get("token"):
+                        _update_status("auth_failed")
+                        return
+                cur = _load_cfg()
+                cur["server"] = srv
+                cur["allow_dirs"] = [folder]
+                if cur.get("token"):
+                    _save_cfg(cur)
+                loop.run_until_complete(do_run([folder], stop_event=stop_ev, on_status=_update_status, on_log=_append_log))
+            finally:
+                loop.close()
+
+        t = threading.Thread(target=_bg, daemon=True)
+        worker_state["thread"] = t
+        t.start()
+
+    btn_row = tk.Frame(root)
+    btn_row.pack(fill="x")
+    tk.Button(btn_row, text="⚡ Ghép & Kết nối ngay", bg="#047857", fg="white", font=("Segoe UI", 10, "bold"), padx=14, pady=5, command=_start_connect).pack(side="left")
+    tk.Button(btn_row, text="Tạm ngắt", padx=10, pady=5, command=lambda: (_stop_worker(), _update_status("stopped"))).pack(side="left", padx=8)
+
+    if (cfg.get("token") and default_srv) or (initial_code and default_srv):
+        root.after(250, _start_connect)
+
+    root.protocol("WM_DELETE_WINDOW", lambda: (_stop_worker(), root.destroy()))
+    root.mainloop()
+    return 0
 
 
 def main() -> None:
+    if len(sys.argv) == 1:
+        sys.exit(run_gui())
     ap = argparse.ArgumentParser(description="Tempo Local Companion")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_pair = sub.add_parser("pair")
@@ -635,7 +885,12 @@ def main() -> None:
     p_pair.add_argument("--code", "-c", required=True)
     p_run = sub.add_parser("run")
     p_run.add_argument("--allow-dir", action="append", help="Thư mục cho phép AI đọc/ghi (mặc định ~/Documents/Tempo)")
+    p_gui = sub.add_parser("gui")
+    p_gui.add_argument("--server", "-s", default="")
+    p_gui.add_argument("--code", "-c", default="")
     args = ap.parse_args()
+    if args.cmd == "gui":
+        sys.exit(run_gui(args.server, args.code))
     sys.exit(asyncio.run(do_pair(args.server, args.code) if args.cmd == "pair" else do_run(args.allow_dir)))
 
 
@@ -644,12 +899,108 @@ if __name__ == "__main__":
 '''
 
 
+def _safe_public_http_base(request) -> str:
+    """Derive a clean, injection-safe http(s)://host[:port] URL from the incoming request."""
+    import re
+    from api.auth import is_https_request
+    scheme = "https" if is_https_request(request) else "http"
+    raw_host = (
+        (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+        or (request.headers.get("host") or request.url.netloc or "").strip()
+    )
+    safe_host = re.sub(r"[^a-zA-Z0-9.\-:\[\]]", "", raw_host)[:120] or "127.0.0.1:8000"
+    return f"{scheme}://{safe_host}"
+
+
+def _sanitize_pair_code_param(code: str | None) -> str:
+    import re
+    m = re.match(r"^([A-Z0-9]{1,12})", (code or "").strip().upper())
+    return m.group(1) if m else ""
+
+
 @router.get("/tempo-local/client.py")
-def download_standalone_local_client():
-    """Serve a single-file standalone companion client so end-users never need git clone."""
+def download_standalone_local_client(request: Request):
+    """Serve a single-file standalone companion client with the server URL pre-filled."""
     from fastapi.responses import PlainTextResponse
+    base_url = _safe_public_http_base(request)
+    rendered = _STANDALONE_CLIENT_PY.replace("__TEMPO_DEFAULT_SERVER__", base_url)
     return PlainTextResponse(
-        content=_STANDALONE_CLIENT_PY,
+        content=rendered,
         media_type="text/x-python; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="tempo_local_client.py"'},
+    )
+
+
+@router.get("/tempo-local/install.bat")
+def download_windows_one_click_launcher(request: Request, code: str = ""):
+    """1-click double-clickable Windows `.bat` launcher for non-technical users."""
+    from fastapi.responses import PlainTextResponse
+    base_url = _safe_public_http_base(request)
+    safe_code = _sanitize_pair_code_param(code)
+    code_arg = f' --code "{safe_code}"' if safe_code else ""
+    bat = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        "title Tempo Companion - Ket noi May tinh ca nhan\r\n"
+        "echo ======================================================\r\n"
+        "echo   TEMPO COMPANION - DANG THIET LAP KET NOI TU DONG\r\n"
+        "echo ======================================================\r\n"
+        'set "TEMPO_DIR=%USERPROFILE%\\.tempo-local"\r\n'
+        'if not exist "%TEMPO_DIR%" mkdir "%TEMPO_DIR%"\r\n'
+        "where python >nul 2>nul\r\n"
+        "if %ERRORLEVEL% EQU 0 (set \"PY_CMD=python\") else (\r\n"
+        "  where py >nul 2>nul\r\n"
+        "  if %ERRORLEVEL% EQU 0 (set \"PY_CMD=py -3\") else (\r\n"
+        "    echo [!] May tinh chua cai Python. Dang mo trang tai Python chinh thuc...\r\n"
+        "    start https://www.python.org/downloads/\r\n"
+        "    pause\r\n"
+        "    exit /b 1\r\n"
+        "  )\r\n"
+        ")\r\n"
+        f'curl.exe -fsSL -H "ngrok-skip-browser-warning: 1" "{base_url}/tempo-local/client.py" -o "%TEMPO_DIR%\\tempo_local_client.py"\r\n'
+        '%PY_CMD% -c "import websockets" >nul 2>nul || %PY_CMD% -m pip install --quiet --user websockets\r\n'
+        f'%PY_CMD% "%TEMPO_DIR%\\tempo_local_client.py" gui --server "{base_url}"{code_arg}\r\n'
+    )
+    fname = f"Ket-noi-Tempo-{safe_code}.bat" if safe_code else "Ket-noi-Tempo.bat"
+    return PlainTextResponse(
+        content=bat,
+        media_type="application/x-bat; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/tempo-local/install.command")
+def download_unix_one_click_launcher(request: Request, code: str = ""):
+    """1-click double-clickable macOS `.command` / Linux `.sh` launcher for non-technical users."""
+    from fastapi.responses import PlainTextResponse
+    base_url = _safe_public_http_base(request)
+    safe_code = _sanitize_pair_code_param(code)
+    code_arg = f' --code "{safe_code}"' if safe_code else ""
+    script = (
+        "#!/usr/bin/env bash\n"
+        "set -e\n"
+        'echo "======================================================"\n'
+        'echo "  TEMPO COMPANION — ĐANG THIẾT LẬP KẾT NỐI TỰ ĐỘNG"\n'
+        'echo "======================================================"\n'
+        'TEMPO_DIR="$HOME/.tempo-local"\n'
+        'mkdir -p "$TEMPO_DIR"\n'
+        "if ! command -v python3 >/dev/null 2>&1; then\n"
+        '  echo "✗ Máy chưa có Python 3. Vui lòng cài từ https://www.python.org/downloads/"\n'
+        "  read -r -p 'Nhấn Enter để đóng...'\n"
+        "  exit 1\n"
+        "fi\n"
+        'if [ ! -x "$TEMPO_DIR/venv/bin/python" ]; then\n'
+        '  python3 -m venv "$TEMPO_DIR/venv" || true\n'
+        "fi\n"
+        'PY_BIN="$TEMPO_DIR/venv/bin/python"\n'
+        'if [ ! -x "$PY_BIN" ]; then PY_BIN="python3"; fi\n'
+        f'curl -fsSL -H "ngrok-skip-browser-warning: 1" "{base_url}/tempo-local/client.py" -o "$TEMPO_DIR/tempo_local_client.py"\n'
+        '"$PY_BIN" -c "import websockets" >/dev/null 2>&1 || "$PY_BIN" -m pip install --quiet websockets\n'
+        f'exec "$PY_BIN" "$TEMPO_DIR/tempo_local_client.py" gui --server "{base_url}"{code_arg}\n'
+    )
+    fname = f"Ket-noi-Tempo-{safe_code}.command" if safe_code else "Ket-noi-Tempo.command"
+    return PlainTextResponse(
+        content=script,
+        media_type="application/x-sh; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )

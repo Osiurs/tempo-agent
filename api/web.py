@@ -269,14 +269,18 @@ def root_manifest():
 
 def _nav_counts():
     try:
+        from agent import mcp_bridge
         from core import connectors as conn_db
         pending_cnt = len(db.list_pending_approvals(status="pending", limit=99))
         unread_cnt = db.count_unread_notifications()
+        all_machines = db.list_machines()
+        online_machines_cnt = sum(1 for m in all_machines if mcp_bridge.get_session(m["id"]) is not None)
         return {
             "activities": len(db.list_activities()),
             "profiles": len(db.list_profiles()),
             "connectors": len(conn_db.list_connectors()),
-            "machines": len(db.list_machines()),
+            "machines": len(all_machines),
+            "online_machines": online_machines_cnt,
             "pending_approvals": pending_cnt,
             "unread_notifications": unread_cnt,
             "inbox_badge": pending_cnt if pending_cnt > 0 else None,
@@ -309,7 +313,7 @@ def _system_status(request: Request | None = None) -> dict:
         ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
-        ver = "v0.8.6"
+        ver = "v0.9.0"
     try:
         from scheduler.engine import get_vacation_state
         vacation = get_vacation_state()
@@ -1046,8 +1050,14 @@ def htmx_delete_activity(activity_id: int):
 
 @router.post("/activities/{activity_id}/run")
 async def htmx_run_activity(activity_id: int):
+    from fastapi.responses import JSONResponse
+    if not db.get_activity(activity_id):
+        raise HTTPException(404, "Không tìm thấy công việc.")
     tool_registry.load_builtin_tools()
-    return await run_activity(activity_id)
+    res = await run_activity(activity_id, force=True)
+    if isinstance(res, dict) and res.get("status") == "blocked":
+        return JSONResponse(status_code=429, content=res)
+    return res
 
 
 # ==================== Setup wizard ====================
@@ -1137,3 +1147,30 @@ def page_machines(request: Request):
     ws_base = f"{ws_scheme}://{ws_host}"
     return _tpl(request, "machines.html",
                 machines=machines, ws_base=ws_base)
+
+
+# ==================== Conversational Assistant (/chat) ====================
+
+@router.get("/chat", response_class=HTMLResponse)
+def page_chat(request: Request):
+    from agent import mcp_bridge
+    rows = db.list_chat_messages(limit=60)
+    messages = []
+    for r in rows:
+        messages.append({
+            **r,
+            "content_html": str(_output_md(r.get("content") or "")) if r.get("role") == "assistant" else "",
+            "created_local": _to_local(r.get("created_at"), "%H:%M") if r.get("created_at") else "",
+        })
+    online_machines = [
+        {"id": m["id"], "name": m["name"], "platform": m.get("platform") or ""}
+        for m in db.list_machines()
+        if mcp_bridge.get_session(m["id"]) is not None
+    ]
+    return _tpl(
+        request,
+        "chat.html",
+        initial_messages=messages,
+        online_machines=online_machines,
+    )
+

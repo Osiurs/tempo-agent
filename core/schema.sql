@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS activity_memory (
 -- Human-in-the-loop draft approvals before sending external messages/emails.
 CREATE TABLE IF NOT EXISTS pending_approvals (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    activity_id   INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    activity_id   INTEGER REFERENCES activities(id) ON DELETE CASCADE,
     execution_id  INTEGER REFERENCES executions(id) ON DELETE SET NULL,
     tool_name     TEXT    NOT NULL,
     arguments     TEXT    NOT NULL DEFAULT '{}',
@@ -140,4 +140,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, id DESC);
+
+-- Conversational Assistant chat history (multi-turn interactive assistant).
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    role         TEXT    NOT NULL,          -- 'user' | 'assistant'
+    content      TEXT    NOT NULL DEFAULT '',
+    actions_json TEXT    NOT NULL DEFAULT '[]',
+    tokens_used  INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages(created_at);
+
 

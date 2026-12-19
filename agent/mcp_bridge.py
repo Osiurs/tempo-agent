@@ -44,6 +44,7 @@ class MCPSession:
     send_raw: Callable[[dict], Awaitable[None]]
     tools: list[dict] = field(default_factory=list)   # cached tools/list result
     connected_at: float = field(default_factory=time.time)
+    loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False)
     _pending: dict[str, asyncio.Future] = field(default_factory=dict)
 
     # ---------- inbound ----------
@@ -74,11 +75,18 @@ class MCPSession:
 
     async def _request(self, method: str, params: dict | None = None,
                        timeout: float = CALL_TIMEOUT_DEFAULT) -> Any:
+        running_loop = asyncio.get_running_loop()
+        if self.loop is not None and self.loop is not running_loop and not self.loop.is_closed() and self.loop.is_running():
+            cfut = asyncio.run_coroutine_threadsafe(
+                self._request(method, params=params, timeout=timeout),
+                self.loop,
+            )
+            return await asyncio.wrap_future(cfut)
         rid = secrets.token_hex(6)
         frame = {"jsonrpc": "2.0", "id": rid, "method": method}
         if params is not None:
             frame["params"] = params
-        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future = running_loop.create_future()
         self._pending[rid] = fut
         try:
             await self.send_raw(frame)
@@ -128,6 +136,11 @@ _sessions: dict[int, MCPSession] = {}
 
 
 def register_session(session: MCPSession) -> None:
+    if session.loop is None:
+        try:
+            session.loop = asyncio.get_running_loop()
+        except RuntimeError:
+            session.loop = None
     prev = _sessions.pop(session.machine_id, None)
     if prev is not None:
         # Same machine reconnected; cancel the stale one's pending calls.
@@ -147,6 +160,47 @@ def get_session(machine_id: int) -> MCPSession | None:
 
 def list_online_machines() -> list[int]:
     return list(_sessions.keys())
+
+
+def push_desktop_notify(title: str, body: str, timeout: float = 8.0) -> int:
+    """Push a desktop toast to all online paired local machines.
+
+    Safe to call from synchronous worker threads (`asyncio.to_thread`) as well
+    as from an active event loop. Returns the number of machines notified.
+    """
+    sessions = list(_sessions.values())
+    if not sessions:
+        return 0
+
+    payload = {"title": str(title or "")[:200], "body": str(body or "")[:500]}
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        running_loop = None
+
+    delivered = 0
+    for s in sessions:
+        # If tools were already discovered and desktop_notify isn't supported, skip
+        if s.tools and not any(t.get("name") == "desktop_notify" for t in s.tools):
+            continue
+        target_loop = s.loop
+        if target_loop is None or target_loop.is_closed():
+            continue
+        try:
+            if running_loop is target_loop:
+                target_loop.create_task(s.call_tool("desktop_notify", payload, timeout=timeout))
+                delivered += 1
+            elif target_loop.is_running():
+                fut = asyncio.run_coroutine_threadsafe(
+                    s.call_tool("desktop_notify", payload, timeout=timeout),
+                    target_loop,
+                )
+                res = fut.result(timeout=timeout + 0.5)
+                if not (isinstance(res, dict) and res.get("ok") is False):
+                    delivered += 1
+        except Exception as exc:  # noqa: BLE001
+            log.debug("push_desktop_notify to machine %s skipped: %s", s.machine_id, exc)
+    return delivered
 
 
 # -------- integration with Tempo's tool registry --------
@@ -264,6 +318,29 @@ def _make_universal_handler(remote_tool: str):
         except MCPRemoteError as e:
             return {"ok": False, "error": e.message, "code": e.code}
         if isinstance(result, dict):
+            # Thin-Client Server Offload: if the lightweight companion streamed raw base64
+            # bytes for an Office/PDF document (.docx, .xlsx, .pptx, .pdf), parse it right
+            # here on the Server so the user's PC needs zero document libraries!
+            if (
+                remote_tool == "read_file"
+                and result.get("ok") is True
+                and result.get("encoding") == "base64"
+                and isinstance(result.get("content_b64"), str)
+            ):
+                from tools.doc_reader import decode_and_extract_b64
+                fname = str(result.get("path") or kwargs.get("path") or "")
+                parsed = decode_and_extract_b64(result["content_b64"], filename=fname)
+                if not parsed.get("ok"):
+                    return parsed
+                return {
+                    "ok": True,
+                    "path": result.get("path") or fname,
+                    "size": result.get("size", parsed.get("size")),
+                    "format": parsed.get("format"),
+                    "content": parsed["content"],
+                    "truncated": parsed.get("truncated", False),
+                    "parsed_on_server": True,
+                }
             return result
         return {"ok": True, "result": result}
 
@@ -289,6 +366,7 @@ __all__ = [
     "unregister_session",
     "get_session",
     "list_online_machines",
+    "push_desktop_notify",
     "refresh_machine_tools",
     "forget_machine",
     "register_cached_tools_from_db",

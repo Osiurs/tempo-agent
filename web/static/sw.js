@@ -1,5 +1,5 @@
 // Service worker - cache-first for static assets, network-first for HTML pages
-const CACHE_NAME = 'tempo-v0.8.0';
+const CACHE_NAME = 'tempo-v0.9.0';
 const STATIC_ASSETS = [
   '/static/app.tailwind.css',
   '/static/app.css',
@@ -29,7 +29,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname === '/login' || url.pathname === '/logout') return;
+  if (url.pathname === '/login' || url.pathname === '/logout' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/tempo-local/')) return;
 
   // Cache-first for /static
   if (url.pathname.startsWith('/static/')) {

@@ -31,6 +31,7 @@ _PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
 _PUBLIC_EXACT = {
     "/login", "/logout", "/api/healthz", "/sw.js",
     "/manifest.json", "/favicon.ico", "/tempo-local/client.py",
+    "/tempo-local/install.bat", "/tempo-local/install.command",
 }
 
 # --- In-memory login rate limiter (per client IP, sliding window, bounded RAM) ---
@@ -390,29 +391,49 @@ def _render_login_html(error: str = "", next_url: str = "/") -> str:
 <body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex items-center justify-center p-4">
   <div class="w-full max-w-sm card p-6 md:p-8 shadow-lg">
     <div class="flex items-center gap-2.5 mb-6">
-      <span class="inline-flex w-8 h-8 rounded-lg bg-accent-700 items-center justify-center">
+      <span class="inline-flex w-9 h-9 rounded-xl bg-accent-700 items-center justify-center shrink-0">
         <i class="ph-fill ph-waveform text-base text-white"></i>
       </span>
       <div>
-        <div class="font-semibold tracking-tight">Tempo Agent</div>
-        <div class="text-xs text-zinc-500">Trang quản trị được bảo vệ bằng mật khẩu</div>
+        <div class="font-semibold tracking-tight">Trợ lý Tempo</div>
+        <div class="text-xs text-zinc-500">Trợ lý AI cá nhân — nhập mật khẩu để tiếp tục</div>
       </div>
     </div>
     {err_block}
     <form method="post" action="/login" class="space-y-4">
       <input type="hidden" name="next" value="{safe_next_attr}">
       <div>
-        <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu truy cập</label>
-        <input type="password" name="password" required autofocus placeholder="Nhập mật khẩu..."
-               class="mt-1.5 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
-                      bg-white dark:bg-zinc-900 text-sm focus:border-zinc-900 dark:focus:border-zinc-100">
+        <label for="tempo-pwd" class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu của bạn</label>
+        <div class="relative mt-1.5">
+          <input id="tempo-pwd" type="password" name="password" required autofocus placeholder="Nhập mật khẩu..."
+                 class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
+          <button type="button" id="toggle-pwd" aria-label="Hiện hoặc ẩn mật khẩu" title="Hiện / ẩn mật khẩu"
+                  class="absolute inset-y-0 right-0 px-3 flex items-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+            <i id="toggle-pwd-icon" class="ph ph-eye text-base"></i>
+          </button>
+        </div>
       </div>
       <button type="submit"
               class="press w-full py-2.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors">
-        Mở trang quản trị
+        Mở trợ lý Tempo
       </button>
     </form>
   </div>
+  <script>
+    (function () {{
+      var btn = document.getElementById('toggle-pwd');
+      var inp = document.getElementById('tempo-pwd');
+      var ico = document.getElementById('toggle-pwd-icon');
+      if (btn && inp && ico) {{
+        btn.addEventListener('click', function () {{
+          var show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          ico.className = show ? 'ph ph-eye-slash text-base' : 'ph ph-eye text-base';
+        }});
+      }}
+    }})();
+  </script>
 </body>
 </html>"""
 

@@ -279,6 +279,298 @@ class LLMClient:
             output_tokens=usage.get("output_tokens", 0),
         )
 
+    async def chat_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        system: str | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+    ):
+        """Stream assistant text deltas and final LLMResponse (including assembled tool_calls).
+
+        Yields:
+          - {"type": "delta", "text": str}
+          - {"type": "response", "response": LLMResponse}
+        """
+        if not self.api_key and not is_local_endpoint(self.base_url):
+            raise LLMError(
+                "Chưa có API Key cho dịch vụ AI — hãy vào trang 'Cài đặt' để dán API Key trước khi chạy.",
+                "Missing LLM_API_KEY for remote LLM endpoint",
+                status=401,
+            )
+
+        eff_model = model or self.model
+        eff_max_tokens = max_tokens or config.llm_max_tokens
+        eff_temp = temperature if temperature is not None else config.llm_temperature
+
+        gen = (
+            self._anthropic_stream(messages, tools, system, eff_model, eff_max_tokens, eff_temp)
+            if self.provider == "anthropic"
+            else self._openai_stream(messages, tools, system, eff_model, eff_max_tokens, eff_temp)
+        )
+        async for item in gen:
+            if item.get("type") == "response":
+                try:
+                    from agent.health import mark_llm_ok
+                    mark_llm_ok()
+                except Exception:
+                    pass
+            yield item
+
+    async def _openai_stream(self, messages, tools, system, model, max_tokens, temperature):
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": ([{"role": "system", "content": system}] if system else []) + messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True,
+        }
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+            payload["tool_choice"] = "auto"
+
+        url = f"{self.base_url.rstrip('/')}/chat/completions"
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        text_parts: list[str] = []
+        tc_acc: dict[int, dict[str, Any]] = {}
+        finish_reason = "stop"
+        in_tok = 0
+        out_tok = 0
+
+        try:
+            async with self._get_http_client().stream(
+                "POST", url, headers=headers, json=payload, timeout=self.timeout
+            ) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    resp.raise_for_status()
+
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "text/event-stream" not in ctype and "application/json" in ctype:
+                    raw = await resp.aread()
+                    data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                    choice = (data.get("choices") or [{}])[0]
+                    msg = choice.get("message") or {}
+                    content = msg.get("content") or ""
+                    if content:
+                        yield {"type": "delta", "text": content}
+                    tcs = []
+                    for idx, tc in enumerate(msg.get("tool_calls") or []):
+                        fn = tc.get("function") or {}
+                        ar = fn.get("arguments", {})
+                        try:
+                            parsed = json.loads(ar) if isinstance(ar, str) else (ar or {})
+                        except json.JSONDecodeError:
+                            parsed = {"_raw": ar}
+                        tcs.append({"id": tc.get("id") or f"call_{idx}", "name": fn.get("name", ""), "arguments": parsed})
+                    usage = data.get("usage") or {}
+                    yield {
+                        "type": "response",
+                        "response": LLMResponse(
+                            content=content,
+                            tool_calls=tcs,
+                            stop_reason=choice.get("finish_reason", "stop"),
+                            input_tokens=usage.get("prompt_tokens", 0),
+                            output_tokens=usage.get("completion_tokens", 0),
+                        ),
+                    }
+                    return
+
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or line.startswith(":"):
+                        continue
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    if line == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    usage = chunk.get("usage")
+                    if isinstance(usage, dict):
+                        in_tok = int(usage.get("prompt_tokens") or in_tok)
+                        out_tok = int(usage.get("completion_tokens") or out_tok)
+                    choices = chunk.get("choices")
+                    if not choices:
+                        continue
+                    c0 = choices[0] or {}
+                    if c0.get("finish_reason"):
+                        finish_reason = c0["finish_reason"]
+                    delta = c0.get("delta") or {}
+                    piece = delta.get("content")
+                    if piece:
+                        text_parts.append(piece)
+                        yield {"type": "delta", "text": piece}
+                    for pos, tc in enumerate(delta.get("tool_calls") or []):
+                        idx = int(tc.get("index", pos))
+                        entry = tc_acc.setdefault(idx, {"id": "", "name": "", "args": []})
+                        if tc.get("id"):
+                            entry["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            entry["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            entry["args"].append(fn["arguments"])
+        except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.NetworkError) as exc:
+            raise translate_llm_error(exc) from exc
+
+        tool_calls: list[dict] = []
+        for idx in sorted(tc_acc):
+            entry = tc_acc[idx]
+            raw_args = "".join(entry["args"]).strip()
+            if not raw_args:
+                parsed_args: Any = {}
+            else:
+                try:
+                    parsed_args = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    parsed_args = {"_raw": raw_args}
+            tool_calls.append({
+                "id": entry["id"] or f"call_{idx}",
+                "name": entry["name"],
+                "arguments": parsed_args if isinstance(parsed_args, dict) else {"_raw": parsed_args},
+            })
+
+        full_text = "".join(text_parts)
+        if in_tok == 0 and out_tok == 0 and (full_text or tool_calls):
+            out_tok = max(1, len(full_text) // 4)
+
+        yield {
+            "type": "response",
+            "response": LLMResponse(
+                content=full_text,
+                tool_calls=tool_calls,
+                stop_reason=finish_reason,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+            ),
+        }
+
+    async def _anthropic_stream(self, messages, tools, system, model, max_tokens, temperature):
+        anthropic_messages = _convert_messages_for_anthropic(messages)
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": anthropic_messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True,
+        }
+        if system:
+            payload["system"] = system
+        if tools:
+            payload["tools"] = [
+                {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+                for t in tools
+            ]
+
+        base = self.base_url.rstrip("/")
+        if base.endswith("/v1"):
+            base = base[:-3]
+        url = f"{base}/v1/messages"
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+
+        text_parts: list[str] = []
+        tc_acc: dict[int, dict[str, Any]] = {}
+        stop_reason = "end_turn"
+        in_tok = 0
+        out_tok = 0
+
+        try:
+            async with self._get_http_client().stream(
+                "POST", url, headers=headers, json=payload, timeout=self.timeout
+            ) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    resp.raise_for_status()
+
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        evt = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    etype = evt.get("type")
+                    if etype == "message_start":
+                        usage = (evt.get("message") or {}).get("usage") or {}
+                        in_tok = int(usage.get("input_tokens") or in_tok)
+                    elif etype == "content_block_start":
+                        idx = int(evt.get("index", 0))
+                        cb = evt.get("content_block") or {}
+                        if cb.get("type") == "tool_use":
+                            tc_acc[idx] = {
+                                "id": cb.get("id") or f"toolu_{idx}",
+                                "name": cb.get("name") or "",
+                                "args": [],
+                                "initial": cb.get("input") if isinstance(cb.get("input"), dict) else None,
+                            }
+                    elif etype == "content_block_delta":
+                        idx = int(evt.get("index", 0))
+                        delta = evt.get("delta") or {}
+                        dtype = delta.get("type")
+                        if dtype == "text_delta" and delta.get("text"):
+                            text_parts.append(delta["text"])
+                            yield {"type": "delta", "text": delta["text"]}
+                        elif dtype == "input_json_delta" and idx in tc_acc:
+                            tc_acc[idx]["args"].append(delta.get("partial_json") or "")
+                    elif etype == "message_delta":
+                        md = evt.get("delta") or {}
+                        if md.get("stop_reason"):
+                            stop_reason = md["stop_reason"]
+                        usage = evt.get("usage") or {}
+                        out_tok = int(usage.get("output_tokens") or out_tok)
+                    elif etype == "error":
+                        err_obj = evt.get("error") or {}
+                        raise LLMError(
+                            "Dịch vụ AI trả về lỗi trong luồng phản hồi.",
+                            str(err_obj.get("message") or err_obj),
+                        )
+        except (httpx.HTTPStatusError, httpx.TimeoutException, httpx.NetworkError) as exc:
+            raise translate_llm_error(exc) from exc
+
+        tool_calls = []
+        for idx in sorted(tc_acc):
+            entry = tc_acc[idx]
+            raw_args = "".join(entry["args"]).strip()
+            if raw_args:
+                try:
+                    parsed = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    parsed = {"_raw": raw_args}
+            else:
+                parsed = entry["initial"] or {}
+            tool_calls.append({
+                "id": entry["id"],
+                "name": entry["name"],
+                "arguments": parsed if isinstance(parsed, dict) else {},
+            })
+
+        yield {
+            "type": "response",
+            "response": LLMResponse(
+                content="".join(text_parts),
+                tool_calls=tool_calls,
+                stop_reason=stop_reason,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+            ),
+        }
+
 
 async def _post_with_retry(
     client: httpx.AsyncClient,

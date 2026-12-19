@@ -141,20 +141,20 @@ document.addEventListener('htmx:afterRequest', (e) => {
     try {
       const body = JSON.parse(xhr.responseText);
       let detail;
-      if (body.status === 'success') {
-        detail = {
-          message: '✓ Đã chạy xong thành công!',
-          kind: 'success',
-          actionLabel: body.execution_id ? 'Xem kết quả →' : null,
-          actionHref: '/inbox'
-        };
-      } else if (body.status === 'pending_approval') {
+      if (body.status === 'pending_approval' || (Array.isArray(body.queued_approvals) && body.queued_approvals.length > 0)) {
         detail = {
           message: '✋ AI đã soạn xong bản nháp — đang chờ bạn duyệt gửi!',
           kind: 'warn',
           duration: 6000,
           actionLabel: 'Mở duyệt →',
           actionHref: '/inbox#approvals'
+        };
+      } else if (body.status === 'success') {
+        detail = {
+          message: '✓ Đã chạy xong thành công!',
+          kind: 'success',
+          actionLabel: body.execution_id ? 'Xem kết quả →' : null,
+          actionHref: '/inbox'
         };
       } else if (body.status === 'blocked') {
         detail = {

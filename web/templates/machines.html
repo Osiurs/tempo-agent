@@ -4,30 +4,51 @@
 {% block content %}
 <section x-data="machinesPage()" x-init="init()">
 
-  <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
+  <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-desktop"></i>
-        <span>MÁY CỦA TÔI</span>
+        <span>KẾT NỐI MÁY CÁ NHÂN SIÊU NHẸ</span>
       </div>
       <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Máy tính cá nhân</h1>
       <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Ghép nối máy tính cá nhân của bạn với Tempo để AI có thể hiện thông báo trực tiếp trên màn hình máy tính (Windows, macOS, Linux) hoặc thao tác với thư mục bạn cho phép.
+        Kết nối máy tính của bạn với Trợ lý Tempo chỉ trong 1 cú nhấp chuột — để AI đọc tài liệu (Word, Excel, PowerPoint, PDF), quản lý thư mục bạn cho phép và hiện thông báo ngay trên màn hình.
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      <a href="/tempo-local/install.bat" download="Ket-noi-Tempo.bat"
+         class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                px-3 py-2 rounded-xl text-xs font-medium transition-colors">
+        <i class="ph ph-windows-logo text-sm text-sky-600"></i>
+        <span>Tải cho Windows</span>
+      </a>
+      <a href="/tempo-local/install.command" download="Ket-noi-Tempo.command"
+         class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                px-3 py-2 rounded-xl text-xs font-medium transition-colors">
+        <i class="ph ph-apple-logo text-sm"></i>
+        <span>macOS / Linux</span>
+      </a>
       <a href="/tempo-local/client.py" download="tempo_local_client.py"
-         class="press inline-flex items-center gap-2 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
-                px-3.5 py-2 rounded-xl text-sm font-medium transition-colors">
+         class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                px-3 py-2 rounded-xl text-xs font-medium transition-colors">
         <i class="ph ph-download-simple text-sm"></i>
-        <span>Tải tệp kết nối (.py)</span>
+        <span>Tệp (.py)</span>
       </a>
       <button @click="openAdd()"
-              class="press inline-flex items-center gap-2 bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900
-                     px-4 py-2 rounded-xl text-sm font-medium">
+              class="press inline-flex items-center gap-2 bg-accent-700 hover:bg-accent-600 text-white
+                     px-4 py-2 rounded-xl text-sm font-semibold transition-colors">
         <i class="ph-bold ph-plus text-sm"></i>
         Ghép máy mới
       </button>
+    </div>
+  </div>
+
+  <!-- Thin-Client reassurance banner -->
+  <div class="mb-7 rounded-2xl border border-accent-500/30 bg-accent-50/50 dark:bg-accent-500/5 px-4 py-3.5 flex items-start gap-3 text-xs">
+    <i class="ph-fill ph-feather text-accent-700 dark:text-accent-400 text-lg mt-0.5 shrink-0"></i>
+    <div class="space-y-0.5 text-zinc-700 dark:text-zinc-300">
+      <div class="font-semibold text-zinc-900 dark:text-zinc-100">Cơ chế Thin-Client siêu nhẹ (~20 KB) — Không tốn RAM hay CPU máy bạn</div>
+      <div>Máy tính cá nhân chỉ mở cầu nối an toàn cho đúng thư mục bạn chọn (mặc định <code>~/Documents/Tempo</code>, tự chặn tệp khóa bảo mật). Toàn bộ suy luận AI và trích xuất tài liệu nặng đều xử lý trên máy chủ Tempo.</div>
     </div>
   </div>
 
@@ -59,19 +80,36 @@
 
           {% if m.pair_code %}
             {% set pair_cmd = 'python tempo_local_client.py pair --server ' ~ ws_base ~ ' --code ' ~ m.pair_code %}
-            <div class="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-2">
+            <div class="mt-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-2.5">
               <div class="flex items-center justify-between">
                 <span class="text-[10.5px] font-mono uppercase text-amber-700 dark:text-amber-400 font-semibold">Mã ghép nối (15 phút)</span>
                 <span class="font-mono text-base font-bold tracking-[0.15em] text-amber-900 dark:text-amber-200">{{ m.pair_code }}</span>
               </div>
-              <div class="text-[11px] text-amber-800 dark:text-amber-300">
-                Chạy dòng lệnh đã điền sẵn mã dưới đây trong thư mục chứa tệp <code>tempo_local_client.py</code>:
+              <div class="text-[11.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                Tải bộ mở <strong>1 chạm</strong> (đã điền sẵn mã <code>{{ m.pair_code }}</code>) rồi nháy đúp mở trên máy tính của bạn:
               </div>
-              <pre class="p-2 rounded bg-white/80 dark:bg-zinc-950/70 font-mono text-[11px] overflow-x-auto select-all">{{ pair_cmd }}</pre>
-              <button type="button" @click='copyCmd({{ pair_cmd | tojson }})'
-                      class="press w-full py-1.5 rounded-md bg-amber-200/70 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 text-xs font-medium">
-                <i class="ph ph-copy"></i> Sao chép lệnh ghép máy
-              </button>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <a href="/tempo-local/install.bat?code={{ m.pair_code }}"
+                   class="press inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold transition-colors">
+                  <i class="ph-fill ph-windows-logo"></i>
+                  <span>Windows (.bat)</span>
+                </a>
+                <a href="/tempo-local/install.command?code={{ m.pair_code }}"
+                   class="press inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold transition-colors">
+                  <i class="ph-fill ph-apple-logo"></i>
+                  <span>macOS / Linux</span>
+                </a>
+              </div>
+              <details class="pt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                <summary class="cursor-pointer select-none hover:underline font-medium">Hoặc ghép bằng dòng lệnh (dành cho kỹ thuật)</summary>
+                <div class="mt-1.5 space-y-1.5">
+                  <pre class="p-2 rounded bg-white/80 dark:bg-zinc-950/70 font-mono text-[11px] overflow-x-auto select-all">{{ pair_cmd }}</pre>
+                  <button type="button" @click='copyCmd({{ pair_cmd | tojson }})'
+                          class="press w-full py-1.5 rounded-md bg-amber-200/70 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 text-xs font-medium">
+                    <i class="ph ph-copy"></i> Sao chép lệnh ghép máy
+                  </button>
+                </div>
+              </details>
             </div>
           {% endif %}
 
@@ -101,30 +139,41 @@
       {% endfor %}
     </div>
   {% else %}
-    <div class="card p-10 text-center text-zinc-500 mb-10">
-      <i class="ph ph-desktop text-3xl mb-3 block"></i>
-      <p>Chưa có máy tính nào được ghép nối. Bấm <strong>"Ghép máy mới"</strong> nếu bạn muốn AI hiện thông báo trực tiếp lên màn hình máy cá nhân.</p>
+    <div class="card p-10 text-center text-zinc-500 mb-10 space-y-3">
+      <i class="ph ph-desktop text-3xl block text-accent-600 mx-auto"></i>
+      <div class="font-medium text-zinc-800 dark:text-zinc-200">Chưa có máy tính cá nhân nào được kết nối</div>
+      <p class="text-sm max-w-md mx-auto">Chỉ cần bấm <strong>"Ghép máy mới"</strong>, tải tệp mở 1 chạm cho Windows hoặc macOS và nháy đúp mở lên — không cần gõ bất kỳ câu lệnh nào!</p>
+      <div>
+        <button type="button" @click="openAdd()"
+                class="press inline-flex items-center gap-2 bg-accent-700 hover:bg-accent-600 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors">
+          <i class="ph-bold ph-plus"></i> Ghép máy tính đầu tiên ngay
+        </button>
+      </div>
     </div>
   {% endif %}
 
-  <!-- Hướng dẫn kết nối máy tính cá nhân không cần tải mã nguồn -->
+  <!-- Hướng dẫn kết nối máy tính cá nhân 1 chạm không cần biết lập trình -->
   <div class="card p-6 space-y-4">
     <h2 class="font-semibold flex items-center gap-2">
-      <i class="ph ph-terminal"></i> Hướng dẫn kết nối máy tính cá nhân (3 bước đơn giản)
+      <i class="ph-fill ph-magic-wand text-accent-600"></i> Hướng dẫn kết nối máy tính cá nhân dễ dàng (Không cần gõ lệnh)
     </h2>
-    <ol class="list-decimal pl-5 text-sm text-zinc-600 dark:text-zinc-400 space-y-3">
+    <ol class="list-decimal pl-5 text-sm text-zinc-600 dark:text-zinc-400 space-y-2.5">
       <li>
-        Tải tệp kết nối gọn nhẹ <a href="/tempo-local/client.py" download="tempo_local_client.py" class="text-accent-700 dark:text-accent-400 font-medium underline">tempo_local_client.py</a> về máy tính của bạn, mở Terminal (hoặc PowerShell trên Windows) và cài thư viện WebSocket (chỉ cần làm 1 lần, yêu cầu máy có sẵn Python 3.10+):
-        <pre class="mt-1.5 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto select-all">pip install websockets</pre>
+        Bấm nút <strong>"Ghép máy mới"</strong> ở góc phải phía trên và đặt tên dễ nhớ (ví dụ: <em>Laptop làm việc</em>).
       </li>
       <li>
-        Bấm nút <strong>"Ghép máy mới"</strong> ở góc phải phía trên, đặt tên gợi nhớ (VD: <em>Laptop ở nhà</em>), rồi sao chép dòng lệnh đã điền sẵn mã để chạy trên máy bạn.
+        Trên thẻ máy vừa tạo, bấm nút <strong>Windows (.bat)</strong> hoặc <strong>macOS / Linux</strong> để tải tệp kết nối tự động (đã gắn sẵn địa chỉ máy chủ và mã ghép nối của riêng bạn).
       </li>
       <li>
-        Sau khi ghép xong, chạy lệnh dưới đây để máy chuyển sang trạng thái trực tuyến màu xanh (mặc định cho phép đọc/ghi thư mục an toàn <code>~/Documents/Tempo</code>, có thể mở thêm bằng <code>--allow-dir</code>):
-        <pre class="mt-1.5 p-2.5 bg-zinc-100 dark:bg-zinc-900 rounded-lg font-mono text-[12px] overflow-x-auto select-all">python tempo_local_client.py run</pre>
+        Nháy đúp mở tệp vừa tải — cửa sổ <strong>Tempo Companion</strong> sẽ tự hiện lên, kết nối xanh 🟢 và bạn có thể bấm nút <em>Chọn...</em> để chọn thư mục tài liệu muốn nhờ AI hỗ trợ (cũng như tích chọn <em>Tự động mở khi bật máy</em>).
       </li>
     </ol>
+    <details class="text-xs text-zinc-500 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+      <summary class="cursor-pointer select-none hover:text-zinc-800 dark:hover:text-zinc-200 font-medium">Tuỳ chọn nâng cao: tải trực tiếp tệp Python hoặc chạy qua Terminal</summary>
+      <div class="mt-2 space-y-2">
+        <p>Bạn cũng có thể tải trực tiếp <a href="/tempo-local/client.py" download="tempo_local_client.py" class="text-accent-700 dark:text-accent-400 font-medium underline">tempo_local_client.py</a> (yêu cầu máy có Python 3.10+ và <code>pip install websockets</code>), nháy đúp hoặc chạy <code>python tempo_local_client.py</code> để mở giao diện cửa sổ.</p>
+      </div>
+    </details>
   </div>
 
   <!-- Add machine modal -->

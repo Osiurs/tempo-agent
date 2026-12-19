@@ -156,7 +156,17 @@ def calculate_usage(cfg: dict | None = None) -> dict:
             "FROM executions WHERE started_at >= ?",
             (cutoff,),
         ).fetchone()
-    used = int(row["total"] or 0)
+        chat_tokens = 0
+        try:
+            chat_row = conn.execute(
+                "SELECT COALESCE(SUM(tokens_used), 0) AS total "
+                "FROM chat_messages WHERE created_at >= ?",
+                (cutoff,),
+            ).fetchone()
+            chat_tokens = int(chat_row["total"] or 0) if chat_row else 0
+        except Exception:  # noqa: BLE001
+            chat_tokens = 0
+    used = int(row["total"] or 0) + chat_tokens
 
     pct = (used / limit * 100.0) if limit > 0 else 0.0
     return {

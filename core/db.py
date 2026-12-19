@@ -550,27 +550,54 @@ def _row_to_approval(row: sqlite3.Row) -> dict[str, Any]:
     return d
 
 
+def _ensure_assistant_placeholder_activity() -> int:
+    """Fallback for pre-v0.9.0 SQLite DBs where pending_approvals.activity_id had NOT NULL."""
+    for a in list_activities():
+        if a.get("name") == "Trò chuyện Trợ lý":
+            return int(a["id"])
+    profiles = list_profiles()
+    pid = profiles[0]["id"] if profiles else create_profile("Mặc định", description="Nhóm công việc tự động 24/7")
+    return create_activity(
+        profile_id=pid,
+        name="Trò chuyện Trợ lý",
+        description="Bản nháp tạo từ khung Trò chuyện Trợ lý",
+        prompt="Trò chuyện trực tiếp với Trợ lý Tempo",
+        trigger_type="manual",
+        enabled=False,
+    )
+
+
 def create_pending_approval(
-    activity_id: int,
+    activity_id: int | None,
     tool_name: str,
     arguments: dict | None,
     preview_text: str,
     execution_id: int | None = None,
 ) -> int:
-    with connect() as conn:
-        cur = conn.execute(
-            """INSERT INTO pending_approvals
-               (activity_id, execution_id, tool_name, arguments, preview_text, status)
-               VALUES (?, ?, ?, ?, ?, 'pending')""",
-            (
-                activity_id,
-                execution_id,
-                tool_name,
-                json.dumps(arguments or {}, ensure_ascii=False),
-                (preview_text or "")[:4000],
-            ),
-        )
-        return cur.lastrowid
+    eff_aid = activity_id if (activity_id and activity_id > 0) else None
+    args_json = json.dumps(arguments or {}, ensure_ascii=False)
+    preview_trim = (preview_text or "")[:4000]
+    try:
+        with connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO pending_approvals
+                   (activity_id, execution_id, tool_name, arguments, preview_text, status)
+                   VALUES (?, ?, ?, ?, ?, 'pending')""",
+                (eff_aid, execution_id, tool_name, args_json, preview_trim),
+            )
+            return cur.lastrowid
+    except sqlite3.IntegrityError:
+        if eff_aid is not None:
+            raise
+        fallback_aid = _ensure_assistant_placeholder_activity()
+        with connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO pending_approvals
+                   (activity_id, execution_id, tool_name, arguments, preview_text, status)
+                   VALUES (?, ?, ?, ?, ?, 'pending')""",
+                (fallback_aid, execution_id, tool_name, args_json, preview_trim),
+            )
+            return cur.lastrowid
 
 
 def get_pending_approval(approval_id: int) -> dict | None:
@@ -583,7 +610,7 @@ def get_pending_approval(approval_id: int) -> dict | None:
 
 def list_pending_approvals(status: str | None = "pending", limit: int = 50) -> list[dict]:
     with connect() as conn:
-        q = """SELECT pa.*, a.name AS activity_name
+        q = """SELECT pa.*, COALESCE(a.name, 'Trò chuyện Trợ lý') AS activity_name
                FROM pending_approvals pa
                LEFT JOIN activities a ON a.id = pa.activity_id"""
         params: list[Any] = []
@@ -855,4 +882,63 @@ def import_backup_data(data: dict) -> dict:
         "activities_created": created_activities,
         "settings_restored": len(filtered_settings),
     }
+
+
+# ---- chat_messages (Conversational Assistant history) ----
+
+_MAX_CHAT_MESSAGES = 200
+
+
+def _row_to_chat_message(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    raw_actions = d.pop("actions_json", "[]")
+    try:
+        parsed = json.loads(raw_actions) if isinstance(raw_actions, str) and raw_actions else []
+        d["actions"] = parsed if isinstance(parsed, list) else []
+    except json.JSONDecodeError:
+        d["actions"] = []
+    return d
+
+
+def add_chat_message(
+    role: str,
+    content: str,
+    actions: list[dict] | None = None,
+    tokens_used: int = 0,
+) -> int:
+    clean_role = "assistant" if role == "assistant" else "user"
+    clean_content = str(content or "")[:32000]
+    actions_json = json.dumps(actions or [], ensure_ascii=False, default=str)
+    with connect() as conn:
+        cur = conn.execute(
+            """INSERT INTO chat_messages (role, content, actions_json, tokens_used)
+               VALUES (?, ?, ?, ?)""",
+            (clean_role, clean_content, actions_json, max(0, int(tokens_used or 0))),
+        )
+        msg_id = cur.lastrowid
+        conn.execute(
+            """DELETE FROM chat_messages
+               WHERE id NOT IN (
+                   SELECT id FROM chat_messages ORDER BY id DESC LIMIT ?
+               )""",
+            (_MAX_CHAT_MESSAGES,),
+        )
+        return msg_id
+
+
+def list_chat_messages(limit: int = 50) -> list[dict]:
+    safe_limit = max(1, min(int(limit or 50), _MAX_CHAT_MESSAGES))
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?",
+            (safe_limit,),
+        ).fetchall()
+    return [_row_to_chat_message(r) for r in reversed(rows)]
+
+
+def clear_chat_messages() -> int:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM chat_messages")
+        return cur.rowcount
+
 

@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.8.7", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="0.9.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
@@ -314,7 +314,7 @@ async def api_run_now(activity_id: int):
     if not db.get_activity(activity_id):
         raise HTTPException(404, "Không tìm thấy Activity.")
     tool_registry.load_builtin_tools()
-    res = await run_activity(activity_id)
+    res = await run_activity(activity_id, force=True)
     # Surface a budget-block as HTTP 429 so the frontend toast can read it
     # out of the normal {status: 'blocked', ...} shape just like the other
     # end-states (success / failed / timeout / skipped).
@@ -449,6 +449,7 @@ async def api_create_activity_from_prompt(data: _CreateFromPromptIn):
             )
 
     _validate_schedule_trigger(proposal["trigger_type"], proposal["trigger_config"])
+    _validate_chain_conditions(proposal.get("conditions"), self_id=None)
     aid = db.create_activity(
         profile_id=pid,
         name=proposal["name"],
@@ -1202,4 +1203,68 @@ async def api_import_backup(request: Request):
         return res
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+
+# ========== Conversational Assistant Chat (REST + SSE Streaming) ==========
+
+class _AssistantChatIn(_BM):
+    message: str = _Field(..., min_length=1, max_length=8000)
+    require_approval: bool = False
+
+
+@app.get("/api/assistant/history")
+def api_assistant_history(limit: int = 50):
+    from api.web import _output_md, _to_local
+    rows = db.list_chat_messages(limit=max(1, min(int(limit or 50), 200)))
+    items = []
+    for r in rows:
+        items.append({
+            **r,
+            "content_html": str(_output_md(r.get("content") or "")) if r.get("role") == "assistant" else "",
+            "created_local": _to_local(r.get("created_at"), "%H:%M") if r.get("created_at") else "",
+        })
+    return {"ok": True, "messages": items}
+
+
+@app.delete("/api/assistant/history")
+def api_clear_assistant_history():
+    deleted = db.clear_chat_messages()
+    return {"ok": True, "deleted": deleted}
+
+
+@app.post("/api/assistant/chat")
+async def api_assistant_chat(data: _AssistantChatIn):
+    from agent.assistant import run_assistant_turn
+    res = await run_assistant_turn(
+        data.message,
+        require_approval=bool(data.require_approval),
+    )
+    if isinstance(res, dict) and res.get("status") == "blocked":
+        return JSONResponse(status_code=429, content=res)
+    return res
+
+
+@app.post("/api/assistant/chat/stream")
+async def api_assistant_chat_stream(data: _AssistantChatIn):
+    import json as _json
+    from fastapi.responses import StreamingResponse
+    from agent.assistant import stream_assistant_turn
+
+    async def _sse_gen():
+        async for ev in stream_assistant_turn(
+            data.message,
+            require_approval=bool(data.require_approval),
+        ):
+            yield f"data: {_json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        _sse_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 
