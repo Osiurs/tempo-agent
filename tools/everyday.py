@@ -452,3 +452,447 @@ async def weather_forecast(location: str = "Hà Nội") -> dict:
             }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Không lấy được dữ liệu thời tiết: {exc}"}
+
+
+# ---- Safe Exact Calculator (AST-only, zero eval) ----
+
+def _eval_math_ast(node) -> float | int:
+    import ast
+    import math
+    import operator
+
+    bin_ops = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.FloorDiv: operator.floordiv,
+        ast.Mod: operator.mod,
+        ast.Pow: lambda a, b: operator.pow(a, b) if abs(b) <= 1000 else (_ for _ in ()).throw(ValueError("Số mũ quá lớn")),
+    }
+    unary_ops = {
+        ast.UAdd: operator.pos,
+        ast.USub: operator.neg,
+    }
+    safe_funcs = {
+        "abs": abs,
+        "round": round,
+        "min": min,
+        "max": max,
+        "sum": lambda *args: sum(args[0]) if len(args) == 1 and isinstance(args[0], (list, tuple)) else sum(args),
+        "sqrt": math.sqrt,
+        "ceil": math.ceil,
+        "floor": math.floor,
+    }
+
+    if isinstance(node, ast.Expression):
+        return _eval_math_ast(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.Tuple) or isinstance(node, ast.List):
+        if len(node.elts) > 500:
+            raise ValueError("Danh sách số quá dài.")
+        return [_eval_math_ast(e) for e in node.elts]  # type: ignore[return-value]
+    if isinstance(node, ast.BinOp) and type(node.op) in bin_ops:
+        left = _eval_math_ast(node.left)
+        right = _eval_math_ast(node.right)
+        return bin_ops[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in unary_ops:
+        return unary_ops[type(node.op)](_eval_math_ast(node.operand))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in safe_funcs:
+        args = [_eval_math_ast(a) for a in node.args]
+        return safe_funcs[node.func.id](*args)
+    raise ValueError("Biểu thức chứa toán tử hoặc hàm không được hỗ trợ.")
+
+
+@tool(
+    name="calculate",
+    description=(
+        "Máy tính số học chính xác trên Server (cộng, trừ, nhân, chia, phần trăm %, luỹ thừa, "
+        "round, sum, min, max, sqrt) — dùng khi tính tiền, hoá đơn, phần trăm, tổng bảng Excel để không tính nhẩm sai."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "expression": {
+                "type": "string",
+                "description": "Biểu thức số học (VD: '(1250000 + 480000) * 1.08', '15% * 3500000', 'round(100 / 3, 2)')",
+            },
+        },
+        "required": ["expression"],
+    },
+)
+def calculate(expression: str) -> dict:
+    import ast
+    raw = str(expression or "").strip()
+    if not raw or len(raw) > 500:
+        return {"ok": False, "error": "Biểu thức tính toán không hợp lệ."}
+    # Normalize common human notation: `15%` -> `(15/100)`, `×` -> `*`, `÷` -> `/`
+    normalized = raw.replace("×", "*").replace("÷", "/").replace("^", "**")
+    normalized = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"(\1/100)", normalized)
+    try:
+        tree = ast.parse(normalized, mode="eval")
+        val = _eval_math_ast(tree)
+        if isinstance(val, float) and val.is_integer():
+            val = int(val)
+        formatted_vi = f"{val:,.2f}".rstrip("0").rstrip(".") if isinstance(val, float) else f"{val:,}"
+        return {
+            "ok": True,
+            "expression": raw,
+            "result": val,
+            "formatted": formatted_vi,
+        }
+    except ZeroDivisionError:
+        return {"ok": False, "error": "Lỗi chia cho 0."}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"Không tính được biểu thức '{raw}': {exc}"}
+
+
+# ---- Everyday Personal Todo Checklist ----
+
+@tool(
+    name="todo_manage",
+    description=(
+        "Quản lý danh sách việc cần làm hằng ngày của người dùng (thêm việc mới, xem danh sách, "
+        "đánh dấu hoàn thành hoặc xoá việc)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["add", "list", "complete", "uncomplete", "delete"],
+                "description": "Thao tác cần thực hiện",
+            },
+            "title": {
+                "type": "string",
+                "description": "Tên việc cần làm (dùng khi action='add')",
+            },
+            "due_note": {
+                "type": "string",
+                "description": "Ghi chú thời hạn tuỳ chọn (VD: 'Chiều nay 16h', 'Thứ Sáu')",
+            },
+            "todo_id": {
+                "type": "integer",
+                "description": "Mã số #id của việc (dùng khi complete / uncomplete / delete)",
+            },
+            "include_done": {
+                "type": "boolean",
+                "default": True,
+                "description": "Có hiển thị cả việc đã hoàn thành khi list hay không",
+            },
+        },
+        "required": ["action"],
+    },
+)
+def todo_manage(
+    action: str,
+    title: str = "",
+    due_note: str = "",
+    todo_id: int | None = None,
+    include_done: bool = True,
+) -> dict:
+    from core import db
+    act = (action or "").strip().lower()
+    if act == "add":
+        if not (title or "").strip():
+            return {"ok": False, "error": "Thiếu tên việc cần thêm (title)."}
+        item = db.add_todo(title=title, due_note=due_note)
+        return {"ok": True, "action": "add", "item": item}
+    if act == "list":
+        items = db.list_todos(include_done=bool(include_done))
+        pending_cnt = sum(1 for x in items if not x.get("done"))
+        return {"ok": True, "action": "list", "pending_count": pending_cnt, "items": items}
+    if act in ("complete", "uncomplete"):
+        if not todo_id:
+            return {"ok": False, "error": "Thiếu mã công việc (todo_id)."}
+        updated = db.set_todo_done(int(todo_id), done=(act == "complete"))
+        if not updated:
+            return {"ok": False, "error": f"Không tìm thấy mục việc #{todo_id}."}
+        return {"ok": True, "action": act, "item": updated}
+    if act == "delete":
+        if not todo_id:
+            return {"ok": False, "error": "Thiếu mã công việc (todo_id)."}
+        deleted = db.delete_todo(int(todo_id))
+        if not deleted:
+            return {"ok": False, "error": f"Không tìm thấy mục việc #{todo_id}."}
+        return {"ok": True, "action": "delete", "todo_id": int(todo_id)}
+    return {"ok": False, "error": f"Thao tác '{action}' không hợp lệ."}
+
+
+# ---- Direct Conversational Scheduling & Reminders ----
+
+@tool(
+    name="schedule_task",
+    description=(
+        "Đặt lịch nhắc nhở 1 lần hoặc tạo công việc tự động lặp lại theo lịch từ câu tiếng Việt tự nhiên "
+        "(VD: 'sau 30 phút nữa', 'sáng mai 7h', 'mỗi sáng 7h30 thứ 2 đến thứ 6'). "
+        "Dùng ngay khi người dùng nhờ nhắc việc hoặc hẹn giờ làm định kỳ trong khung trò chuyện."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "Tên ngắn gọn dễ hiểu của lời nhắc / công việc (VD: 'Nhắc uống thuốc', 'Điểm tin sáng')",
+            },
+            "when_vi": {
+                "type": "string",
+                "description": "Thời điểm hoặc chu kỳ bằng tiếng Việt (VD: 'sau 20 phút nữa', 'chiều nay 16h', '7h sáng mỗi ngày', hoặc biểu thức cron 5 trường)",
+            },
+            "instruction": {
+                "type": "string",
+                "description": "Lời dặn chi tiết cho AI thực hiện khi đến giờ (VD: 'Hiện thông báo nhắc uống nước bằng desktop_notify')",
+            },
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Danh sách mã công cụ cần dùng khi đến giờ (mặc định ['desktop_notify'] cho lời nhắc màn hình)",
+            },
+            "enabled": {
+                "type": "boolean",
+                "default": True,
+                "description": "True để bật lịch chạy ngay, False để lưu dạng nháp tạm tắt",
+            },
+        },
+        "required": ["name", "when_vi", "instruction"],
+    },
+)
+def schedule_task(
+    name: str,
+    when_vi: str,
+    instruction: str,
+    tools: list[str] | None = None,
+    enabled: bool = True,
+) -> dict:
+    from api.web import _cron_to_vi
+    from core import db
+    from core.natural_cron import parse_natural_schedule
+    from scheduler.engine import _build_trigger, notify_scheduler_reload
+
+    clean_name = (name or "").strip()[:120]
+    clean_when = (when_vi or "").strip()
+    clean_prompt = (instruction or "").strip()[:4000]
+    if not clean_name or not clean_when or not clean_prompt:
+        return {"ok": False, "error": "Vui lòng cung cấp đủ tên việc, thời gian và nội dung thực hiện."}
+
+    parsed = parse_natural_schedule(clean_when)
+    trigger_cfg: dict | None = None
+    schedule_label = clean_when
+
+    if parsed.get("ok") and isinstance(parsed.get("trigger_config"), dict):
+        trigger_cfg = parsed["trigger_config"]
+        schedule_label = parsed.get("human_vi") or _cron_to_vi(parsed.get("cron") or "") or clean_when
+    else:
+        parts = clean_when.split()
+        if len(parts) == 5:
+            cand = {"type": "cron", "minute": parts[0], "hour": parts[1], "day": parts[2], "month": parts[3], "day_of_week": parts[4]}
+            try:
+                if _build_trigger(cand) is not None:
+                    trigger_cfg = cand
+                    schedule_label = _cron_to_vi(clean_when) or clean_when
+            except Exception:
+                trigger_cfg = None
+
+    if not trigger_cfg:
+        return {
+            "ok": False,
+            "error": parsed.get("error") or f"Chưa hiểu lịch '{clean_when}'. Hãy dùng dạng như 'sau 30 phút nữa', 'sáng mai 8h', hoặc '7h30 sáng mỗi ngày'.",
+        }
+
+    picked_tools = [str(t).strip() for t in (tools or ["desktop_notify"]) if str(t).strip()]
+    if "desktop_notify" not in picked_tools and not any(t.endswith("_send") or "send_" in t or "write" in t for t in picked_tools):
+        picked_tools.append("desktop_notify")
+
+    profiles = db.list_profiles()
+    pid = profiles[0]["id"] if profiles else db.create_profile("Mặc định", description="Nhóm công việc tự động 24/7")
+    aid = db.create_activity(
+        profile_id=pid,
+        name=clean_name,
+        description=f"Tạo từ Trợ lý ({schedule_label})",
+        prompt=clean_prompt,
+        trigger_type="schedule",
+        trigger_config=trigger_cfg,
+        tools=picked_tools,
+        enabled=bool(enabled),
+    )
+    notify_scheduler_reload()
+    return {
+        "ok": True,
+        "activity_id": aid,
+        "name": clean_name,
+        "schedule_vi": schedule_label,
+        "enabled": bool(enabled),
+        "tools": picked_tools,
+    }
+
+
+@tool(
+    name="list_scheduled_tasks",
+    description="Xem danh sách các lịch nhắc nhở và công việc tự động hiện có của người dùng.",
+    parameters={"type": "object", "properties": {}},
+)
+def list_scheduled_tasks() -> dict:
+    from api.web import _cron_from_cfg, _cron_to_vi, _interval_to_vi
+    from core import db
+    acts = db.list_activities()
+    items = []
+    for a in acts[:50]:
+        cfg = a.get("trigger_config") or {}
+        cron = _cron_from_cfg(cfg)
+        sched = _cron_to_vi(cron) if cron else (_interval_to_vi(cfg) or ("Khi bấm nút" if a.get("trigger_type") == "manual" else a.get("trigger_type")))
+        items.append({
+            "id": a["id"],
+            "name": a["name"],
+            "enabled": bool(a.get("enabled")),
+            "schedule_vi": sched,
+        })
+    return {"ok": True, "count": len(items), "items": items}
+
+
+@tool(
+    name="toggle_scheduled_task",
+    description="Bật, tạm tắt hoặc xoá một lịch nhắc nhở / công việc tự động theo ID.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "activity_id": {"type": "integer", "description": "Mã số #id của công việc"},
+            "action": {"type": "string", "enum": ["enable", "disable", "delete"], "default": "disable"},
+        },
+        "required": ["activity_id", "action"],
+    },
+)
+def toggle_scheduled_task(activity_id: int, action: str = "disable") -> dict:
+    from core import db
+    from scheduler.engine import notify_scheduler_reload
+    aid = int(activity_id)
+    act = db.get_activity(aid)
+    if not act:
+        return {"ok": False, "error": f"Không tìm thấy công việc #{aid}."}
+    mode = (action or "").strip().lower()
+    if mode == "delete":
+        db.delete_activity(aid)
+        notify_scheduler_reload()
+        return {"ok": True, "activity_id": aid, "name": act["name"], "action": "deleted"}
+    new_enabled = mode == "enable"
+    db.update_activity(aid, enabled=new_enabled)
+    notify_scheduler_reload()
+    return {"ok": True, "activity_id": aid, "name": act["name"], "enabled": new_enabled}
+
+
+# ---- Server-Side Office Document Creator (.xlsx & .docx) + Optional Thin-Client Save ----
+
+@tool(
+    name="create_office_document",
+    description=(
+        "Tạo tệp Word (.docx) hoặc bảng tính Excel (.xlsx) hoàn chỉnh ngay trên Server "
+        "(lưu sẵn vào Tủ tệp Tempo kèm đường link tải về, và có thể tự động gửi lưu thẳng về thư mục trên Máy tính cá nhân đang kết nối)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "filename": {
+                "type": "string",
+                "description": "Tên tệp cần tạo, kết thúc bằng .xlsx hoặc .docx (VD: 'bang-chi-tieu-thang-12.xlsx', 'bien-ban-hop.docx')",
+            },
+            "title": {
+                "type": "string",
+                "description": "Tiêu đề văn bản (cho .docx) hoặc tên Sheet (cho .xlsx)",
+            },
+            "paragraphs": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Danh sách các đoạn văn bản (dùng cho tệp Word .docx)",
+            },
+            "rows": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "string"}},
+                "description": "Dữ liệu bảng gồm các dòng (dòng đầu là tiêu đề cột) — bắt buộc cho .xlsx và tuỳ chọn cho bảng trong .docx",
+            },
+            "save_to_local_pc": {
+                "type": "boolean",
+                "default": False,
+                "description": "Đặt True nếu người dùng muốn lưu trực tiếp tệp vừa tạo về thư mục trên Máy tính cá nhân đã ghép nối",
+            },
+            "local_subpath": {
+                "type": "string",
+                "description": "Tên tệp hoặc đường dẫn tương đối trên máy cá nhân khi save_to_local_pc=True (mặc định dùng cùng filename)",
+            },
+        },
+        "required": ["filename"],
+    },
+)
+async def create_office_document(
+    filename: str,
+    title: str = "",
+    paragraphs: list[str] | None = None,
+    rows: list[list[str]] | None = None,
+    save_to_local_pc: bool = False,
+    local_subpath: str = "",
+) -> dict:
+    import base64
+    from pathlib import Path
+    from urllib.parse import quote
+    from tools.doc_reader import build_docx_bytes, build_xlsx_bytes
+    from tools.file_ops import _resolve_safe_path, _storage_root
+
+    raw_name = Path(str(filename or "").strip()).name
+    if not raw_name:
+        return {"ok": False, "error": "Thiếu tên tệp (filename)."}
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".docx", ".xlsx"):
+        raw_name = f"{raw_name}.xlsx" if rows and not paragraphs else f"{raw_name}.docx"
+        ext = Path(raw_name).suffix.lower()
+
+    safe_rows = [["" if c is None else str(c) for c in r] for r in (rows or []) if isinstance(r, (list, tuple))]
+    if ext == ".xlsx":
+        if not safe_rows:
+            return {"ok": False, "error": "Cần truyền dữ liệu bảng `rows` để tạo tệp Excel (.xlsx)."}
+        raw_bytes = build_xlsx_bytes(sheet_title=title or "Du lieu", rows=safe_rows)  # type: ignore[arg-type]
+    else:
+        raw_bytes = build_docx_bytes(title=title, paragraphs=paragraphs or [], table_rows=safe_rows or None)
+
+    rel_path = f"exports/{raw_name}"
+    target, err = _resolve_safe_path(rel_path)
+    if err or target is None:
+        return {"ok": False, "error": err or "Tên tệp không hợp lệ."}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw_bytes)
+
+    try:
+        rel_clean = target.resolve().relative_to(_storage_root()).as_posix()
+    except ValueError:
+        rel_clean = rel_path
+
+    download_url = f"/api/files/download?path={quote(rel_clean)}"
+    out: dict = {
+        "ok": True,
+        "filename": raw_name,
+        "format": ext.lstrip("."),
+        "bytes": len(raw_bytes),
+        "web_storage_path": rel_clean,
+        "download_url": download_url,
+    }
+
+    if save_to_local_pc:
+        from agent import tools as tool_registry
+        if tool_registry.get_tool("local_write_file") is not None:
+            dest_path = (local_subpath or "").strip() or raw_name
+            pc_res = await tool_registry.execute(
+                "local_write_file",
+                {
+                    "path": dest_path,
+                    "content": "",
+                    "encoding": "base64",
+                    "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+                    "overwrite": True,
+                },
+            )
+            out["local_pc_save"] = pc_res
+        else:
+            out["local_pc_save"] = {
+                "ok": False,
+                "error": "Chưa có máy tính cá nhân nào ghép nối. Người dùng vẫn có thể tải trực tiếp qua đường link trên Web.",
+            }
+    return out
+

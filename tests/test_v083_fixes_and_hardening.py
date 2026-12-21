@@ -624,7 +624,8 @@ def test_v086_standalone_client_exposes_sandboxed_file_tools(client, tmp_path):
     exec(compile(src, "tempo_local_client.py", "exec"), ns)
 
     tool_names = {t["name"] for t in ns["TOOLS_SPEC"]}
-    assert tool_names == {"desktop_notify", "read_file", "write_file", "list_dir"}
+    assert {"desktop_notify", "read_file", "write_file", "list_dir"}.issubset(tool_names)
+    assert "shell_run" not in tool_names
 
     sandbox_root = (tmp_path / "TempoAllowed").resolve()
     sandbox_root.mkdir(parents=True, exist_ok=True)

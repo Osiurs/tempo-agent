@@ -198,7 +198,7 @@ def _error_raw(err) -> str:
     return _parse_error(err)["raw"]
 
 
-_MD_LINK = re.compile(r"\[([^\[\]\n]+?)\]\((https?://[^\s\)\"'\<\>]+?)\)")
+_MD_LINK = re.compile(r"\[([^\[\]\n]+?)\]\(((?:https?://|/api/files/download\?path=)[^\s\)\"'\<\>]+?)\)")
 _MD_BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
 _MD_ITALIC = re.compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
 _MD_CODE = re.compile(r"`([^`\n]+?)`")
@@ -211,7 +211,13 @@ def _safe_md_link(match: re.Match) -> str:
     # Reject escaped quotes / angle brackets inside URLs to prevent attribute injection
     if any(tok in raw_url for tok in ("&quot;", "&#34;", "&#39;", "&lt;", "&gt;", "\"", "'", "<", ">")):
         return match.group(0)
-    if not raw_url.lower().startswith(("http://", "https://")):
+    low_url = raw_url.lower()
+    if low_url.startswith("/api/files/download?path="):
+        return (
+            f'<a href="{raw_url}" download '
+            f'class="text-accent-700 dark:text-accent-400 underline font-semibold">{label}</a>'
+        )
+    if not low_url.startswith(("http://", "https://")):
         return match.group(0)
     return (
         f'<a href="{raw_url}" target="_blank" rel="noopener noreferrer" '
@@ -1131,6 +1137,9 @@ def page_connectors(request: Request):
 @router.get("/machines", response_class=HTMLResponse)
 def page_machines(request: Request):
     from agent import mcp_bridge
+    from api.auth import is_https_request
+    from api.mcp import _safe_public_http_base, available_native_installers
+
     machines = []
     for m in db.list_machines():
         machines.append({
@@ -1138,15 +1147,24 @@ def page_machines(request: Request):
             "online": mcp_bridge.get_session(m["id"]) is not None,
             "last_seen_local": _to_local(m.get("last_seen_at")) if m.get("last_seen_at") else "",
         })
-    from api.auth import is_https_request
     ws_host = (
         (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
         or request.url.netloc
     )
     ws_scheme = "wss" if is_https_request(request) else "ws"
     ws_base = f"{ws_scheme}://{ws_host}"
-    return _tpl(request, "machines.html",
-                machines=machines, ws_base=ws_base)
+    http_base = _safe_public_http_base(request)
+    low_host = (ws_host or "").lower()
+    is_ngrok_free = (".ngrok-free." in low_host) or low_host.endswith(".ngrok.io")
+    return _tpl(
+        request,
+        "machines.html",
+        machines=machines,
+        ws_base=ws_base,
+        http_base=http_base,
+        native_installers=available_native_installers(),
+        is_ngrok_free=is_ngrok_free,
+    )
 
 
 # ==================== Conversational Assistant (/chat) ====================
@@ -1154,11 +1172,14 @@ def page_machines(request: Request):
 @router.get("/chat", response_class=HTMLResponse)
 def page_chat(request: Request):
     from agent import mcp_bridge
+    from agent.assistant import enrich_chat_message_approvals
+
     rows = db.list_chat_messages(limit=60)
     messages = []
     for r in rows:
+        enriched = enrich_chat_message_approvals(r)
         messages.append({
-            **r,
+            **enriched,
             "content_html": str(_output_md(r.get("content") or "")) if r.get("role") == "assistant" else "",
             "created_local": _to_local(r.get("created_at"), "%H:%M") if r.get("created_at") else "",
         })
@@ -1167,10 +1188,13 @@ def page_chat(request: Request):
         for m in db.list_machines()
         if mcp_bridge.get_session(m["id"]) is not None
     ]
+    mem = db.get_assistant_memory() or {"content": "", "updated_at": None}
     return _tpl(
         request,
         "chat.html",
         initial_messages=messages,
         online_machines=online_machines,
+        assistant_memory=mem.get("content") or "",
     )
+
 

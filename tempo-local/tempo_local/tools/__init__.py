@@ -7,8 +7,10 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from .. import companion
 from . import fs, shell, notify
 
+_COMPANION_SPECS = {t["name"]: t for t in companion.TOOLS_SPEC}
 
 # One tool entry = (name, description, input schema, handler)
 TOOLS: list[dict[str, Any]] = [
@@ -25,59 +27,15 @@ TOOLS: list[dict[str, Any]] = [
         },
         "handler": shell.shell_run,
     },
-    {
-        "name": "read_file",
-        "description": "Đọc file text (tối đa 64KB) nếu path nằm trong allow.read_paths.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "max_bytes": {"type": "integer", "default": 65536},
-            },
-            "required": ["path"],
-        },
-        "handler": fs.read_file,
-    },
-    {
-        "name": "write_file",
-        "description": "Ghi text vào file nếu path nằm trong allow.write_paths. Tự tạo thư mục cha.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "content": {"type": "string"},
-                "overwrite": {"type": "boolean", "default": False},
-            },
-            "required": ["path", "content"],
-        },
-        "handler": fs.write_file,
-    },
-    {
-        "name": "list_dir",
-        "description": "Liệt kê files trong một directory (giới hạn 500 entry).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "pattern": {"type": "string", "default": "*"},
-            },
-            "required": ["path"],
-        },
-        "handler": fs.list_dir,
-    },
-    {
-        "name": "desktop_notify",
-        "description": "Hiện thông báo toast trên máy local.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "body": {"type": "string"},
-            },
-            "required": ["title"],
-        },
-        "handler": notify.desktop_notify,
-    },
+    {**_COMPANION_SPECS["read_file"], "handler": fs.read_file},
+    {**_COMPANION_SPECS["write_file"], "handler": fs.write_file},
+    {**_COMPANION_SPECS["list_dir"], "handler": fs.list_dir},
+    {**_COMPANION_SPECS["search_files"], "handler": fs.search_files},
+    {**_COMPANION_SPECS["move_file"], "handler": fs.move_file},
+    {**_COMPANION_SPECS["clipboard_read"], "handler": fs.clipboard_read},
+    {**_COMPANION_SPECS["clipboard_write"], "handler": fs.clipboard_write},
+    {**_COMPANION_SPECS["open_url"], "handler": fs.open_url},
+    {**_COMPANION_SPECS["desktop_notify"], "handler": notify.desktop_notify},
 ]
 
 

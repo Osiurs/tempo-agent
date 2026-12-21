@@ -8,26 +8,44 @@
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-desktop"></i>
-        <span>KẾT NỐI MÁY CÁ NHÂN SIÊU NHẸ</span>
+        <span>KẾT NỐI MÁY CÁ NHÂN SIÊU NHẸ (THIN-CLIENT)</span>
       </div>
       <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Máy tính cá nhân</h1>
       <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
-        Kết nối máy tính của bạn với Trợ lý Tempo chỉ trong 1 cú nhấp chuột — để AI đọc tài liệu (Word, Excel, PowerPoint, PDF), quản lý thư mục bạn cho phép và hiện thông báo ngay trên màn hình.
+        Kết nối máy tính của bạn với Trợ lý Tempo chỉ trong 1 cú nhấp chuột — để AI đọc tài liệu (Word, Excel, PowerPoint, PDF, Ảnh chụp), tìm &amp; sắp xếp tệp, hỗ trợ Clipboard và hiện thông báo ngay trên màn hình.
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <a href="/tempo-local/install.bat" download="Ket-noi-Tempo.bat"
-         class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
-                px-3 py-2 rounded-xl text-xs font-medium transition-colors">
-        <i class="ph ph-windows-logo text-sm text-sky-600"></i>
-        <span>Tải cho Windows</span>
-      </a>
-      <a href="/tempo-local/install.command" download="Ket-noi-Tempo.command"
-         class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
-                px-3 py-2 rounded-xl text-xs font-medium transition-colors">
-        <i class="ph ph-apple-logo text-sm"></i>
-        <span>macOS / Linux</span>
-      </a>
+      {% if native_installers and native_installers.windows %}
+        <a href="/tempo-local/native/windows" download="TempoCompanion.exe"
+           class="press inline-flex items-center gap-1.5 bg-sky-600 hover:bg-sky-700 text-white
+                  px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors">
+          <i class="ph-fill ph-windows-logo text-sm"></i>
+          <span>Tải App Windows (.exe)</span>
+        </a>
+      {% else %}
+        <a href="/tempo-local/install.bat" download="Ket-noi-Tempo.bat"
+           class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                  px-3 py-2 rounded-xl text-xs font-medium transition-colors">
+          <i class="ph ph-windows-logo text-sm text-sky-600"></i>
+          <span>Tải cho Windows</span>
+        </a>
+      {% endif %}
+      {% if native_installers and native_installers.macos %}
+        <a href="/tempo-local/native/macos" download="TempoCompanion.dmg"
+           class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                  px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors">
+          <i class="ph-fill ph-apple-logo text-sm"></i>
+          <span>Tải App macOS (.dmg)</span>
+        </a>
+      {% else %}
+        <a href="/tempo-local/install.command" download="Ket-noi-Tempo.command"
+           class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
+                  px-3 py-2 rounded-xl text-xs font-medium transition-colors">
+          <i class="ph ph-apple-logo text-sm"></i>
+          <span>macOS / Linux</span>
+        </a>
+      {% endif %}
       <a href="/tempo-local/client.py" download="tempo_local_client.py"
          class="press inline-flex items-center gap-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800
                 px-3 py-2 rounded-xl text-xs font-medium transition-colors">
@@ -43,12 +61,33 @@
     </div>
   </div>
 
+  <!-- Ngrok Free warning & 1-click Cloudflare Tunnel guidance -->
+  {% if is_ngrok_free %}
+    <div class="mb-5 rounded-2xl border border-amber-500/40 bg-amber-50/80 dark:bg-amber-500/10 px-4 py-3.5 flex items-start gap-3 text-xs">
+      <i class="ph-fill ph-cloud-warning text-amber-600 dark:text-amber-400 text-xl mt-0.5 shrink-0"></i>
+      <div class="space-y-1.5 text-amber-900 dark:text-amber-200 flex-1 min-w-0">
+        <div class="font-semibold text-sm">Mẹo ổn định kết nối: Bạn đang dùng tên miền tạm Ngrok Free</div>
+        <p class="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+          Ngrok Free thường hiện màn hình chắn cảnh báo tiếng Anh (<code>ERR_NGROK_6024</code>) và đổi lại địa chỉ mỗi khi khởi động lại, làm các máy tính đã ghép phải nhập lại địa chỉ mới.
+        </p>
+        <details class="pt-0.5">
+          <summary class="cursor-pointer font-semibold underline select-none">Xem cách chuyển sang Cloudflare Tunnel miễn phí (cố định tên miền, không còn màn hình cảnh báo)</summary>
+          <div class="mt-2 rounded-xl bg-white/80 dark:bg-zinc-950/70 p-3 space-y-1.5 text-[11.5px]">
+            <div>1. Mở <a href="https://one.dash.cloudflare.com" target="_blank" rel="noopener" class="underline font-medium">Cloudflare Zero Trust</a> → <strong>Networks → Tunnels</strong> → Tạo tunnel trỏ về <code>http://tempo:8000</code> (hoặc <code>http://127.0.0.1:8000</code>).</div>
+            <div>2. Dự án đã tích hợp sẵn cấu hình trong <code>docker-compose.yml</code>, chỉ cần chạy:</div>
+            <pre class="p-2 rounded bg-zinc-100 dark:bg-zinc-900 font-mono text-[11px] overflow-x-auto select-all">CLOUDFLARE_TUNNEL_TOKEN=&lt;token-cua-ban&gt; docker compose --profile tunnel up -d</pre>
+          </div>
+        </details>
+      </div>
+    </div>
+  {% endif %}
+
   <!-- Thin-Client reassurance banner -->
   <div class="mb-7 rounded-2xl border border-accent-500/30 bg-accent-50/50 dark:bg-accent-500/5 px-4 py-3.5 flex items-start gap-3 text-xs">
     <i class="ph-fill ph-feather text-accent-700 dark:text-accent-400 text-lg mt-0.5 shrink-0"></i>
     <div class="space-y-0.5 text-zinc-700 dark:text-zinc-300">
-      <div class="font-semibold text-zinc-900 dark:text-zinc-100">Cơ chế Thin-Client siêu nhẹ (~20 KB) — Không tốn RAM hay CPU máy bạn</div>
-      <div>Máy tính cá nhân chỉ mở cầu nối an toàn cho đúng thư mục bạn chọn (mặc định <code>~/Documents/Tempo</code>, tự chặn tệp khóa bảo mật). Toàn bộ suy luận AI và trích xuất tài liệu nặng đều xử lý trên máy chủ Tempo.</div>
+      <div class="font-semibold text-zinc-900 dark:text-zinc-100">Cơ chế Thin-Client chạy ngầm khay hệ thống — Xử lý nặng 100% nằm trên Server</div>
+      <div>App trên máy bạn cực nhẹ, hỗ trợ thu gọn chạy ngầm ở góc màn hình (System Tray), chọn nhiều thư mục bằng chuột (<code>Documents</code>, <code>Downloads</code>, <code>Desktop</code>, tự chặn tệp khoá bảo mật) và gửi tài liệu Word/Excel/PDF/Ảnh (tới 8 MB) lên Server để AI đọc &amp; tóm tắt.</div>
     </div>
   </div>
 
@@ -80,19 +119,20 @@
 
           {% if m.pair_code %}
             {% set pair_cmd = 'python tempo_local_client.py pair --server ' ~ ws_base ~ ' --code ' ~ m.pair_code %}
+            {% set deep_link = 'tempo://pair?server=' ~ ((http_base or ws_base) | urlencode) ~ '&code=' ~ m.pair_code %}
             <div class="mt-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 space-y-2.5">
               <div class="flex items-center justify-between">
                 <span class="text-[10.5px] font-mono uppercase text-amber-700 dark:text-amber-400 font-semibold">Mã ghép nối (15 phút)</span>
                 <span class="font-mono text-base font-bold tracking-[0.15em] text-amber-900 dark:text-amber-200">{{ m.pair_code }}</span>
               </div>
               <div class="text-[11.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
-                Tải bộ mở <strong>1 chạm</strong> (đã điền sẵn mã <code>{{ m.pair_code }}</code>) rồi nháy đúp mở trên máy tính của bạn:
+                Tải bộ mở <strong>1 chạm</strong> (đã gắn sẵn địa chỉ &amp; mã <code>{{ m.pair_code }}</code> — không cần gõ phím) rồi nháy đúp mở trên máy tính của bạn:
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <a href="/tempo-local/install.bat?code={{ m.pair_code }}"
                    class="press inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold transition-colors">
                   <i class="ph-fill ph-windows-logo"></i>
-                  <span>Windows (.bat)</span>
+                  <span>Windows 1 chạm</span>
                 </a>
                 <a href="/tempo-local/install.command?code={{ m.pair_code }}"
                    class="press inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold transition-colors">
@@ -100,6 +140,12 @@
                   <span>macOS / Linux</span>
                 </a>
               </div>
+              <a href="{{ deep_link }}"
+                 class="press w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-amber-400/60 bg-white/80 dark:bg-zinc-900 text-amber-950 dark:text-amber-200 text-xs font-medium hover:bg-white transition-colors"
+                 title="Nếu máy bạn đã cài Tempo Companion, bấm vào đây để ghép nối ngay lập tức">
+                <i class="ph-fill ph-lightning text-amber-600"></i>
+                <span>Ghép nhanh nếu đã cài App (tempo://)</span>
+              </a>
               <details class="pt-1 text-[11px] text-amber-800 dark:text-amber-300">
                 <summary class="cursor-pointer select-none hover:underline font-medium">Hoặc ghép bằng dòng lệnh (dành cho kỹ thuật)</summary>
                 <div class="mt-1.5 space-y-1.5">
@@ -114,7 +160,7 @@
           {% endif %}
 
           <div class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-500">
-            <span>Số công cụ</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.tools|length }}</span>
+            <span>Khả năng hỗ trợ</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.tools|length }} công cụ</span>
             <span>Hoạt động cuối</span><span class="text-right text-zinc-700 dark:text-zinc-300">{{ m.last_seen_local or '—' }}</span>
           </div>
 
@@ -142,7 +188,7 @@
     <div class="card p-10 text-center text-zinc-500 mb-10 space-y-3">
       <i class="ph ph-desktop text-3xl block text-accent-600 mx-auto"></i>
       <div class="font-medium text-zinc-800 dark:text-zinc-200">Chưa có máy tính cá nhân nào được kết nối</div>
-      <p class="text-sm max-w-md mx-auto">Chỉ cần bấm <strong>"Ghép máy mới"</strong>, tải tệp mở 1 chạm cho Windows hoặc macOS và nháy đúp mở lên — không cần gõ bất kỳ câu lệnh nào!</p>
+      <p class="text-sm max-w-md mx-auto">Chỉ cần bấm <strong>"Ghép máy mới"</strong>, tải bộ mở 1 chạm cho Windows hoặc macOS và nháy đúp mở lên — không cần gõ bất kỳ câu lệnh nào!</p>
       <div>
         <button type="button" @click="openAdd()"
                 class="press inline-flex items-center gap-2 bg-accent-700 hover:bg-accent-600 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-colors">
@@ -162,16 +208,17 @@
         Bấm nút <strong>"Ghép máy mới"</strong> ở góc phải phía trên và đặt tên dễ nhớ (ví dụ: <em>Laptop làm việc</em>).
       </li>
       <li>
-        Trên thẻ máy vừa tạo, bấm nút <strong>Windows (.bat)</strong> hoặc <strong>macOS / Linux</strong> để tải tệp kết nối tự động (đã gắn sẵn địa chỉ máy chủ và mã ghép nối của riêng bạn).
+        Trên thẻ máy vừa tạo, bấm nút <strong>Windows 1 chạm</strong> hoặc <strong>macOS / Linux</strong> để tải tệp kết nối tự động (đã điền sẵn địa chỉ máy chủ và mã ghép nối của riêng bạn).
       </li>
       <li>
-        Nháy đúp mở tệp vừa tải — cửa sổ <strong>Tempo Companion</strong> sẽ tự hiện lên, kết nối xanh 🟢 và bạn có thể bấm nút <em>Chọn...</em> để chọn thư mục tài liệu muốn nhờ AI hỗ trợ (cũng như tích chọn <em>Tự động mở khi bật máy</em>).
+        Nháy đúp mở tệp vừa tải — cửa sổ <strong>Tempo Companion</strong> sẽ tự hiện lên, báo trực tuyến 🟢. Bạn có thể bấm <em>+ Chọn thư mục...</em> (hoặc thêm nhanh <em>Downloads</em>, <em>Desktop</em>), tích <em>Tự động mở khi bật máy</em> rồi bấm <strong>Thu gọn chạy ngầm</strong> xuống góc màn hình.
       </li>
     </ol>
-    <details class="text-xs text-zinc-500 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-      <summary class="cursor-pointer select-none hover:text-zinc-800 dark:hover:text-zinc-200 font-medium">Tuỳ chọn nâng cao: tải trực tiếp tệp Python hoặc chạy qua Terminal</summary>
-      <div class="mt-2 space-y-2">
-        <p>Bạn cũng có thể tải trực tiếp <a href="/tempo-local/client.py" download="tempo_local_client.py" class="text-accent-700 dark:text-accent-400 font-medium underline">tempo_local_client.py</a> (yêu cầu máy có Python 3.10+ và <code>pip install websockets</code>), nháy đúp hoặc chạy <code>python tempo_local_client.py</code> để mở giao diện cửa sổ.</p>
+    <details class="text-xs text-zinc-500 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+      <summary class="cursor-pointer select-none hover:text-zinc-800 dark:hover:text-zinc-200 font-medium">Dành cho quản trị viên: Đóng gói sẵn file cài độc lập (.exe / .dmg không cần cài Python)</summary>
+      <div class="mt-2 space-y-1.5 leading-relaxed">
+        <p>Dự án đã tích hợp sẵn bộ đóng gói 1 lệnh (hoặc chạy tự động qua GitHub Actions <code>Build Tempo Companion Desktop Apps</code>). Khi đặt file <code>TempoCompanion.exe</code> / <code>TempoCompanion.dmg</code> vào thư mục <code>storage/bin/</code> hoặc <code>tempo-local/dist/</code>, trang này sẽ tự hiện nút tải file <code>.exe</code> / <code>.dmg</code> trực tiếp:</p>
+        <pre class="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 font-mono text-[11px] overflow-x-auto select-all">pip install "./tempo-local[build]" &amp;&amp; python tempo-local/build_companion.py --server {{ http_base or ws_base }}</pre>
       </div>
     </details>
   </div>

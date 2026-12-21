@@ -942,3 +942,137 @@ def clear_chat_messages() -> int:
         return cur.rowcount
 
 
+# ---- assistant_memory (persistent personal memory for /chat & Telegram) ----
+
+_MAX_ASSISTANT_MEMORY_CHARS = 6000
+
+
+def _ensure_assistant_tables(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS assistant_memory (
+               id         INTEGER PRIMARY KEY CHECK (id = 1),
+               content    TEXT    NOT NULL DEFAULT '',
+               updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+           )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS todos (
+               id           INTEGER PRIMARY KEY AUTOINCREMENT,
+               title        TEXT    NOT NULL,
+               due_note     TEXT    DEFAULT '',
+               done         INTEGER NOT NULL DEFAULT 0,
+               created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+               completed_at TEXT
+           )"""
+    )
+
+
+def get_assistant_memory() -> dict | None:
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        row = conn.execute("SELECT * FROM assistant_memory WHERE id = 1").fetchone()
+        return dict(row) if row else None
+
+
+def set_assistant_memory(content: str, append: bool = True) -> dict:
+    clean = str(content or "").strip()
+    if append:
+        prev = get_assistant_memory()
+        if prev and prev.get("content"):
+            clean = f"{prev['content']}\n{clean}".strip()
+    if len(clean) > _MAX_ASSISTANT_MEMORY_CHARS:
+        clean = clean[-_MAX_ASSISTANT_MEMORY_CHARS:]
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        conn.execute(
+            """INSERT INTO assistant_memory (id, content, updated_at)
+               VALUES (1, ?, datetime('now'))
+               ON CONFLICT(id) DO UPDATE SET content = excluded.content,
+                                             updated_at = excluded.updated_at""",
+            (clean,),
+        )
+    return get_assistant_memory() or {"id": 1, "content": clean}
+
+
+def clear_assistant_memory() -> bool:
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        cur = conn.execute("DELETE FROM assistant_memory WHERE id = 1")
+        return cur.rowcount > 0
+
+
+# ---- todos (everyday personal task checklist) ----
+
+_MAX_TODOS = 300
+
+
+def add_todo(title: str, due_note: str = "") -> dict:
+    clean_title = str(title or "").strip()[:300]
+    clean_due = str(due_note or "").strip()[:120]
+    if not clean_title:
+        raise ValueError("Nội dung việc cần làm không được để trống.")
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        cur = conn.execute(
+            "INSERT INTO todos (title, due_note, done) VALUES (?, ?, 0)",
+            (clean_title, clean_due),
+        )
+        tid = cur.lastrowid
+        conn.execute(
+            """DELETE FROM todos
+               WHERE done = 1 AND id NOT IN (
+                   SELECT id FROM todos ORDER BY done ASC, id DESC LIMIT ?
+               )""",
+            (_MAX_TODOS,),
+        )
+        row = conn.execute("SELECT * FROM todos WHERE id = ?", (tid,)).fetchone()
+        d = dict(row)
+        d["done"] = bool(d.get("done"))
+        return d
+
+
+def list_todos(include_done: bool = True, limit: int = 50) -> list[dict]:
+    safe_lim = max(1, min(int(limit or 50), _MAX_TODOS))
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        q = "SELECT * FROM todos"
+        if not include_done:
+            q += " WHERE done = 0"
+        q += " ORDER BY done ASC, id DESC LIMIT ?"
+        rows = conn.execute(q, (safe_lim,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["done"] = bool(d.get("done"))
+            out.append(d)
+        return out
+
+
+def set_todo_done(todo_id: int, done: bool = True) -> dict | None:
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        if done:
+            cur = conn.execute(
+                "UPDATE todos SET done = 1, completed_at = datetime('now') WHERE id = ?",
+                (int(todo_id),),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE todos SET done = 0, completed_at = NULL WHERE id = ?",
+                (int(todo_id),),
+            )
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute("SELECT * FROM todos WHERE id = ?", (int(todo_id),)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["done"] = bool(d.get("done"))
+        return d
+
+
+def delete_todo(todo_id: int) -> bool:
+    with connect() as conn:
+        _ensure_assistant_tables(conn)
+        cur = conn.execute("DELETE FROM todos WHERE id = ?", (int(todo_id),))
+        return cur.rowcount > 0

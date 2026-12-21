@@ -33,6 +33,27 @@ def init():
     console.print("[green]✓ Database initialized[/green]")
 
 
+@app.command("reset-password")
+def reset_password(
+    password: str = typer.Option("", "--password", "-p", help="Mật khẩu mới muốn đặt"),
+    clear: bool = typer.Option(False, "--clear", help="Gỡ bỏ mật khẩu bảo vệ để đăng nhập tự do"),
+):
+    """Đặt lại hoặc gỡ mật khẩu đăng nhập Trợ lý Tempo khi quên mật khẩu."""
+    db.init_db()
+    if clear:
+        db.set_settings({"APP_PASSWORD": ""})
+        console.print("[green]✓ Đã gỡ mật khẩu đăng nhập trong cơ sở dữ liệu (lưu ý xoá thêm dòng APP_PASSWORD trong file .env nếu có).[/green]")
+        return
+    new_pwd = (password or "").strip()
+    if not new_pwd:
+        new_pwd = typer.prompt("Nhập mật khẩu mới cho Tempo", hide_input=True).strip()
+    if not new_pwd:
+        console.print("[red]Mật khẩu không được để trống (hoặc dùng --clear để gỡ mật khẩu).[/red]")
+        raise typer.Exit(1)
+    db.set_settings({"APP_PASSWORD": new_pwd})
+    console.print("[green]✓ Đã cập nhật mật khẩu đăng nhập mới thành công![/green]")
+
+
 # ========== Profiles ==========
 
 @profile_app.command("list")

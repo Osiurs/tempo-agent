@@ -27,7 +27,7 @@ from core.config import config
 from core.connectors import get_secret_key_bytes
 
 COOKIE_NAME = "tempo_session"
-_PUBLIC_PREFIXES = ("/static/", "/ws/mcp")
+_PUBLIC_PREFIXES = ("/static/", "/ws/mcp", "/tempo-local/native/")
 _PUBLIC_EXACT = {
     "/login", "/logout", "/api/healthz", "/sw.js",
     "/manifest.json", "/favicon.ico", "/tempo-local/client.py",
@@ -388,37 +388,66 @@ def _render_login_html(error: str = "", next_url: str = "/") -> str:
     }} catch (e) {{}}
   </script>
 </head>
-<body class="h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex items-center justify-center p-4">
-  <div class="w-full max-w-sm card p-6 md:p-8 shadow-lg">
-    <div class="flex items-center gap-2.5 mb-6">
-      <span class="inline-flex w-9 h-9 rounded-xl bg-accent-700 items-center justify-center shrink-0">
-        <i class="ph-fill ph-waveform text-base text-white"></i>
-      </span>
-      <div>
-        <div class="font-semibold tracking-tight">Trợ lý Tempo</div>
-        <div class="text-xs text-zinc-500">Trợ lý AI cá nhân — nhập mật khẩu để tiếp tục</div>
-      </div>
-    </div>
-    {err_block}
-    <form method="post" action="/login" class="space-y-4">
-      <input type="hidden" name="next" value="{safe_next_attr}">
-      <div>
-        <label for="tempo-pwd" class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu của bạn</label>
-        <div class="relative mt-1.5">
-          <input id="tempo-pwd" type="password" name="password" required autofocus placeholder="Nhập mật khẩu..."
-                 class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
-          <button type="button" id="toggle-pwd" aria-label="Hiện hoặc ẩn mật khẩu" title="Hiện / ẩn mật khẩu"
-                  class="absolute inset-y-0 right-0 px-3 flex items-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
-            <i id="toggle-pwd-icon" class="ph ph-eye text-base"></i>
-          </button>
+<body class="min-h-full bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex items-center justify-center p-4">
+  <div class="w-full max-w-md space-y-4">
+    <div class="card p-6 md:p-8 shadow-lg space-y-5">
+      <div class="flex items-center gap-3">
+        <span class="inline-flex w-10 h-10 rounded-xl bg-accent-700 items-center justify-center shrink-0">
+          <i class="ph-fill ph-waveform text-lg text-white"></i>
+        </span>
+        <div>
+          <div class="font-semibold text-base tracking-tight">Trợ lý Tempo</div>
+          <div class="text-xs text-zinc-500">Trợ lý AI cá nhân cho công việc &amp; đời sống hằng ngày</div>
         </div>
       </div>
-      <button type="submit"
-              class="press w-full py-2.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors">
-        Mở trợ lý Tempo
-      </button>
-    </form>
+
+      <!-- Brief friendly introduction for first-time visitors -->
+      <div class="rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800 p-3.5 space-y-2 text-xs text-zinc-600 dark:text-zinc-400">
+        <div class="flex items-center gap-2">
+          <i class="ph-fill ph-chat-circle-dots text-accent-600 text-sm shrink-0"></i>
+          <span>Hỏi đáp, soạn thảo, tạo bảng Excel &amp; đặt lịch nhắc bằng tiếng Việt tự nhiên</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <i class="ph-fill ph-desktop text-accent-600 text-sm shrink-0"></i>
+          <span>Kết nối máy tính cá nhân siêu nhẹ — đọc Word/Excel/PDF/Ảnh trực tiếp trên máy chủ</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <i class="ph-fill ph-shield-check text-accent-600 text-sm shrink-0"></i>
+          <span>Không gian riêng tư của bạn đang được bảo vệ bằng mật khẩu</span>
+        </div>
+      </div>
+
+      {err_block}
+      <form method="post" action="/login" class="space-y-4">
+        <input type="hidden" name="next" value="{safe_next_attr}">
+        <div>
+          <label for="tempo-pwd" class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Mật khẩu của bạn</label>
+          <div class="relative mt-1.5">
+            <input id="tempo-pwd" type="password" name="password" required autofocus placeholder="Nhập mật khẩu để mở Trợ lý..."
+                   class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                          bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
+            <button type="button" id="toggle-pwd" aria-label="Hiện hoặc ẩn mật khẩu" title="Hiện / ẩn mật khẩu"
+                    class="absolute inset-y-0 right-0 px-3 flex items-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+              <i id="toggle-pwd-icon" class="ph ph-eye text-base"></i>
+            </button>
+          </div>
+        </div>
+        <button type="submit"
+                class="press w-full py-2.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold transition-colors">
+          Mở trợ lý Tempo
+        </button>
+      </form>
+
+      <details class="pt-1 border-t border-zinc-100 dark:border-zinc-800 text-xs text-zinc-500">
+        <summary class="cursor-pointer select-none hover:text-zinc-800 dark:hover:text-zinc-200 font-medium">
+          Bạn quên mật khẩu truy cập?
+        </summary>
+        <div class="mt-2 space-y-1.5 leading-relaxed text-[11.5px]">
+          <p>Trên máy chủ đang chạy Tempo, mở cửa sổ dòng lệnh tại thư mục dự án và chạy 1 lệnh duy nhất để đặt lại hoặc gỡ mật khẩu:</p>
+          <code class="block rounded-lg bg-zinc-100 dark:bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] text-zinc-800 dark:text-zinc-200">python -m cli.main reset-password --clear</code>
+        </div>
+      </details>
+    </div>
   </div>
   <script>
     (function () {{

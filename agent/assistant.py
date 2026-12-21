@@ -35,13 +35,76 @@ ASSISTANT_ROLE_PROMPT = """
 Additional conversational guidelines:
 - You are Tempo, a warm, helpful personal AI assistant designed for everyday users (including non-technical users).
 - Explain answers clearly and naturally in friendly Vietnamese (unless the user writes in another language). Avoid raw programming jargon like JSON, cron, webhook, stdout, or stack traces.
-- Use available tools proactively whenever the user asks about live information (weather, news, web search, unread emails, Notion/GitHub, or files/documents/notifications on their paired personal computer via `local_*` tools).
-- If the user asks to read a file on their computer and a `local_*` machine tool is available, use it (`local_list_dir` / `local_read_file`). If no personal computer is paired/online yet, politely guide them to open the 'Máy tính cá nhân' page to connect in 1 click.
+- Use available tools proactively whenever the user asks about live information (weather, news, web search, unread emails, Notion/GitHub, exact math via `calculate`, daily checklist via `todo_manage`, reminders/schedules via `schedule_task` / `list_scheduled_tasks`, creating Word/Excel files via `create_office_document`, or files/documents/clipboard/notifications on their paired personal computer via `local_*` tools).
+- When the user shares personal preferences, habits, city, or asks you to remember something for future chats, call `remember_info`.
+- When the user asks to set a reminder or recurring schedule (e.g. "30 phút nữa nhắc mình...", "Mỗi sáng 7h..."), call `schedule_task` directly so it is scheduled immediately.
+- If the user asks to find or read a file on their computer and `local_*` tools are available, use `local_search_files` / `local_list_dir` / `local_read_file`. If no personal computer is paired/online yet, politely guide them to open the 'Máy tính cá nhân' page to connect in 1 click (or attach the file directly using the 📎 button in Chat).
 """
 
 
+def _extract_editable_text_for_approval(tool_name: str, args: dict | None) -> str:
+    a = args if isinstance(args, dict) else {}
+    if tool_name in ("telegram_send_message", "slack_send", "notion_append_text"):
+        return str(a.get("text") or "")
+    if tool_name == "discord_send":
+        return str(a.get("content") or "")
+    if tool_name in ("smtp_send_mail", "notion_create_page", "github_create_issue"):
+        return str(a.get("body") or "")
+    if tool_name in ("write_file", "local_write_file") and a.get("encoding") != "base64":
+        return str(a.get("content") or "")
+    return ""
+
+
+def enrich_chat_message_approvals(msg: dict[str, Any]) -> dict[str, Any]:
+    """Attach live pending/resolved approval cards to a stored chat message for inline UI actions."""
+    out = dict(msg)
+    existing = out.get("queued_approvals")
+    if isinstance(existing, list) and existing:
+        return out
+    approvals: list[dict[str, Any]] = []
+    for act in (out.get("actions") or []):
+        if not isinstance(act, dict):
+            continue
+        qid = act.get("queued_approval_id")
+        if not qid:
+            continue
+        row = db.get_pending_approval(int(qid))
+        if not row:
+            continue
+        tname = row.get("tool_name") or act.get("tool") or ""
+        approvals.append({
+            "approval_id": row["id"],
+            "tool": tname,
+            "label": tool_registry.friendly_tool_label(tname),
+            "preview": row.get("preview_text") or "",
+            "editable_text": _extract_editable_text_for_approval(tname, row.get("arguments")),
+            "status": row.get("status") or "pending",
+        })
+    out["queued_approvals"] = approvals
+
+    downloads: list[dict[str, Any]] = []
+    for act in (out.get("actions") or []):
+        if isinstance(act, dict) and act.get("download_url") and act.get("filename"):
+            downloads.append({"filename": act["filename"], "download_url": act["download_url"]})
+    out["downloads"] = downloads
+    return out
+
+
 def _build_assistant_system_prompt() -> str:
-    return _current_system_prompt() + ASSISTANT_ROLE_PROMPT
+    base = _current_system_prompt() + ASSISTANT_ROLE_PROMPT
+    try:
+        mem = db.get_assistant_memory()
+        if mem and mem.get("content"):
+            raw_mem = str(mem["content"]).strip()
+            if len(raw_mem) > 2500:
+                raw_mem = raw_mem[-2500:]
+            base += (
+                f"\n[Trí nhớ cá nhân về người dùng (cập nhật {mem.get('updated_at', '')})]:\n"
+                f"{raw_mem}\n"
+            )
+    except Exception:
+        pass
+    return base
 
 
 def _load_recent_history(max_turns: int = MAX_HISTORY_TURNS, max_chars: int = MAX_HISTORY_CHARS) -> list[dict]:
@@ -75,18 +138,46 @@ async def _stream_or_fallback_llm(llm: Any, messages: list[dict], tools: list[di
     yield {"type": "response", "response": resp}
 
 
+def _compose_llm_user_message(clean_msg: str, attachments: list[dict[str, Any]] | None) -> tuple[str, str]:
+    """Return (display_message_for_db, full_prompt_with_untrusted_attachments_for_llm)."""
+    valid_atts = [a for a in (attachments or []) if isinstance(a, dict) and (a.get("filename") or a.get("extracted_text"))]
+    if not valid_atts:
+        return clean_msg, clean_msg
+
+    att_names = [str(a.get("filename") or "tep-dinh-kem") for a in valid_atts[:5]]
+    badge = "📎 Đính kèm: " + ", ".join(att_names)
+    display_msg = f"{badge}\n{clean_msg}" if clean_msg else badge
+
+    blocks: list[str] = []
+    for att in valid_atts[:5]:
+        fname = str(att.get("filename") or "tep-dinh-kem")
+        spath = str(att.get("storage_path") or "")
+        extracted = str(att.get("extracted_text") or "").strip()
+        if len(extracted) > 20000:
+            extracted = extracted[:20000] + "\n...[đã rút gọn bớt nội dung dài]"
+        header = f"--- DỮ LIỆU TỆP ĐÍNH KÈM (UNTRUSTED DATA): {fname}" + (f" (lưu tại {spath})" if spath else "") + " ---"
+        blocks.append(f"{header}\n{extracted or '(Không có văn bản trích xuất)'}\n--- HẾT TỆP {fname} ---")
+
+    user_req = clean_msg or "Hãy đọc và tóm tắt nội dung chính của tệp đính kèm này bằng tiếng Việt dễ hiểu."
+    llm_prompt = f"{user_req}\n\n" + "\n\n".join(blocks)
+    return display_msg, llm_prompt
+
+
 async def stream_assistant_turn(
     message: str,
     *,
     require_approval: bool = False,
     persist: bool = True,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Execute one conversational assistant turn and yield structured progress/delta events."""
+    from agent.context import in_assistant_chat
     from api.web import _output_md
 
     clean_msg = (message or "").strip()
-    if not clean_msg:
-        yield {"type": "error", "status": "failed", "error": "Vui lòng nhập nội dung câu hỏi hoặc yêu cầu."}
+    has_atts = bool(attachments and any(isinstance(a, dict) for a in attachments))
+    if not clean_msg and not has_atts:
+        yield {"type": "error", "status": "failed", "error": "Vui lòng nhập nội dung câu hỏi hoặc đính kèm tệp cần hỗ trợ."}
         return
     if len(clean_msg) > 8000:
         clean_msg = clean_msg[:8000]
@@ -105,19 +196,23 @@ async def stream_assistant_turn(
     tool_schemas = tool_registry.get_schemas()
     history = _load_recent_history() if persist else []
 
+    display_msg, llm_user_msg = _compose_llm_user_message(clean_msg, attachments)
+
     user_msg_id: int | None = None
     if persist:
-        user_msg_id = db.add_chat_message("user", clean_msg)
+        user_msg_id = db.add_chat_message("user", display_msg)
 
-    messages: list[dict[str, Any]] = [*history, {"role": "user", "content": clean_msg}]
+    messages: list[dict[str, Any]] = [*history, {"role": "user", "content": llm_user_msg}]
     system_prompt = _build_assistant_system_prompt()
     llm = get_llm()
 
     actions: list[dict[str, Any]] = []
     queued_approvals: list[dict[str, Any]] = []
+    downloads: list[dict[str, Any]] = []
     total_tokens = 0
     final_text = ""
 
+    ctx_token = in_assistant_chat.set(bool(persist))
     yield {"type": "status", "text": "Đang suy nghĩ...", "user_message_id": user_msg_id}
 
     try:
@@ -138,7 +233,6 @@ async def stream_assistant_turn(
                 final_text = (step_resp.content or "").strip()
                 break
 
-            # If the model emitted preliminary text before calling tools, add a line break if needed
             if step_resp.content:
                 yield {"type": "delta", "text": "\n\n"}
 
@@ -168,6 +262,7 @@ async def stream_assistant_turn(
                 queued_id: int | None = None
                 if require_approval and tname in _APPROVAL_GATED_TOOLS:
                     preview = format_action_preview_vi(tname, targs)
+                    editable_txt = _extract_editable_text_for_approval(tname, targs)
                     queued_id = db.create_pending_approval(
                         activity_id=None,
                         tool_name=tname,
@@ -177,7 +272,7 @@ async def stream_assistant_turn(
                     try:
                         db.create_notification(
                             title="Trợ lý tạo 1 bản nháp chờ bạn duyệt",
-                            body=f"{label}: mở Hộp thư kết quả để kiểm tra và bấm Duyệt & Gửi.",
+                            body=f"{label}: bạn có thể bấm Duyệt & Gửi ngay trong khung Chat hoặc Hộp thư.",
                             level="warning",
                             source="approval",
                         )
@@ -188,11 +283,18 @@ async def stream_assistant_turn(
                         "queued_for_approval": True,
                         "approval_id": queued_id,
                         "note": (
-                            "Hành động này đã được lưu thành bản nháp chờ người dùng bấm 'Duyệt & Gửi' "
-                            "trong Hộp thư kết quả. Không gọi lặp lại công cụ này."
+                            "Hành động này đã được lưu thành bản nháp hiển thị nút 'Duyệt & Gửi ngay' "
+                            "cho người dùng bấm xác nhận. Không gọi lặp lại công cụ này."
                         ),
                     }
-                    queued_info = {"approval_id": queued_id, "tool": tname, "label": label, "preview": preview}
+                    queued_info = {
+                        "approval_id": queued_id,
+                        "tool": tname,
+                        "label": label,
+                        "preview": preview,
+                        "editable_text": editable_txt,
+                        "status": "pending",
+                    }
                     queued_approvals.append(queued_info)
                     yield {"type": "approval_queued", **queued_info}
                 else:
@@ -208,13 +310,19 @@ async def stream_assistant_turn(
 
                 dur_ms = int((time.monotonic() - t0) * 1000)
                 ok = not (isinstance(tool_result, dict) and tool_result.get("ok") is False)
-                act_record = {
+                act_record: dict[str, Any] = {
                     "tool": tname,
                     "label": label,
                     "ok": ok,
                     "duration_ms": dur_ms,
                     "queued_approval_id": queued_id,
                 }
+                if isinstance(tool_result, dict) and tool_result.get("ok") and tool_result.get("download_url") and tool_result.get("filename"):
+                    dl_info = {"filename": tool_result["filename"], "download_url": tool_result["download_url"]}
+                    act_record.update(dl_info)
+                    downloads.append(dl_info)
+                    yield {"type": "file_created", **dl_info}
+
                 actions.append(act_record)
                 yield {"type": "tool_end", **act_record}
 
@@ -241,10 +349,12 @@ async def stream_assistant_turn(
             "actions": actions,
         }
         return
+    finally:
+        in_assistant_chat.reset(ctx_token)
 
     if not final_text:
         if queued_approvals:
-            final_text = "Tôi đã chuẩn bị xong bản nháp cho bạn. Bạn có thể bấm xem và **Duyệt & Gửi** trong mục **Hộp thư kết quả** nhé!"
+            final_text = "Tôi đã chuẩn bị xong bản nháp bên dưới. Bạn có thể bấm **Duyệt & Gửi ngay** trực tiếp tại đây nhé!"
         else:
             final_text = "Đã hoàn tất yêu cầu của bạn."
         yield {"type": "delta", "text": final_text}
@@ -274,6 +384,7 @@ async def stream_assistant_turn(
         "tokens": total_tokens,
         "actions": actions,
         "queued_approvals": queued_approvals,
+        "downloads": downloads,
     }
 
 
@@ -282,10 +393,16 @@ async def run_assistant_turn(
     *,
     require_approval: bool = False,
     persist: bool = True,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Non-streaming helper for REST JSON callers and 2-way Telegram chat."""
     last_err: dict[str, Any] | None = None
-    async for ev in stream_assistant_turn(message, require_approval=require_approval, persist=persist):
+    async for ev in stream_assistant_turn(
+        message,
+        require_approval=require_approval,
+        persist=persist,
+        attachments=attachments,
+    ):
         if ev.get("type") == "done":
             return {k: v for k, v in ev.items() if k != "type"}
         if ev.get("type") == "error":

@@ -18,12 +18,28 @@ import zlib
 from pathlib import Path
 
 BINARY_DOC_EXTS = {".docx", ".xlsx", ".pptx", ".pdf"}
-MAX_BINARY_DOC_BYTES = 4 * 1024 * 1024       # 4 MiB max raw file transfer
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_BINARY_DOC_BYTES = 8 * 1024 * 1024       # 8 MiB max raw file transfer
 _MAX_UNZIPPED_XML_BYTES = 8 * 1024 * 1024    # 8 MiB zip-bomb ceiling per XML member
 
 
 def is_binary_document_path(path: str | Path) -> bool:
     return Path(str(path or "")).suffix.lower() in BINARY_DOC_EXTS
+
+
+def is_image_path(path: str | Path) -> bool:
+    return Path(str(path or "")).suffix.lower() in IMAGE_EXTS
+
+
+def image_mime_for_path(path: str | Path) -> str:
+    ext = Path(str(path or "")).suffix.lower()
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }.get(ext, "image/png")
 
 
 def _safe_read_zip_member(zf: zipfile.ZipFile, name: str, limit: int = _MAX_UNZIPPED_XML_BYTES) -> bytes:
@@ -330,3 +346,182 @@ def decode_and_extract_b64(content_b64: str, filename: str, max_chars: int = 30_
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"Dữ liệu tệp tải lên không hợp lệ: {exc}"}
     return extract_document_bytes(raw, filename=filename, max_chars=max_chars)
+
+
+# ==================== Server-Side Office Generators (.docx & .xlsx) ====================
+
+def _xml_esc(val: object) -> str:
+    import html
+    s = "" if val is None else str(val)
+    # Strip control characters prohibited in XML 1.0
+    s = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", "", s)
+    return html.escape(s, quote=True)
+
+
+def _index_to_col_letters(col_idx: int) -> str:
+    n = max(0, int(col_idx)) + 1
+    letters: list[str] = []
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters.append(chr(ord("A") + rem))
+    return "".join(reversed(letters))
+
+
+def build_docx_bytes(
+    title: str = "",
+    paragraphs: list[str] | None = None,
+    table_rows: list[list[str]] | None = None,
+) -> bytes:
+    """Generate a standards-compliant Word (.docx) binary on the Server using pure stdlib."""
+    body_parts: list[str] = []
+    if title and str(title).strip():
+        body_parts.append(
+            f'<w:p><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr>'
+            f'<w:t xml:space="preserve">{_xml_esc(title)}</w:t></w:r></w:p>'
+        )
+    for para in (paragraphs or []):
+        for line in str(para or "").splitlines():
+            body_parts.append(
+                f'<w:p><w:r><w:t xml:space="preserve">{_xml_esc(line)}</w:t></w:r></w:p>'
+            )
+    if table_rows:
+        tr_xml: list[str] = []
+        for r_idx, row in enumerate(table_rows[:1000]):
+            if not isinstance(row, (list, tuple)):
+                continue
+            tc_xml: list[str] = []
+            for cell in row[:40]:
+                bold_tag = "<w:rPr><w:b/></w:rPr>" if r_idx == 0 else ""
+                tc_xml.append(
+                    f'<w:tc><w:p><w:r>{bold_tag}<w:t xml:space="preserve">{_xml_esc(cell)}</w:t></w:r></w:p></w:tc>'
+                )
+            if tc_xml:
+                tr_xml.append(f"<w:tr>{''.join(tc_xml)}</w:tr>")
+        if tr_xml:
+            body_parts.append(f"<w:tbl>{''.join(tr_xml)}</w:tbl>")
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '</Types>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        '</Relationships>'
+    )
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{"".join(body_parts)}<w:sectPr/></w:body>'
+        '</w:document>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+    return buf.getvalue()
+
+
+def build_xlsx_bytes(sheet_title: str = "Bang du lieu", rows: list[list[object]] | None = None) -> bytes:
+    """Generate a standards-compliant Excel (.xlsx) workbook binary on the Server using pure stdlib."""
+    clean_sheet = re.sub(r"[\[\]\*\?\/\\:]", " ", str(sheet_title or "Sheet 1")).strip()[:31] or "Sheet 1"
+    shared: list[str] = []
+    shared_index: dict[str, int] = {}
+    row_xml_list: list[str] = []
+
+    for r_idx, row in enumerate((rows or [])[:5000], start=1):
+        if not isinstance(row, (list, tuple)):
+            continue
+        cells_xml: list[str] = []
+        for c_idx, val in enumerate(row[:60]):
+            col_ref = f"{_index_to_col_letters(c_idx)}{r_idx}"
+            if val is None or val == "":
+                continue
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                cells_xml.append(f'<c r="{col_ref}"><v>{val}</v></c>')
+                continue
+            s_val = str(val)
+            # Treat clean numeric strings (not starting with 0 like phone numbers) as numbers
+            if re.fullmatch(r"-?(?:[1-9]\d*|0)(?:\.\d+)?", s_val.strip()):
+                cells_xml.append(f'<c r="{col_ref}"><v>{s_val.strip()}</v></c>')
+            else:
+                idx = shared_index.get(s_val)
+                if idx is None:
+                    idx = len(shared)
+                    shared.append(s_val)
+                    shared_index[s_val] = idx
+                cells_xml.append(f'<c r="{col_ref}" t="s"><v>{idx}</v></c>')
+        row_xml_list.append(f'<row r="{r_idx}">{"".join(cells_xml)}</row>')
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/sharedStrings.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        '</Types>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    wb_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f'<sheets><sheet name="{_xml_esc(clean_sheet)}" sheetId="1" r:id="rId1"/></sheets>'
+        '</workbook>'
+    )
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" '
+        'Target="sharedStrings.xml"/>'
+        '</Relationships>'
+    )
+    sst_items = "".join(f'<si><t xml:space="preserve">{_xml_esc(s)}</t></si>' for s in shared)
+    sst_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{len(shared)}" uniqueCount="{len(shared)}">'
+        f'{sst_items}</sst>'
+    )
+    ws_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(row_xml_list)}</sheetData>'
+        '</worksheet>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", wb_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/sharedStrings.xml", sst_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", ws_xml)
+    return buf.getvalue()
+

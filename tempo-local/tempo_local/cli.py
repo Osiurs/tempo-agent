@@ -103,5 +103,15 @@ def edit():
     subprocess.call([editor, str(config_mod.CONFIG_FILE)])
 
 
+@app.command()
+def gui(
+    server: str = typer.Option("", "--server", "-s", help="Tempo server URL"),
+    code: str = typer.Option("", "--code", "-c", help="Optional 6-char pair code"),
+):
+    """Launch the friendly graphical System Tray & Multi-Folder Companion window."""
+    from . import companion
+    raise typer.Exit(code=companion.run_gui(server, code))
+
+
 if __name__ == "__main__":
     app()

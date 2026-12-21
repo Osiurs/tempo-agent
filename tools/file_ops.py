@@ -95,7 +95,10 @@ def _resolve_safe_path(raw_path: str) -> tuple[Path | None, str | None]:
 
 @tool(
     name="read_file",
-    description="Đọc nội dung file văn bản hoặc tài liệu (.docx, .xlsx, .pptx, .pdf, .md, .txt...) trong thư mục dữ liệu của Tempo.",
+    description=(
+        "Đọc nội dung file văn bản hoặc tài liệu (.docx, .xlsx, .pptx, .pdf, .md, .txt...) "
+        "trong Tủ ghi chú & Tệp trên Web Server của Tempo (đối với tệp trên Máy tính cá nhân của người dùng, hãy dùng `local_read_file`)."
+    ),
     parameters={
         "type": "object",
         "properties": {
@@ -147,7 +150,10 @@ def read_file(path: str, max_bytes: int = 100_000) -> dict:
 
 @tool(
     name="write_file",
-    description="Ghi văn bản vào một file trong thư mục dữ liệu của Tempo. Tự tạo thư mục cha nếu chưa có.",
+    description=(
+        "Lưu ghi chú hoặc văn bản vào Tủ ghi chú Tempo trên Web (hiển thị trong trang Hộp thư & Tệp). "
+        "Nếu người dùng muốn lưu trực tiếp thành tệp trên Máy tính cá nhân của họ, hãy dùng `local_write_file` hoặc `create_office_document`."
+    ),
     parameters={
         "type": "object",
         "properties": {
@@ -172,7 +178,7 @@ def write_file(path: str, content: str, append: bool = False) -> dict:
 
 @tool(
     name="list_directory",
-    description="Liệt kê các file trong một thư mục dữ liệu của Tempo. Trả về tên, loại, kích thước.",
+    description="Liệt kê các file trong Tủ tệp Tempo trên Web Server (đối với thư mục trên Máy tính cá nhân của người dùng, hãy dùng `local_list_dir` hoặc `local_search_files`).",
     parameters={
         "type": "object",
         "properties": {

@@ -14,8 +14,20 @@ dependencies = [
     "typer>=0.12",
 ]
 
+[project.optional-dependencies]
+tray = [
+    "pystray>=0.19.5",
+    "Pillow>=10.0.0",
+]
+build = [
+    "pystray>=0.19.5",
+    "Pillow>=10.0.0",
+    "pyinstaller>=6.0.0",
+]
+
 [project.scripts]
 tempo-local = "tempo_local.cli:app"
+tempo-companion = "tempo_local.companion:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

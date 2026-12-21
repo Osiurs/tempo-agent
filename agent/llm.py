@@ -571,6 +571,39 @@ class LLMClient:
             ),
         }
 
+    async def analyze_image_b64(
+        self,
+        content_b64: str,
+        mime_type: str = "image/png",
+        prompt: str = (
+            "Đọc kỹ hình ảnh này (OCR) và trích xuất đầy đủ mọi chữ viết, con số, bảng biểu "
+            "cùng mô tả ngắn gọn nội dung chính bằng tiếng Việt rõ ràng."
+        ),
+    ) -> LLMResponse:
+        """Use the configured 3rd-party Multimodal Vision API to OCR/describe an image on the Server."""
+        clean_b64 = (content_b64 or "").strip()
+        clean_mime = (mime_type or "image/png").strip()
+        if self.provider == "anthropic":
+            blocks: list[dict[str, Any]] = [
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": clean_mime, "data": clean_b64},
+                },
+                {"type": "text", "text": prompt},
+            ]
+        else:
+            blocks = [
+                {"type": "text", "text": prompt},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{clean_mime};base64,{clean_b64}"},
+                },
+            ]
+        return await self.chat(
+            messages=[{"role": "user", "content": blocks}],
+            max_retries=1,
+        )
+
 
 async def _post_with_retry(
     client: httpx.AsyncClient,

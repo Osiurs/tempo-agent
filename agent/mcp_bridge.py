@@ -178,6 +178,12 @@ def push_desktop_notify(title: str, body: str, timeout: float = 8.0) -> int:
     except RuntimeError:
         running_loop = None
 
+    async def _fire_and_forget(sess: MCPSession) -> None:
+        try:
+            await sess.call_tool("desktop_notify", payload, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("async push_desktop_notify to machine %s failed: %s", sess.machine_id, exc)
+
     delivered = 0
     for s in sessions:
         # If tools were already discovered and desktop_notify isn't supported, skip
@@ -188,7 +194,7 @@ def push_desktop_notify(title: str, body: str, timeout: float = 8.0) -> int:
             continue
         try:
             if running_loop is target_loop:
-                target_loop.create_task(s.call_tool("desktop_notify", payload, timeout=timeout))
+                target_loop.create_task(_fire_and_forget(s))
                 delivered += 1
             elif target_loop.is_running():
                 fut = asyncio.run_coroutine_threadsafe(
@@ -319,16 +325,37 @@ def _make_universal_handler(remote_tool: str):
             return {"ok": False, "error": e.message, "code": e.code}
         if isinstance(result, dict):
             # Thin-Client Server Offload: if the lightweight companion streamed raw base64
-            # bytes for an Office/PDF document (.docx, .xlsx, .pptx, .pdf), parse it right
-            # here on the Server so the user's PC needs zero document libraries!
+            # bytes for an Office/PDF document (.docx, .xlsx, .pptx, .pdf) or image (.png, .jpg...),
+            # parse/OCR it right here on the Server so the user's PC needs zero heavy libraries!
             if (
                 remote_tool == "read_file"
                 and result.get("ok") is True
                 and result.get("encoding") == "base64"
                 and isinstance(result.get("content_b64"), str)
             ):
-                from tools.doc_reader import decode_and_extract_b64
+                from tools.doc_reader import decode_and_extract_b64, image_mime_for_path, is_image_path
                 fname = str(result.get("path") or kwargs.get("path") or "")
+                if is_image_path(fname):
+                    mime = str(result.get("mime_type") or image_mime_for_path(fname))
+                    try:
+                        from agent.llm import get_llm
+                        llm = get_llm()
+                        if hasattr(llm, "analyze_image_b64"):
+                            v_resp = await llm.analyze_image_b64(result["content_b64"], mime_type=mime)
+                            return {
+                                "ok": True,
+                                "path": result.get("path") or fname,
+                                "size": result.get("size"),
+                                "format": "image_vision_ocr",
+                                "mime_type": mime,
+                                "content": (v_resp.content or "").strip(),
+                                "parsed_on_server": True,
+                            }
+                    except Exception as exc:  # noqa: BLE001
+                        return {
+                            "ok": False,
+                            "error": f"Mô hình AI hiện tại chưa hỗ trợ đọc hình ảnh trực tiếp (Vision): {exc}",
+                        }
                 parsed = decode_and_extract_b64(result["content_b64"], filename=fname)
                 if not parsed.get("ok"):
                     return parsed

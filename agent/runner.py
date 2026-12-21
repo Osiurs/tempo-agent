@@ -191,6 +191,7 @@ _SIDE_EFFECT_TOOLS = {
     "http_post_json",
     "local_shell_run",
     "local_write_file",
+    "local_move_file",
 }
 
 # Local sandbox write_file is non-outbound and viewable in /inbox; all other side-effect tools are approval-gated.
@@ -216,7 +217,11 @@ def format_action_preview_vi(tool_name: str, args: dict | None) -> str:
     if tool_name == "github_create_issue":
         return f"🐙 Tạo GitHub Issue: {a.get('title', '')}\n\n{a.get('body', '')}"
     if tool_name in ("write_file", "local_write_file"):
+        if a.get("encoding") == "base64":
+            return f"📄 Lưu tệp tài liệu vào máy cá nhân: '{a.get('path', '')}'"
         return f"📄 Ghi vào file '{a.get('path', '')}':\n{str(a.get('content', ''))[:1000]}"
+    if tool_name == "local_move_file":
+        return f"🗂 Sắp xếp / Di chuyển tệp trên máy cá nhân:\n• Từ: {a.get('src', '')}\n• Tới: {a.get('dst', '')}"
     if tool_name == "local_shell_run":
         return f"💻 Chạy lệnh trên máy cá nhân: {a.get('command', '')}"
     return f"{label}:\n{json.dumps(a, ensure_ascii=False, indent=2)[:1000]}"

@@ -153,4 +153,21 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages(created_at);
 
+-- Long-term personal memory for the Conversational Assistant (/chat & 2-way Telegram).
+CREATE TABLE IF NOT EXISTS assistant_memory (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    content    TEXT    NOT NULL DEFAULT '',
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
+-- Everyday personal checklist / to-do items managed via Assistant or Web.
+CREATE TABLE IF NOT EXISTS todos (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    title        TEXT    NOT NULL,
+    due_note     TEXT    DEFAULT '',
+    done         INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, id DESC);

@@ -29,11 +29,19 @@
         {% endif %}
       </div>
       <p class="text-xs md:text-sm text-zinc-500 dark:text-zinc-400">
-        Hỏi đáp ngay bằng tiếng Việt tự nhiên — đọc tài liệu Word/Excel/PDF trên máy tính của bạn, xem thời tiết, điểm tin, kiểm tra email hoặc soạn thảo văn bản.
+        Hỏi đáp &amp; giao việc ngay bằng tiếng Việt — đính kèm hoặc đọc tài liệu Word/Excel/PDF/Ảnh trên máy tính, lập bảng Excel, đặt lịch nhắc nhở, xem thời tiết và điểm tin.
       </p>
     </div>
 
     <div class="flex items-center gap-2">
+      <button type="button"
+              @click="openMemoryModal()"
+              class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+              title="Xem những điều Tempo đang ghi nhớ về sở thích & thói quen của bạn">
+        <i class="ph ph-brain text-accent-600"></i>
+        <span>Trí nhớ cá nhân</span>
+        <span x-show="memoryText.trim().length > 0" x-cloak class="w-1.5 h-1.5 rounded-full bg-accent-500"></span>
+      </button>
       <button type="button"
               x-show="messages.length > 0"
               x-cloak
@@ -52,7 +60,7 @@
         <i class="ph-fill ph-key text-amber-600 dark:text-amber-400 text-lg mt-0.5 shrink-0"></i>
         <div>
           <div class="font-semibold text-sm text-amber-900 dark:text-amber-200">Chưa có khóa kết nối dịch vụ AI (API Key)</div>
-          <div class="text-amber-800/90 dark:text-amber-300/90 mt-0.5">Hãy dán API Key của nhà cung cấp AI (OpenAI, Gemini, DeepSeek, Groq, Claude...) trong mục Cài đặt để bắt đầu trò chuyện.</div>
+          <div class="text-amber-800/90 dark:text-amber-300/90 mt-0.5">Hãy dán API Key của nhà cung cấp AI (Google Gemini miễn phí, Groq, OpenAI, DeepSeek, Claude...) trong mục Cài đặt để bắt đầu trò chuyện.</div>
         </div>
       </div>
       <a href="/setup"
@@ -74,7 +82,7 @@
             <i class="ph-fill ph-sparkle text-accent-700 dark:text-accent-400 text-2xl"></i>
           </div>
           <h2 class="font-semibold text-base text-zinc-900 dark:text-zinc-100">Xin chào! Hôm nay tôi có thể giúp gì cho bạn?</h2>
-          <p class="text-xs text-zinc-500">Không cần biết câu lệnh hay kỹ thuật — bạn chỉ cần bấm chọn gợi ý dưới đây hoặc gõ yêu cầu như nhắn tin hằng ngày.</p>
+          <p class="text-xs text-zinc-500">Không cần biết câu lệnh hay kỹ thuật — bấm chọn gợi ý bên dưới, kéo-thả tài liệu vào ô chat, hoặc nhắn tự nhiên như nói chuyện hằng ngày.</p>
         </div>
 
         <div class="grid gap-2.5 sm:grid-cols-2">
@@ -158,18 +166,74 @@
                    class="whitespace-pre-wrap break-words"
                    x-text="m.content"></div>
 
-              <!-- Pending approval callout if any action was gated -->
+              <!-- Download chips for Server-generated Word / Excel documents -->
+              <template x-if="m.downloads && m.downloads.length > 0">
+                <div class="mt-3 pt-2.5 border-t border-zinc-200/70 dark:border-zinc-800 flex flex-wrap gap-2">
+                  <template x-for="(dl, di) in m.downloads" :key="di">
+                    <a :href="dl.download_url"
+                       download
+                       class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold transition-colors">
+                      <i class="ph-bold ph-download-simple"></i>
+                      <span x-text="'Tải tệp: ' + dl.filename"></span>
+                    </a>
+                  </template>
+                </div>
+              </template>
+
+              <!-- Inline Human-in-the-loop Draft Approval Cards (approve/edit/reject right inside Chat!) -->
               <template x-if="m.queued_approvals && m.queued_approvals.length > 0">
-                <div class="mt-3 rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs space-y-2">
-                  <div class="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                    <i class="ph-fill ph-hand-palm text-amber-600"></i>
-                    <span>Đã giữ lại bản nháp để bạn kiểm tra trước khi gửi đi</span>
-                  </div>
-                  <a href="/inbox"
-                     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors">
-                    <i class="ph ph-tray"></i>
-                    <span>Mở Hộp thư để Duyệt &amp; Gửi →</span>
-                  </a>
+                <div class="mt-3 space-y-2.5">
+                  <template x-for="(ap, apiIdx) in m.queued_approvals" :key="ap.approval_id || apiIdx">
+                    <div class="rounded-xl border p-3 text-xs space-y-2"
+                         :class="ap.status === 'approved'
+                           ? 'border-accent-500/40 bg-accent-50/70 dark:bg-accent-500/10'
+                           : (ap.status === 'rejected'
+                             ? 'border-zinc-300 dark:border-zinc-700 bg-zinc-100/70 dark:bg-zinc-900 opacity-75'
+                             : 'border-amber-500/40 bg-amber-50 dark:bg-amber-500/10')">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-semibold flex items-center gap-1.5"
+                             :class="ap.status === 'approved' ? 'text-accent-800 dark:text-accent-300' : (ap.status === 'rejected' ? 'text-zinc-600 dark:text-zinc-400' : 'text-amber-900 dark:text-amber-200')">
+                          <i class="ph-fill"
+                             :class="ap.status === 'approved' ? 'ph-check-circle text-accent-600' : (ap.status === 'rejected' ? 'ph-x-circle text-zinc-400' : 'ph-hand-palm text-amber-600')"></i>
+                          <span x-text="ap.status === 'approved' ? ('Đã duyệt & thực hiện: ' + (ap.label || ap.tool)) : (ap.status === 'rejected' ? ('Đã huỷ bỏ: ' + (ap.label || ap.tool)) : ('Chờ bạn xác nhận: ' + (ap.label || ap.tool)))"></span>
+                        </div>
+                      </div>
+
+                      <div x-show="!ap.editing && (!ap.status || ap.status === 'pending')"
+                           class="rounded-lg bg-white/90 dark:bg-zinc-900 border border-amber-300/60 dark:border-amber-500/20 p-2.5 whitespace-pre-wrap text-zinc-800 dark:text-zinc-200"
+                           x-text="ap.edited_text !== undefined && ap.edited_text !== ap.editable_text ? ap.edited_text : ap.preview"></div>
+
+                      <div x-show="ap.editing" x-cloak class="space-y-1.5">
+                        <label class="text-[11px] text-zinc-600 dark:text-zinc-400 font-medium">Chỉnh sửa nội dung trước khi thực hiện:</label>
+                        <textarea x-model="ap.edited_text" rows="4"
+                                  class="w-full rounded-lg border border-accent-500 bg-white dark:bg-zinc-950 p-2.5 text-xs leading-relaxed focus:outline-none"></textarea>
+                      </div>
+
+                      <div x-show="!ap.status || ap.status === 'pending'" class="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button type="button"
+                                :disabled="ap.busy"
+                                @click="approveInlineDraft(ap)"
+                                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-700 hover:bg-accent-600 text-white font-semibold disabled:opacity-50 transition-colors">
+                          <i class="ph-bold ph-check"></i>
+                          <span x-text="ap.busy ? 'Đang thực hiện...' : 'Duyệt & Thực hiện ngay'"></span>
+                        </button>
+                        <button type="button"
+                                x-show="ap.editable_text"
+                                @click="toggleEditInlineDraft(ap)"
+                                class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-400/50 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 font-medium">
+                          <i class="ph ph-pencil-simple"></i>
+                          <span x-text="ap.editing ? 'Thu gọn ô sửa' : 'Sửa nội dung'"></span>
+                        </button>
+                        <button type="button"
+                                :disabled="ap.busy"
+                                @click="rejectInlineDraft(ap)"
+                                class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-700 dark:text-rose-400 hover:bg-rose-100/70 dark:hover:bg-rose-500/10 font-medium ml-auto">
+                          <i class="ph ph-x"></i>
+                          <span>Huỷ bỏ</span>
+                        </button>
+                      </div>
+                    </div>
+                  </template>
                 </div>
               </template>
             </div>
@@ -191,23 +255,64 @@
     </template>
   </div>
 
-  <!-- Composer bar -->
-  <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 shadow-sm space-y-2.5">
+  <!-- Composer bar (with Direct File/Image Attachment & Drag-and-Drop!) -->
+  <div class="rounded-2xl border bg-white dark:bg-zinc-900 p-3.5 shadow-sm space-y-2.5 transition-colors"
+       :class="draggingFile ? 'border-accent-500 bg-accent-50/30 dark:bg-accent-500/5' : 'border-zinc-200 dark:border-zinc-800'"
+       @dragover.prevent="draggingFile = true"
+       @dragleave.prevent="draggingFile = false"
+       @drop.prevent="handleDrop($event)">
+
+    <input type="file" x-ref="fileInput" class="hidden" multiple
+           accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.log,.png,.jpg,.jpeg,.webp,.gif"
+           @change="handleFileSelect($event)">
+
+    <!-- Attached files strip -->
+    <template x-if="pendingAttachments.length > 0">
+      <div class="flex flex-wrap gap-1.5 pb-1">
+        <template x-for="(att, aIdx) in pendingAttachments" :key="att.uid">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs border"
+                :class="att.error
+                  ? 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300'
+                  : 'border-accent-500/30 bg-accent-50/70 dark:bg-accent-500/10 text-accent-800 dark:text-accent-300'">
+            <i x-show="att.uploading" class="ph ph-circle-notch animate-spin"></i>
+            <i x-show="!att.uploading && !att.error" class="ph-fill ph-file-text"></i>
+            <i x-show="att.error" class="ph-fill ph-warning-circle"></i>
+            <span class="max-w-[200px] truncate font-medium" x-text="att.filename"></span>
+            <span x-show="att.uploading" class="text-[10.5px] opacity-80">(Server đang đọc...)</span>
+            <button type="button" @click="removeAttachment(aIdx)" class="hover:text-rose-600 ml-0.5" title="Bỏ tệp này">
+              <i class="ph ph-x"></i>
+            </button>
+          </span>
+        </template>
+      </div>
+    </template>
+
     <textarea x-ref="composer"
               x-model="draft"
               @keydown.enter="handleEnter($event)"
               rows="2"
-              placeholder="Nhập câu hỏi hoặc việc cần Tempo hỗ trợ... (Nhấn Enter để gửi, Shift + Enter để xuống dòng)"
+              placeholder="Nhập câu hỏi, nhờ tạo bảng Excel, đặt lịch nhắc nhở hoặc kéo-thả tệp Word/Excel/PDF/Ảnh vào đây..."
               class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-sm leading-relaxed focus:outline-none focus:border-accent-500 resize-none"></textarea>
 
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <label class="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
-        <input type="checkbox"
-               x-model="requireApproval"
-               @change="persistApprovalPref()"
-               class="rounded border-zinc-300 text-accent-700 focus:ring-accent-500">
-        <span>✋ Hỏi tôi duyệt trước khi gửi Email / Tin nhắn hoặc ghi tệp máy cá nhân</span>
-      </label>
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button"
+                @click="$refs.fileInput.click()"
+                :disabled="sending || uploadingCount > 0"
+                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:border-accent-500 text-xs font-medium text-zinc-700 dark:text-zinc-300 disabled:opacity-50 transition-colors"
+                title="Đính kèm tệp Word, Excel, PowerPoint, PDF, Văn bản hoặc Ảnh chụp để Server đọc giúp bạn">
+          <i class="ph ph-paperclip text-sm text-accent-600"></i>
+          <span>Đính kèm tệp / ảnh</span>
+        </button>
+
+        <label class="inline-flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
+          <input type="checkbox"
+                 x-model="requireApproval"
+                 @change="persistApprovalPref()"
+                 class="rounded border-zinc-300 text-accent-700 focus:ring-accent-500">
+          <span>✋ Hỏi tôi duyệt trước khi gửi Email / Tin nhắn / Sắp xếp tệp</span>
+        </label>
+      </div>
 
       <div class="flex items-center gap-2 ml-auto">
         <button type="button"
@@ -221,7 +326,7 @@
 
         <button type="button"
                 @click="sendMessage()"
-                :disabled="sending || !draft.trim()"
+                :disabled="sending || uploadingCount > 0 || (!draft.trim() && readyAttachments().length === 0)"
                 class="press inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
           <i class="ph-fill ph-paper-plane-right" x-show="!sending"></i>
           <i class="ph ph-circle-notch animate-spin" x-show="sending" x-cloak></i>
@@ -231,17 +336,72 @@
     </div>
   </div>
 
+  <!-- Personal Memory Modal -->
+  <div x-show="memoryModalOpen" x-cloak style="display:none"
+       @keydown.escape.window="memoryModalOpen = false"
+       class="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+       @click.self="memoryModalOpen = false">
+    <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="w-9 h-9 rounded-xl bg-accent-50 dark:bg-accent-500/15 flex items-center justify-center">
+            <i class="ph-fill ph-brain text-accent-700 dark:text-accent-400 text-lg"></i>
+          </span>
+          <div>
+            <h3 class="font-semibold text-sm">Trí nhớ cá nhân của Tempo</h3>
+            <p class="text-xs text-zinc-500">Những thông tin bạn từng dặn Tempo ghi nhớ để phục vụ sát nhu cầu hơn.</p>
+          </div>
+        </div>
+        <button type="button" @click="memoryModalOpen = false" class="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i class="ph ph-x"></i>
+        </button>
+      </div>
+
+      <template x-if="memoryText.trim().length > 0">
+        <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3.5 text-xs leading-relaxed whitespace-pre-wrap max-h-60 overflow-y-auto"
+             x-text="memoryText"></div>
+      </template>
+      <template x-if="memoryText.trim().length === 0">
+        <div class="rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 p-6 text-center text-xs text-zinc-500">
+          Chưa có ghi nhớ cá nhân nào. Bạn có thể nhắn trực tiếp trong khung Chat, ví dụ: <em>"Hãy nhớ giúp mình là mình ở Đà Nẵng và làm kế toán nhé"</em>.
+        </div>
+      </template>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button"
+                x-show="memoryText.trim().length > 0"
+                @click="clearMemory()"
+                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+          <i class="ph ph-trash"></i>
+          <span>Xoá toàn bộ trí nhớ</span>
+        </button>
+        <button type="button" @click="memoryModalOpen = false"
+                class="press ml-auto px-4 py-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <script id="initial-chat-data" type="application/json">{{ initial_messages | tojson }}</script>
+<script id="initial-memory-data" type="application/json">{{ (assistant_memory or '') | tojson }}</script>
 <script>
   window.assistantChat = function () {
     let initial = [];
+    let initialMem = '';
     try {
       const el = document.getElementById('initial-chat-data');
       initial = el ? JSON.parse(el.textContent || '[]') : [];
     } catch (e) {
       initial = [];
+    }
+    try {
+      const mel = document.getElementById('initial-memory-data');
+      initialMem = mel ? JSON.parse(mel.textContent || '""') : '';
+    } catch (e) {
+      initialMem = '';
     }
 
     return {
@@ -249,41 +409,47 @@
       draft: '',
       sending: false,
       requireApproval: false,
+      draggingFile: false,
+      pendingAttachments: [],
+      uploadingCount: 0,
+      memoryModalOpen: false,
+      memoryText: initialMem || '',
       _aborter: null,
       starters: [
         {
-          icon: 'ph-cloud-sun',
-          title: 'Xem thời tiết & lời khuyên hôm nay',
-          prompt: 'Thời tiết hôm nay ở Hà Nội và TP.HCM thế nào, ra đường cần lưu ý gì?'
-        },
-        {
-          icon: 'ph-folder-open',
-          title: 'Xem tệp trên máy tính cá nhân',
-          prompt: 'Liệt kê các tệp hiện có trong thư mục cho phép trên máy tính cá nhân của tôi.'
-        },
-        {
           icon: 'ph-file-text',
-          title: 'Tóm tắt tài liệu Word / Excel / PDF',
-          prompt: ' Tìm và đọc tệp tài liệu mới nhất trên máy tính cá nhân rồi tóm tắt các ý chính dễ hiểu giúp tôi.'
+          title: 'Tìm & Tóm tắt tài liệu trên máy tính',
+          prompt: 'Tìm các tệp tài liệu Word, Excel hoặc PDF mới nhất trên máy tính cá nhân của tôi rồi tóm tắt ngắn gọn ý chính.'
         },
         {
-          icon: 'ph-newspaper',
-          title: 'Điểm tin tức nổi bật trong ngày',
-          prompt: 'Tổng hợp 5 tin tức thời sự - công nghệ mới nhất hôm nay từ VnExpress thật ngắn gọn.'
+          icon: 'ph-microsoft-excel-logo',
+          title: 'Tạo bảng Excel / Văn bản Word giúp tôi',
+          prompt: 'Lập giúp tôi một bảng mẫu theo dõi chi tiêu gia đình hằng tháng ra tệp Excel (.xlsx) để tôi tải về dùng ngay.'
         },
         {
-          icon: 'ph-envelope-simple',
-          title: 'Kiểm tra email mới quan trọng',
-          prompt: 'Kiểm tra hộp thư xem có email nào mới chưa đọc quan trọng không và tóm tắt giúp tôi.'
+          icon: 'ph-clipboard-text',
+          title: 'Dịch / Tóm tắt nội dung vừa Copy',
+          prompt: 'Đọc đoạn văn bản tôi vừa copy trong Clipboard máy tính, tóm tắt ngắn gọn và viết lại thật lịch sự bằng tiếng Việt.'
         },
         {
-          icon: 'ph-note-pencil',
-          title: 'Soạn nhanh email / văn bản hằng ngày',
-          prompt: 'Giúp tôi soạn một email xin nghỉ phép 1 ngày vào thứ Sáu tới với giọng văn lịch sự, chân thành.'
+          icon: 'ph-alarm',
+          title: 'Đặt lịch nhắc nhở & Việc cần làm',
+          prompt: 'Sau 30 phút nữa nhắc tôi đứng dậy uống nước, đồng thời thêm việc "Gửi báo cáo tuần" vào danh sách cần làm hôm nay.'
+        },
+        {
+          icon: 'ph-cloud-sun',
+          title: 'Xem thời tiết & Điểm tin sáng nay',
+          prompt: 'Xem thời tiết hôm nay ở Hà Nội và tổng hợp 5 tin tức nổi bật nhất trên VnExpress thật ngắn gọn.'
+        },
+        {
+          icon: 'ph-folder-simple-star',
+          title: 'Gợi ý sắp xếp gọn thư mục trên máy',
+          prompt: 'Xem danh sách tệp trong thư mục cho phép trên máy tính và đề xuất cách phân nhóm sắp xếp cho gọn gàng.'
         }
       ],
 
       initChat() {
+        let autoRun = false;
         try {
           const saved = localStorage.getItem('tempo-chat-approval');
           if (saved !== null) this.requireApproval = (saved === '1');
@@ -291,9 +457,18 @@
           const q = params.get('q');
           if (q && q.trim()) {
             this.draft = q.trim();
+            autoRun = (params.get('autorun') === '1');
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState({}, document.title, '/chat');
+            }
           }
         } catch (e) {}
-        this.$nextTick(() => this.scrollToBottom());
+        this.$nextTick(() => {
+          this.scrollToBottom();
+          if (autoRun && this.draft.trim()) {
+            this.sendMessage();
+          }
+        });
       },
 
       persistApprovalPref() {
@@ -332,6 +507,163 @@
         window.location.href = '/?prefill=' + encodeURIComponent(clean);
       },
 
+      readyAttachments() {
+        return this.pendingAttachments.filter(a => !a.uploading && !a.error && a.uploaded);
+      },
+
+      removeAttachment(idx) {
+        this.pendingAttachments.splice(idx, 1);
+      },
+
+      handleFileSelect(ev) {
+        const files = ev.target.files ? Array.from(ev.target.files) : [];
+        ev.target.value = '';
+        this.uploadFiles(files);
+      },
+
+      handleDrop(ev) {
+        this.draggingFile = false;
+        const files = ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+        this.uploadFiles(files);
+      },
+
+      fileToBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = String(reader.result || '');
+            const comma = res.indexOf(',');
+            resolve(comma >= 0 ? res.slice(comma + 1) : res);
+          };
+          reader.onerror = () => reject(new Error('Không đọc được tệp'));
+          reader.readAsDataURL(file);
+        });
+      },
+
+      async uploadFiles(files) {
+        for (const file of files.slice(0, 5)) {
+          if (file.size > 8 * 1024 * 1024) {
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: '✗ Tệp ' + file.name + ' vượt quá 8 MB.', kind: 'error' }
+            }));
+            continue;
+          }
+          const item = {
+            uid: 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+            filename: file.name,
+            uploading: true,
+            uploaded: null,
+            error: ''
+          };
+          this.pendingAttachments.push(item);
+          this.uploadingCount += 1;
+          try {
+            const b64 = await this.fileToBase64(file);
+            const r = await fetch('/api/assistant/upload', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                filename: file.name,
+                content_b64: b64,
+                mime_type: file.type || ''
+              })
+            });
+            const d = await r.json();
+            if (!r.ok || !d.ok) {
+              item.error = d.detail || d.error || 'Không đọc được tệp';
+              window.dispatchEvent(new CustomEvent('toast', {
+                detail: { message: '✗ ' + item.error, kind: 'error' }
+              }));
+            } else {
+              item.uploaded = d;
+            }
+          } catch (e) {
+            item.error = 'Lỗi tải tệp lên máy chủ';
+          } finally {
+            item.uploading = false;
+            this.uploadingCount = Math.max(0, this.uploadingCount - 1);
+          }
+        }
+      },
+
+      toggleEditInlineDraft(ap) {
+        if (ap.edited_text === undefined) {
+          ap.edited_text = ap.editable_text || '';
+        }
+        ap.editing = !ap.editing;
+      },
+
+      async approveInlineDraft(ap) {
+        if (!ap || !ap.approval_id || ap.busy) return;
+        ap.busy = true;
+        try {
+          const override = (ap.edited_text !== undefined && ap.edited_text !== ap.editable_text) ? ap.edited_text : null;
+          const r = await fetch('/api/approvals/' + ap.approval_id + '/approve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ override_text: override })
+          });
+          const d = await r.json();
+          if (r.ok && d.ok) {
+            ap.status = 'approved';
+            ap.editing = false;
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: '✓ Đã duyệt và thực hiện thành công!', kind: 'success' }
+            }));
+          } else {
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: '✗ ' + (d.error || d.detail || 'Thực hiện thất bại'), kind: 'error' }
+            }));
+          }
+        } catch (e) {
+          window.dispatchEvent(new CustomEvent('toast', {
+            detail: { message: '✗ Không kết nối được máy chủ', kind: 'error' }
+          }));
+        } finally {
+          ap.busy = false;
+        }
+      },
+
+      async rejectInlineDraft(ap) {
+        if (!ap || !ap.approval_id || ap.busy) return;
+        ap.busy = true;
+        try {
+          const r = await fetch('/api/approvals/' + ap.approval_id + '/reject', { method: 'POST' });
+          if (r.ok) {
+            ap.status = 'rejected';
+            ap.editing = false;
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: 'Đã huỷ bỏ bản nháp', kind: 'info' }
+            }));
+          }
+        } catch (e) {} finally {
+          ap.busy = false;
+        }
+      },
+
+      async openMemoryModal() {
+        this.memoryModalOpen = true;
+        try {
+          const r = await fetch('/api/assistant/memory');
+          if (r.ok) {
+            const d = await r.json();
+            this.memoryText = d.content || '';
+          }
+        } catch (e) {}
+      },
+
+      async clearMemory() {
+        try {
+          const r = await fetch('/api/assistant/memory', { method: 'DELETE' });
+          if (r.ok) {
+            this.memoryText = '';
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: '✓ Đã xoá trí nhớ cá nhân', kind: 'info' }
+            }));
+          }
+        } catch (e) {}
+      },
+
       async copyReply(text) {
         try {
           await navigator.clipboard.writeText(text || '');
@@ -356,13 +688,17 @@
 
       async sendMessage() {
         const text = (this.draft || '').trim();
-        if (!text || this.sending) return;
+        const atts = this.readyAttachments().map(a => a.uploaded);
+        if ((!text && atts.length === 0) || this.sending || this.uploadingCount > 0) return;
+
+        const attLabel = atts.length > 0 ? ('📎 Đính kèm: ' + atts.map(a => a.filename).join(', ') + (text ? '\n' : '')) : '';
+        const visibleUserText = attLabel + text;
 
         const nowStr = new Date().toTimeString().slice(0, 5);
         this.messages.push({
           uid: 'u-' + Date.now(),
           role: 'user',
-          content: text,
+          content: visibleUserText,
           created_local: nowStr
         });
 
@@ -373,6 +709,7 @@
           content_html: '',
           actions: [],
           queued_approvals: [],
+          downloads: [],
           streaming: true,
           isError: false,
           statusText: 'Đang suy nghĩ...',
@@ -382,6 +719,7 @@
         const botIdx = this.messages.length - 1;
 
         this.draft = '';
+        this.pendingAttachments = [];
         this.sending = true;
         this.$nextTick(() => this.scrollToBottom());
 
@@ -394,7 +732,8 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               message: text,
-              require_approval: this.requireApproval
+              require_approval: this.requireApproval,
+              attachments: atts.length > 0 ? atts : null
             }),
             signal: aborter.signal
           });
@@ -472,6 +811,9 @@
             running: true,
             ok: true
           });
+          if (ev.tool === 'remember_info') {
+            this.memoryText = 'updated';
+          }
           this.$nextTick(() => this.scrollToBottom());
         } else if (ev.type === 'tool_end') {
           let matched = false;
@@ -491,13 +833,30 @@
               ok: (ev.ok !== false)
             });
           }
+        } else if (ev.type === 'file_created') {
+          msg.downloads.push({ filename: ev.filename, download_url: ev.download_url });
         } else if (ev.type === 'approval_queued') {
-          msg.queued_approvals.push(ev);
+          msg.queued_approvals.push({
+            ...ev,
+            status: 'pending',
+            editing: false,
+            busy: false,
+            edited_text: ev.editable_text || ''
+          });
         } else if (ev.type === 'done') {
           msg.content = ev.output || msg.content;
           msg.content_html = ev.output_html || '';
           if (Array.isArray(ev.queued_approvals) && ev.queued_approvals.length > 0) {
-            msg.queued_approvals = ev.queued_approvals;
+            msg.queued_approvals = ev.queued_approvals.map(a => ({
+              ...a,
+              status: a.status || 'pending',
+              editing: false,
+              busy: false,
+              edited_text: a.editable_text || ''
+            }));
+          }
+          if (Array.isArray(ev.downloads) && ev.downloads.length > 0) {
+            msg.downloads = ev.downloads;
           }
           msg.streaming = false;
           window.dispatchEvent(new CustomEvent('llm-health-ok'));

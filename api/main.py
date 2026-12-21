@@ -1205,21 +1205,119 @@ async def api_import_backup(request: Request):
         raise HTTPException(400, str(exc))
 
 
-# ========== Conversational Assistant Chat (REST + SSE Streaming) ==========
+# ========== Conversational Assistant Chat (REST + SSE Streaming + Direct File/Image Upload) ==========
 
 class _AssistantChatIn(_BM):
-    message: str = _Field(..., min_length=1, max_length=8000)
+    message: str = _Field("", max_length=8000)
     require_approval: bool = False
+    attachments: list[dict] | None = None
+
+
+class _AssistantUploadIn(_BM):
+    filename: str = _Field(..., min_length=1, max_length=255)
+    content_b64: str = _Field(..., min_length=1)
+    mime_type: str = ""
+
+
+class _IntentCheckIn(_BM):
+    text: str = _Field("", max_length=4000)
+
+
+@app.post("/api/assistant/classify-intent")
+def api_classify_assistant_intent(data: _IntentCheckIn):
+    from agent.telegram_bot import _has_schedule_intent
+    txt = (data.text or "").strip()
+    is_sched = bool(txt and _has_schedule_intent(txt))
+    return {"ok": True, "intent": "schedule" if is_sched else "assistant"}
+
+
+@app.get("/api/assistant/memory")
+def api_get_assistant_memory():
+    mem = db.get_assistant_memory() or {"content": "", "updated_at": None}
+    return {"ok": True, "content": mem.get("content") or "", "updated_at": mem.get("updated_at")}
+
+
+@app.delete("/api/assistant/memory")
+def api_clear_assistant_memory():
+    db.clear_assistant_memory()
+    return {"ok": True}
+
+
+@app.post("/api/assistant/upload")
+async def api_assistant_upload(data: _AssistantUploadIn):
+    """Thin-Client / Zero-Install upload: user attaches a document or image in /chat,
+    and the Server extracts text (Word/Excel/PPT/PDF) or runs Vision OCR (PNG/JPG/WebP)."""
+    import base64
+    import re
+    from tools import doc_reader, file_ops
+
+    clean_name = re.sub(r"[^a-zA-Z0-9._\-\u00C0-\u024F\u1E00-\u1EFF ]+", "_", Path(data.filename).name).strip()
+    if not clean_name or clean_name.lower().startswith(".env") or clean_name.lower().endswith(".key"):
+        raise HTTPException(400, "Tên tệp không được phép tải lên.")
+
+    try:
+        raw = base64.b64decode(data.content_b64, validate=False)
+    except Exception:
+        raise HTTPException(400, "Dữ liệu tệp đính kèm không hợp lệ.")
+
+    if not raw:
+        raise HTTPException(400, "Tệp đính kèm đang trống.")
+    if len(raw) > doc_reader.MAX_BINARY_DOC_BYTES:
+        raise HTTPException(413, "Tệp đính kèm quá lớn (tối đa 8 MB).")
+
+    rel_path = f"uploads/{clean_name}"
+    target, err = file_ops._resolve_safe_path(rel_path)
+    if err or target is None:
+        raise HTTPException(400, err or "Đường dẫn tệp không hợp lệ.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw)
+
+    ext = Path(clean_name).suffix.lower()
+    extracted_text = ""
+    fmt = ext.lstrip(".") or "text"
+
+    if doc_reader.is_binary_document_path(clean_name):
+        parsed = doc_reader.extract_document_bytes(raw, filename=clean_name)
+        if not parsed.get("ok"):
+            raise HTTPException(400, parsed.get("error") or "Không đọc được tài liệu.")
+        extracted_text = parsed.get("content") or ""
+        if parsed.get("note") and not extracted_text.strip():
+            extracted_text = f"({parsed['note']})"
+        fmt = parsed.get("format") or fmt
+    elif doc_reader.is_image_path(clean_name):
+        fmt = "image"
+        mime = (data.mime_type or "").strip() or doc_reader.image_mime_for_path(clean_name)
+        try:
+            from agent.llm import get_llm
+            llm = get_llm()
+            if hasattr(llm, "analyze_image_b64"):
+                v_resp = await llm.analyze_image_b64(data.content_b64, mime_type=mime)
+                extracted_text = (v_resp.content or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            extracted_text = f"(Đã lưu hình ảnh {clean_name}; lưu ý dịch vụ AI chưa phản hồi Vision OCR: {exc})"
+    else:
+        extracted_text = raw[:200_000].decode("utf-8", errors="replace")
+
+    return {
+        "ok": True,
+        "filename": clean_name,
+        "storage_path": rel_path,
+        "size": len(raw),
+        "format": fmt,
+        "extracted_text": extracted_text[:30_000],
+    }
 
 
 @app.get("/api/assistant/history")
 def api_assistant_history(limit: int = 50):
+    from agent.assistant import enrich_chat_message_approvals
     from api.web import _output_md, _to_local
     rows = db.list_chat_messages(limit=max(1, min(int(limit or 50), 200)))
     items = []
     for r in rows:
+        enriched = enrich_chat_message_approvals(r)
         items.append({
-            **r,
+            **enriched,
             "content_html": str(_output_md(r.get("content") or "")) if r.get("role") == "assistant" else "",
             "created_local": _to_local(r.get("created_at"), "%H:%M") if r.get("created_at") else "",
         })
@@ -1235,9 +1333,12 @@ def api_clear_assistant_history():
 @app.post("/api/assistant/chat")
 async def api_assistant_chat(data: _AssistantChatIn):
     from agent.assistant import run_assistant_turn
+    if not (data.message or "").strip() and not data.attachments:
+        raise HTTPException(422, "Vui lòng nhập nội dung hoặc đính kèm tệp.")
     res = await run_assistant_turn(
         data.message,
         require_approval=bool(data.require_approval),
+        attachments=data.attachments,
     )
     if isinstance(res, dict) and res.get("status") == "blocked":
         return JSONResponse(status_code=429, content=res)
@@ -1250,10 +1351,14 @@ async def api_assistant_chat_stream(data: _AssistantChatIn):
     from fastapi.responses import StreamingResponse
     from agent.assistant import stream_assistant_turn
 
+    if not (data.message or "").strip() and not data.attachments:
+        raise HTTPException(422, "Vui lòng nhập nội dung hoặc đính kèm tệp.")
+
     async def _sse_gen():
         async for ev in stream_assistant_turn(
             data.message,
             require_approval=bool(data.require_approval),
+            attachments=data.attachments,
         ):
             yield f"data: {_json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
         yield "data: [DONE]\n\n"
@@ -1266,5 +1371,6 @@ async def api_assistant_chat_stream(data: _AssistantChatIn):
             "X-Accel-Buffering": "no",
         },
     )
+
 
 
