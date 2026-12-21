@@ -7,9 +7,12 @@
     <div class="min-w-0 flex-1 space-y-3">
 
       <!-- Title row -->
+      {% set parent_off = (a.profile_enabled is defined and not a.profile_enabled) %}
       <div>
         <div class="flex items-center gap-2 flex-wrap">
-          {% if a.enabled %}
+          {% if a.enabled and parent_off %}
+            <span class="inline-flex w-2 h-2 rounded-full bg-amber-400" aria-label="tạm dừng do nhóm tắt" title="Công việc đang bật nhưng nhóm cha đang tắt"></span>
+          {% elif a.enabled %}
             <span class="inline-flex w-2 h-2 rounded-full bg-accent-500" aria-label="đang bật"></span>
           {% else %}
             <span class="inline-flex w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-label="đang tắt"></span>
@@ -18,9 +21,22 @@
             <a href="/activities/{{ a.id }}" class="hover:text-accent-700 dark:hover:text-accent-400 transition-colors">{{ a.name }}</a>
           </h3>
           {% if a.profile_name %}
-            <span class="text-xs text-zinc-500 border-l border-zinc-200 dark:border-zinc-800 pl-2">{{ a.profile_name }}</span>
+            <span class="text-xs text-zinc-500 border-l border-zinc-200 dark:border-zinc-800 pl-2">{{ a.profile_name | profile_vi }}</span>
           {% endif %}
         </div>
+        {% if a.enabled and parent_off %}
+          <div class="mt-2 rounded-xl border border-amber-400/50 bg-amber-50/80 dark:bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+              <i class="ph-fill ph-pause-circle text-amber-600 dark:text-amber-400 text-sm shrink-0"></i>
+              <span><strong>Tạm dừng chạy tự động</strong> — Nhóm <strong>"{{ a.profile_name | profile_vi }}"</strong> đang tắt.</span>
+            </span>
+            <button type="button"
+                    @click="fetch('/api/profiles/{{ a.profile_id }}', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:true})}).then(r => { if(r.ok){ window.dispatchEvent(new CustomEvent('toast',{detail:{message:'✓ Đã bật lại nhóm {{ a.profile_name | profile_vi }}!',kind:'success'}})); setTimeout(()=>location.reload(), 300); } })"
+                    class="press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] shrink-0">
+              <i class="ph-bold ph-play"></i> Bật lại nhóm ngay
+            </button>
+          </div>
+        {% endif %}
         {% if a.description %}
           <p class="text-sm text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">{{ a.description }}</p>
         {% endif %}
@@ -45,7 +61,7 @@
               {% set c_mo = cfg.month if cfg.month is defined and cfg.month is not none else '*' %}
               {% set c_dw = cfg.day_of_week if cfg.day_of_week is defined and cfg.day_of_week is not none else '*' %}
               {% set cron_str = c_mi ~ ' ' ~ c_hr ~ ' ' ~ c_da ~ ' ' ~ c_mo ~ ' ' ~ c_dw %}
-              <span data-cron="{{ cron_str }}" class="num">{{ cron_str }}</span>
+              <span data-cron="{{ cron_str }}" class="num">{{ cron_str | cron_vi }}</span>
             {% elif cfg.type == 'date' and cfg.run_date %}
               <span>1 lần ({{ cfg.run_date[:16] | replace('T', ' ') }})</span>
             {% elif cfg.type == 'interval' %}

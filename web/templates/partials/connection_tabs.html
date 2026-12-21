@@ -1,0 +1,28 @@
+{% set cur = request.url.path %}
+{% set conn_tabs = [
+    ('/machines',   'Máy tính cá nhân',  'ph-desktop', (nav_counts.machines if nav_counts else none)),
+    ('/connectors', 'Kết nối ứng dụng',  'ph-plugs',   (nav_counts.connectors if nav_counts else none)),
+] %}
+<nav aria-label="Phân khu Kết nối" class="mb-5 flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-zinc-200/80 dark:border-zinc-800">
+  {% for url, label, icon, cnt in conn_tabs %}
+    {% set active = (cur == url) %}
+    <a href="{{ url }}"
+       class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors
+              {% if active %}
+                border-accent-600 text-accent-700 dark:text-accent-400 font-semibold bg-accent-50/50 dark:bg-accent-500/10
+              {% else %}
+                border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100/60 dark:hover:bg-zinc-900
+              {% endif %}">
+      <i class="ph {{ icon }} text-sm"></i>
+      <span>{{ label }}</span>
+      {% if url == '/machines' and nav_counts and nav_counts.online_machines and nav_counts.online_machines > 0 %}
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[10.5px] font-mono bg-accent-100 dark:bg-accent-500/20 text-accent-700 dark:text-accent-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-accent-500 animate-pulse"></span>
+          <span>{{ nav_counts.online_machines }} online</span>
+        </span>
+      {% elif cnt is not none %}
+        <span class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {% if active %}bg-accent-100 dark:bg-accent-500/20 text-accent-800 dark:text-accent-300{% else %}bg-zinc-100 dark:bg-zinc-800 text-zinc-500{% endif %}">{{ cnt }}</span>
+      {% endif %}
+    </a>
+  {% endfor %}
+</nav>

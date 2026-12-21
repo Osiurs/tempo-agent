@@ -2,14 +2,14 @@
 {% block title %}Trò chuyện Trợ lý · Tempo{% endblock %}
 {% block content %}
 
-<div x-data="assistantChat()" x-init="initChat()" class="flex flex-col gap-4 max-w-4xl mx-auto">
+<div x-data="assistantChat()" x-init="initChat()" class="flex flex-col gap-3.5 max-w-4xl mx-auto">
 
   <!-- Top header -->
   <div class="flex flex-wrap items-start justify-between gap-3">
-    <div class="space-y-1">
+    <div class="space-y-1 min-w-0 flex-1">
       <div class="flex flex-wrap items-center gap-2.5">
         <h1 class="text-xl md:text-2xl font-bold tracking-tight flex items-center gap-2">
-          <span class="inline-flex w-8 h-8 rounded-xl bg-accent-100 dark:bg-accent-500/15 items-center justify-center">
+          <span class="inline-flex w-8 h-8 rounded-xl bg-accent-100 dark:bg-accent-500/15 items-center justify-center shrink-0">
             <i class="ph-fill ph-chat-circle-dots text-accent-700 dark:text-accent-400 text-lg"></i>
           </span>
           <span>Trò chuyện cùng Trợ lý Tempo</span>
@@ -29,11 +29,66 @@
         {% endif %}
       </div>
       <p class="text-xs md:text-sm text-zinc-500 dark:text-zinc-400">
-        Hỏi đáp &amp; giao việc ngay bằng tiếng Việt — đính kèm hoặc đọc tài liệu Word/Excel/PDF/Ảnh trên máy tính, lập bảng Excel, đặt lịch nhắc nhở, xem thời tiết và điểm tin.
+        Hỏi đáp &amp; giao việc ngay bằng tiếng Việt — đính kèm tệp hoặc đọc tài liệu Word/Excel/PDF/Ảnh trên máy tính, lập bảng biểu, đặt lịch nhắc nhở, xem thời tiết và điểm tin.
       </p>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- New conversation button (keeps old conversations safe!) -->
+      <button type="button"
+              @click="createNewThread()"
+              :disabled="sending"
+              class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+              title="Mở cuộc trò chuyện mới (các cuộc trò chuyện cũ vẫn được lưu trong Lịch sử)">
+        <i class="ph-bold ph-plus"></i>
+        <span>Hội thoại mới</span>
+      </button>
+
+      <!-- Multi-conversation history dropdown -->
+      <div class="relative" @click.outside="threadsOpen = false">
+        <button type="button"
+                @click="toggleThreadsMenu()"
+                class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+                title="Chuyển đổi giữa các cuộc trò chuyện gần đây">
+          <i class="ph ph-chats-circle text-accent-600"></i>
+          <span>Lịch sử</span>
+          <span class="px-1.5 py-0.2 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10.5px] font-mono text-zinc-500"
+                x-text="threads.length"></span>
+          <i class="ph ph-caret-down text-[11px] text-zinc-400"></i>
+        </button>
+
+        <div x-show="threadsOpen" x-cloak x-transition
+             style="display:none"
+             class="absolute right-0 mt-1.5 w-72 sm:w-80 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl z-40 overflow-hidden">
+          <div class="px-3.5 py-2.5 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs">
+            <span class="font-semibold text-zinc-800 dark:text-zinc-200">Các cuộc trò chuyện gần đây</span>
+            <button type="button" @click="createNewThread()" class="text-accent-700 dark:text-accent-400 font-semibold hover:underline">+ Tạo mới</button>
+          </div>
+          <div class="max-h-64 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/80">
+            <template x-for="t in threads" :key="t.id">
+              <div class="flex items-center gap-2 px-3 py-2.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800/60 transition-colors"
+                   :class="t.id === activeThreadId ? 'bg-accent-50/60 dark:bg-accent-500/10' : ''">
+                <button type="button" @click="selectThread(t.id)" class="flex-1 min-w-0 text-left">
+                  <div class="font-medium truncate"
+                       :class="t.id === activeThreadId ? 'text-accent-800 dark:text-accent-300 font-semibold' : 'text-zinc-800 dark:text-zinc-200'"
+                       x-text="t.title || 'Cuộc trò chuyện mới'"></div>
+                  <div class="text-[11px] text-zinc-400 mt-0.5 flex items-center gap-2">
+                    <span x-text="(t.message_count || 0) + ' tin nhắn'"></span>
+                    <span x-show="t.updated_local" x-text="'· ' + t.updated_local"></span>
+                  </div>
+                </button>
+                <button type="button"
+                        @click.stop="deleteThread(t.id)"
+                        class="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 shrink-0"
+                        title="Xoá cuộc trò chuyện này">
+                  <i class="ph ph-trash"></i>
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
       <button type="button"
               @click="openMemoryModal()"
               class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
@@ -42,14 +97,16 @@
         <span>Trí nhớ cá nhân</span>
         <span x-show="memoryText.trim().length > 0" x-cloak class="w-1.5 h-1.5 rounded-full bg-accent-500"></span>
       </button>
+
       <button type="button"
               x-show="messages.length > 0"
               x-cloak
               @click="clearHistory()"
               :disabled="sending"
-              class="press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 disabled:opacity-50 transition-colors">
-        <i class="ph ph-trash"></i>
-        <span>Làm mới hội thoại</span>
+              class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 hover:text-rose-600 hover:border-rose-300 disabled:opacity-50 transition-colors"
+              title="Xoá tin nhắn trong cuộc trò chuyện hiện tại">
+        <i class="ph ph-broom"></i>
+        <span class="hidden sm:inline">Xoá đoạn này</span>
       </button>
     </div>
   </div>
@@ -70,33 +127,46 @@
     </div>
   {% endif %}
 
-  <!-- Conversation viewport -->
+  <!-- Conversation viewport (compact height when empty so Composer stays above the fold on 1280x712 laptops!) -->
   <div id="chat-viewport"
-       class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 min-h-[420px] max-h-[62vh] overflow-y-auto p-4 md:p-6 space-y-4">
+       :class="messages.length === 0 ? 'min-h-[250px] max-h-[50vh]' : 'min-h-[360px] max-h-[60vh]'"
+       class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 overflow-y-auto p-4 md:p-5 space-y-4">
 
-    <!-- Empty state with friendly everyday starter cards -->
+    <!-- Empty state with compact editable starter cards -->
     <template x-if="messages.length === 0">
-      <div class="py-6 space-y-5">
-        <div class="text-center space-y-1.5 max-w-md mx-auto">
-          <div class="inline-flex w-12 h-12 rounded-2xl bg-accent-50 dark:bg-accent-500/15 items-center justify-center mb-1">
-            <i class="ph-fill ph-sparkle text-accent-700 dark:text-accent-400 text-2xl"></i>
+      <div class="py-2 space-y-3.5">
+        <div class="text-center space-y-1 max-w-lg mx-auto">
+          <div class="inline-flex w-10 h-10 rounded-2xl bg-accent-50 dark:bg-accent-500/15 items-center justify-center">
+            <i class="ph-fill ph-sparkle text-accent-700 dark:text-accent-400 text-xl"></i>
           </div>
           <h2 class="font-semibold text-base text-zinc-900 dark:text-zinc-100">Xin chào! Hôm nay tôi có thể giúp gì cho bạn?</h2>
-          <p class="text-xs text-zinc-500">Không cần biết câu lệnh hay kỹ thuật — bấm chọn gợi ý bên dưới, kéo-thả tài liệu vào ô chat, hoặc nhắn tự nhiên như nói chuyện hằng ngày.</p>
+          <p class="text-xs text-zinc-500">Bấm vào thẻ gợi ý để điền sẵn vào ô nhập (bạn có thể gõ thêm tên tệp/chi tiết trước khi gửi), hoặc kéo-thả tài liệu xuống bên dưới.</p>
         </div>
 
-        <div class="grid gap-2.5 sm:grid-cols-2">
+        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <template x-for="(item, idx) in starters" :key="idx">
-            <button type="button"
-                    @click="useStarter(item.prompt)"
-                    :disabled="sending"
-                    class="text-left rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 hover:border-accent-500 dark:hover:border-accent-500 p-3.5 transition-colors group">
-              <div class="flex items-center gap-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 group-hover:text-accent-700 dark:group-hover:text-accent-400">
-                <i class="ph text-base text-accent-600 dark:text-accent-400" :class="item.icon"></i>
-                <span x-text="item.title"></span>
+            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 hover:border-accent-500 dark:hover:border-accent-500 p-2.5 transition-colors flex flex-col justify-between gap-2 group">
+              <button type="button"
+                      @click="useStarter(item.prompt, false)"
+                      :disabled="sending"
+                      class="text-left flex-1">
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200 group-hover:text-accent-700 dark:group-hover:text-accent-400">
+                  <i class="ph text-sm text-accent-600 dark:text-accent-400 shrink-0" :class="item.icon"></i>
+                  <span class="truncate" x-text="item.title"></span>
+                </div>
+                <p class="text-[11.5px] text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2 leading-snug" x-text="item.prompt"></p>
+              </button>
+              <div class="flex items-center justify-between pt-1 border-t border-zinc-200/60 dark:border-zinc-800/80 text-[11px]">
+                <button type="button" @click="useStarter(item.prompt, false)" :disabled="sending"
+                        class="text-zinc-500 hover:text-accent-700 dark:hover:text-accent-400 inline-flex items-center gap-1">
+                  <i class="ph ph-pencil-simple"></i> <span>Điền &amp; sửa</span>
+                </button>
+                <button type="button" @click="useStarter(item.prompt, true)" :disabled="sending"
+                        class="text-accent-700 dark:text-accent-400 font-semibold hover:underline inline-flex items-center gap-0.5">
+                  <span>Gửi ngay</span> <i class="ph-bold ph-arrow-right text-[10px]"></i>
+                </button>
               </div>
-              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2" x-text="item.prompt"></p>
-            </button>
+            </div>
           </template>
         </div>
       </div>
@@ -242,10 +312,21 @@
               <span x-show="m.created_local" x-text="m.created_local"></span>
               <button type="button"
                       x-show="m.content"
-                      @click="copyReply(m.content)"
-                      class="hover:text-zinc-700 dark:hover:text-zinc-200 inline-flex items-center gap-1 transition-colors">
-                <i class="ph ph-copy"></i>
-                <span>Sao chép</span>
+                      @click="copyReply(m.content, m.uid || m.id || idx)"
+                      :class="copiedKey === (m.uid || m.id || idx)
+                        ? 'text-accent-700 dark:text-accent-400 font-semibold'
+                        : 'hover:text-zinc-700 dark:hover:text-zinc-200'"
+                      class="inline-flex items-center gap-1 transition-colors">
+                <i class="ph" :class="copiedKey === (m.uid || m.id || idx) ? 'ph-fill ph-check-circle' : 'ph-copy'"></i>
+                <span x-text="copiedKey === (m.uid || m.id || idx) ? 'Đã sao chép ✓' : 'Sao chép'"></span>
+              </button>
+              <button type="button"
+                      x-show="idx === lastAssistantIndex() && !sending"
+                      @click="regenerateReply()"
+                      class="hover:text-accent-700 dark:hover:text-accent-400 inline-flex items-center gap-1 transition-colors"
+                      title="Nhờ AI tạo lại câu trả lời khác cho câu hỏi vừa rồi">
+                <i class="ph ph-arrows-clockwise"></i>
+                <span>Thử lại</span>
               </button>
             </div>
           </div>
@@ -386,29 +467,49 @@
 </div>
 
 <script id="initial-chat-data" type="application/json">{{ initial_messages | tojson }}</script>
+<script id="initial-threads-data" type="application/json">{{ (threads or []) | tojson }}</script>
+<script id="initial-active-thread" type="application/json">{{ (active_thread_id or 1) | tojson }}</script>
+<script id="initial-timezone-data" type="application/json">{{ (app_timezone or 'Asia/Ho_Chi_Minh') | tojson }}</script>
 <script id="initial-memory-data" type="application/json">{{ (assistant_memory or '') | tojson }}</script>
 <script>
   window.assistantChat = function () {
     let initial = [];
+    let initialThreads = [];
+    let initialThreadId = 1;
+    let initialTz = 'Asia/Ho_Chi_Minh';
     let initialMem = '';
     try {
       const el = document.getElementById('initial-chat-data');
       initial = el ? JSON.parse(el.textContent || '[]') : [];
-    } catch (e) {
-      initial = [];
-    }
+    } catch (e) { initial = []; }
+    try {
+      const tel = document.getElementById('initial-threads-data');
+      initialThreads = tel ? JSON.parse(tel.textContent || '[]') : [];
+    } catch (e) { initialThreads = []; }
+    try {
+      const ael = document.getElementById('initial-active-thread');
+      initialThreadId = ael ? (Number(JSON.parse(ael.textContent || '1')) || 1) : 1;
+    } catch (e) { initialThreadId = 1; }
+    try {
+      const tzel = document.getElementById('initial-timezone-data');
+      initialTz = tzel ? (JSON.parse(tzel.textContent || '"Asia/Ho_Chi_Minh"') || 'Asia/Ho_Chi_Minh') : 'Asia/Ho_Chi_Minh';
+    } catch (e) { initialTz = 'Asia/Ho_Chi_Minh'; }
     try {
       const mel = document.getElementById('initial-memory-data');
       initialMem = mel ? JSON.parse(mel.textContent || '""') : '';
-    } catch (e) {
-      initialMem = '';
-    }
+    } catch (e) { initialMem = ''; }
 
     return {
       messages: initial,
+      threads: initialThreads.length > 0 ? initialThreads : [{ id: 1, title: 'Cuộc trò chuyện mới', message_count: initial.length }],
+      activeThreadId: initialThreadId,
+      threadsOpen: false,
+      appTimezone: initialTz,
+      copiedKey: null,
+      _copyTimer: null,
       draft: '',
       sending: false,
-      requireApproval: false,
+      requireApproval: true,
       draggingFile: false,
       pendingAttachments: [],
       uploadingCount: 0,
@@ -418,35 +519,48 @@
       starters: [
         {
           icon: 'ph-file-text',
-          title: 'Tìm & Tóm tắt tài liệu trên máy tính',
+          title: 'Tìm & Tóm tắt tài liệu',
           prompt: 'Tìm các tệp tài liệu Word, Excel hoặc PDF mới nhất trên máy tính cá nhân của tôi rồi tóm tắt ngắn gọn ý chính.'
         },
         {
           icon: 'ph-microsoft-excel-logo',
-          title: 'Tạo bảng Excel / Văn bản Word giúp tôi',
+          title: 'Tạo bảng Excel / Word',
           prompt: 'Lập giúp tôi một bảng mẫu theo dõi chi tiêu gia đình hằng tháng ra tệp Excel (.xlsx) để tôi tải về dùng ngay.'
         },
         {
           icon: 'ph-clipboard-text',
-          title: 'Dịch / Tóm tắt nội dung vừa Copy',
+          title: 'Dịch / Viết lại từ Clipboard',
           prompt: 'Đọc đoạn văn bản tôi vừa copy trong Clipboard máy tính, tóm tắt ngắn gọn và viết lại thật lịch sự bằng tiếng Việt.'
         },
         {
           icon: 'ph-alarm',
-          title: 'Đặt lịch nhắc nhở & Việc cần làm',
+          title: 'Nhắc nhở & Việc cần làm',
           prompt: 'Sau 30 phút nữa nhắc tôi đứng dậy uống nước, đồng thời thêm việc "Gửi báo cáo tuần" vào danh sách cần làm hôm nay.'
         },
         {
           icon: 'ph-cloud-sun',
-          title: 'Xem thời tiết & Điểm tin sáng nay',
+          title: 'Thời tiết & Điểm tin sáng',
           prompt: 'Xem thời tiết hôm nay ở Hà Nội và tổng hợp 5 tin tức nổi bật nhất trên VnExpress thật ngắn gọn.'
         },
         {
           icon: 'ph-folder-simple-star',
-          title: 'Gợi ý sắp xếp gọn thư mục trên máy',
+          title: 'Sắp xếp gọn thư mục máy',
           prompt: 'Xem danh sách tệp trong thư mục cho phép trên máy tính và đề xuất cách phân nhóm sắp xếp cho gọn gàng.'
         }
       ],
+
+      formatAppTime() {
+        try {
+          return new Intl.DateTimeFormat('vi-VN', {
+            timeZone: this.appTimezone || 'Asia/Ho_Chi_Minh',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+          }).format(new Date());
+        } catch (e) {
+          return new Date().toTimeString().slice(0, 5);
+        }
+      },
 
       initChat() {
         let autoRun = false;
@@ -489,9 +603,102 @@
         }
       },
 
-      useStarter(promptText) {
+      useStarter(promptText, sendNow) {
         this.draft = (promptText || '').trim();
-        this.sendMessage();
+        if (sendNow) {
+          this.sendMessage();
+          return;
+        }
+        this.$nextTick(() => {
+          const box = this.$refs.composer;
+          if (box) {
+            box.focus();
+            const len = box.value.length;
+            if (box.setSelectionRange) box.setSelectionRange(len, len);
+          }
+        });
+        window.dispatchEvent(new CustomEvent('toast', {
+          detail: { message: '✏️ Đã điền câu mẫu — bạn có thể gõ thêm chi tiết hoặc bấm Enter để gửi', kind: 'info' }
+        }));
+      },
+
+      lastAssistantIndex() {
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+          if (this.messages[i] && this.messages[i].role === 'assistant') return i;
+        }
+        return -1;
+      },
+
+      async toggleThreadsMenu() {
+        this.threadsOpen = !this.threadsOpen;
+        if (this.threadsOpen) {
+          await this.refreshThreads();
+        }
+      },
+
+      async refreshThreads() {
+        try {
+          const r = await fetch('/api/assistant/threads');
+          if (r.ok) {
+            const d = await r.json();
+            if (Array.isArray(d.threads)) this.threads = d.threads;
+          }
+        } catch (e) {}
+      },
+
+      async createNewThread() {
+        if (this.sending) return;
+        this.threadsOpen = false;
+        try {
+          const r = await fetch('/api/assistant/threads', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: 'Cuộc trò chuyện mới' })
+          });
+          if (r.ok) {
+            const d = await r.json();
+            if (d.thread) {
+              this.activeThreadId = d.thread.id;
+              this.messages = [];
+              await this.refreshThreads();
+              this.$nextTick(() => { if (this.$refs.composer) this.$refs.composer.focus(); });
+              window.dispatchEvent(new CustomEvent('toast', {
+                detail: { message: '✓ Đã mở cuộc trò chuyện mới (đoạn chat cũ đã lưu trong Lịch sử)', kind: 'success' }
+              }));
+            }
+          }
+        } catch (e) {}
+      },
+
+      async selectThread(tid) {
+        if (this.sending) return;
+        this.threadsOpen = false;
+        this.activeThreadId = tid;
+        try {
+          const r = await fetch('/api/assistant/history?limit=60&thread_id=' + encodeURIComponent(tid));
+          if (r.ok) {
+            const d = await r.json();
+            this.messages = Array.isArray(d.messages) ? d.messages : [];
+            this.$nextTick(() => this.scrollToBottom());
+          }
+        } catch (e) {}
+      },
+
+      async deleteThread(tid) {
+        if (this.sending) return;
+        try {
+          const r = await fetch('/api/assistant/threads/' + encodeURIComponent(tid), { method: 'DELETE' });
+          if (r.ok) {
+            await this.refreshThreads();
+            if (tid === this.activeThreadId) {
+              const nextTid = (this.threads[0] && this.threads[0].id) || 1;
+              await this.selectThread(nextTid);
+            }
+            window.dispatchEvent(new CustomEvent('toast', {
+              detail: { message: '✓ Đã xoá cuộc trò chuyện', kind: 'info' }
+            }));
+          }
+        } catch (e) {}
       },
 
       stopStream() {
@@ -664,26 +871,73 @@
         } catch (e) {}
       },
 
-      async copyReply(text) {
+      async copyReply(text, key) {
+        const val = String(text || '');
+        let ok = false;
         try {
-          await navigator.clipboard.writeText(text || '');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(val);
+            ok = true;
+          }
+        } catch (e) { ok = false; }
+        if (!ok) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = val;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+          } catch (e) { ok = false; }
+        }
+        if (ok) {
+          this.copiedKey = key;
+          if (this._copyTimer) clearTimeout(this._copyTimer);
+          this._copyTimer = setTimeout(() => {
+            if (this.copiedKey === key) this.copiedKey = null;
+          }, 2200);
           window.dispatchEvent(new CustomEvent('toast', {
-            detail: { message: '✓ Đã sao chép câu trả lời!', kind: 'success' }
+            detail: { message: '✓ Đã sao chép câu trả lời vào bộ nhớ tạm!', kind: 'success' }
           }));
-        } catch (e) {}
+        }
       },
 
       async clearHistory() {
         if (this.sending) return;
         try {
-          const r = await fetch('/api/assistant/history', { method: 'DELETE' });
+          const r = await fetch('/api/assistant/history?thread_id=' + encodeURIComponent(this.activeThreadId), { method: 'DELETE' });
           if (r.ok) {
             this.messages = [];
+            await this.refreshThreads();
             window.dispatchEvent(new CustomEvent('toast', {
-              detail: { message: '✓ Đã làm mới cuộc trò chuyện', kind: 'info' }
+              detail: { message: '✓ Đã xoá tin nhắn trong cuộc trò chuyện này', kind: 'info' }
             }));
           }
         } catch (e) {}
+      },
+
+      async regenerateReply() {
+        if (this.sending) return;
+        const lastAIdx = this.lastAssistantIndex();
+        let lastUserText = '';
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+          if (this.messages[i] && this.messages[i].role === 'user') {
+            lastUserText = this.messages[i].content || '';
+            break;
+          }
+        }
+        if (!lastUserText) return;
+        if (lastAIdx >= 0) {
+          this.messages.splice(lastAIdx, 1);
+        }
+        await this._runStreamRequest({
+          text: lastUserText,
+          atts: [],
+          regenerate: true
+        });
       },
 
       async sendMessage() {
@@ -694,7 +948,7 @@
         const attLabel = atts.length > 0 ? ('📎 Đính kèm: ' + atts.map(a => a.filename).join(', ') + (text ? '\n' : '')) : '';
         const visibleUserText = attLabel + text;
 
-        const nowStr = new Date().toTimeString().slice(0, 5);
+        const nowStr = this.formatAppTime();
         this.messages.push({
           uid: 'u-' + Date.now(),
           role: 'user',
@@ -702,6 +956,17 @@
           created_local: nowStr
         });
 
+        this.draft = '';
+        this.pendingAttachments = [];
+        await this._runStreamRequest({
+          text: text,
+          atts: atts,
+          regenerate: false
+        });
+      },
+
+      async _runStreamRequest({ text, atts, regenerate }) {
+        const nowStr = this.formatAppTime();
         const botMsg = {
           uid: 'a-' + Date.now(),
           role: 'assistant',
@@ -712,14 +977,12 @@
           downloads: [],
           streaming: true,
           isError: false,
-          statusText: 'Đang suy nghĩ...',
+          statusText: regenerate ? 'Đang tạo lại câu trả lời...' : 'Đang suy nghĩ...',
           created_local: nowStr
         };
         this.messages.push(botMsg);
         const botIdx = this.messages.length - 1;
 
-        this.draft = '';
-        this.pendingAttachments = [];
         this.sending = true;
         this.$nextTick(() => this.scrollToBottom());
 
@@ -733,7 +996,9 @@
             body: JSON.stringify({
               message: text,
               require_approval: this.requireApproval,
-              attachments: atts.length > 0 ? atts : null
+              attachments: atts && atts.length > 0 ? atts : null,
+              thread_id: this.activeThreadId,
+              regenerate: Boolean(regenerate)
             }),
             signal: aborter.signal
           });
@@ -791,6 +1056,7 @@
           this.messages[botIdx].streaming = false;
           this.sending = false;
           this._aborter = null;
+          this.refreshThreads();
           this.$nextTick(() => this.scrollToBottom());
         }
       },
@@ -801,6 +1067,12 @@
 
         if (ev.type === 'status') {
           msg.statusText = ev.text || 'Đang xử lý...';
+          if (ev.created_local) {
+            msg.created_local = ev.created_local;
+            if (idx > 0 && this.messages[idx - 1] && this.messages[idx - 1].role === 'user') {
+              this.messages[idx - 1].created_local = ev.created_local;
+            }
+          }
         } else if (ev.type === 'delta' && ev.text) {
           msg.content += ev.text;
           this.$nextTick(() => this.scrollToBottom());
@@ -846,6 +1118,9 @@
         } else if (ev.type === 'done') {
           msg.content = ev.output || msg.content;
           msg.content_html = ev.output_html || '';
+          if (ev.created_local) {
+            msg.created_local = ev.created_local;
+          }
           if (Array.isArray(ev.queued_approvals) && ev.queued_approvals.length > 0) {
             msg.queued_approvals = ev.queued_approvals.map(a => ({
               ...a,

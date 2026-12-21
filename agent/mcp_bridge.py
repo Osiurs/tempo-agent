@@ -162,17 +162,80 @@ def list_online_machines() -> list[int]:
     return list(_sessions.keys())
 
 
-def push_desktop_notify(title: str, body: str, timeout: float = 8.0) -> int:
-    """Push a desktop toast to all online paired local machines.
+def enqueue_for_offline_machines(tool_name: str, arguments: dict) -> list[int]:
+    """Queue a lightweight task (`desktop_notify` or `write_file`) for enabled paired
+    machines that are currently offline, so it runs automatically on next reconnect."""
+    try:
+        from core import db as _db
+        machines = _db.list_machines()
+    except Exception:
+        return []
 
-    Safe to call from synchronous worker threads (`asyncio.to_thread`) as well
-    as from an active event loop. Returns the number of machines notified.
-    """
-    sessions = list(_sessions.values())
-    if not sessions:
+    queued_for: list[int] = []
+    for m in machines:
+        mid = int(m["id"])
+        # Only queue for enabled, already-paired machines (pair_code consumed) that are currently offline
+        if not m.get("enabled") or m.get("pair_code") is not None or mid in _sessions:
+            continue
+        cached_tools = m.get("tools") or []
+        if cached_tools and not any(t.get("name") == tool_name for t in cached_tools):
+            continue
+        try:
+            _db.enqueue_machine_task(mid, tool_name, arguments)
+            queued_for.append(mid)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("enqueue_for_offline_machines failed for machine %s: %s", mid, exc)
+    return queued_for
+
+
+async def flush_offline_queue(session: MCPSession) -> int:
+    """Deliver all queued tasks (notifications, generated Office files) to a machine
+    immediately after it reconnects and discovers its tools."""
+    from core import db as _db
+    try:
+        pending = _db.list_queued_machine_tasks(session.machine_id, limit=50)
+    except Exception:
+        return 0
+    if not pending:
         return 0
 
+    supported = {t.get("name") for t in (session.tools or []) if isinstance(t, dict)}
+    delivered = 0
+    for item in pending:
+        qid = int(item["id"])
+        tname = str(item.get("tool_name") or "")
+        targs = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+        if supported and tname not in supported:
+            _db.resolve_queued_machine_task(qid, status="failed")
+            continue
+        try:
+            res = await session.call_tool(tname, targs, timeout=20.0)
+            ok = not (isinstance(res, dict) and res.get("ok") is False)
+            _db.resolve_queued_machine_task(qid, status="delivered" if ok else "failed")
+            if ok:
+                delivered += 1
+        except Exception as exc:  # noqa: BLE001
+            log.debug("flush_offline_queue item #%s on machine %s deferred: %s", qid, session.machine_id, exc)
+            break
+    if delivered:
+        log.info("machine %s flushed %d queued offline tasks", session.machine_id, delivered)
+    return delivered
+
+
+def push_desktop_notify(title: str, body: str, timeout: float = 8.0, queue_if_offline: bool = True) -> int:
+    """Push a desktop toast to all online paired local machines (and optionally queue
+    for enabled paired offline machines so reminders arrive when the PC turns back on).
+
+    Safe to call from synchronous worker threads (`asyncio.to_thread`) as well
+    as from an active event loop. Returns the number of online machines notified.
+    """
     payload = {"title": str(title or "")[:200], "body": str(body or "")[:500]}
+    sessions = list(_sessions.values())
+    if not sessions:
+        if queue_if_offline:
+            enqueue_for_offline_machines("desktop_notify", payload)
+        return 0
+
     try:
         running_loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -206,6 +269,8 @@ def push_desktop_notify(title: str, body: str, timeout: float = 8.0) -> int:
                     delivered += 1
         except Exception as exc:  # noqa: BLE001
             log.debug("push_desktop_notify to machine %s skipped: %s", s.machine_id, exc)
+    if queue_if_offline:
+        enqueue_for_offline_machines("desktop_notify", payload)
     return delivered
 
 

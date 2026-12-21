@@ -39,21 +39,17 @@
       x-init="initShell()"
       @toast.window="showToast($event.detail)">
 
+  {% set cur_path = request.url.path %}
+  {% set in_automation = (cur_path == '/activities' or cur_path.startswith('/activities/') or cur_path in ('/templates', '/profiles', '/executions')) %}
+  {% set in_connections = cur_path in ('/machines', '/connectors') %}
   {% set primary_nav = [
-      ('/',            'Nhịp hôm nay',       'ph-waveform',         none, false),
-      ('/chat',        'Trò chuyện Trợ lý',  'ph-chat-circle-dots', none, false),
-      ('/inbox',       'Hộp thư & Tệp',      'ph-tray',             (nav_counts.inbox_badge if nav_counts else none), true),
-      ('/activities',  'Công việc tự động',  'ph-lightning',        (nav_counts.activities if nav_counts else none), false),
-      ('/machines',    'Máy tính cá nhân',   'ph-desktop',          (nav_counts.machines if nav_counts else none), false),
-      ('/templates',   'Thư viện mẫu',       'ph-books',            none, false),
-      ('/connectors',  'Kết nối ứng dụng',   'ph-plugs',            (nav_counts.connectors if nav_counts else none), false),
-      ('/setup',       'Cài đặt',            'ph-gear',             none, false),
+      ('/',            'Nhịp hôm nay',       'ph-waveform',         none, false, cur_path == '/'),
+      ('/chat',        'Trợ lý AI',          'ph-chat-circle-dots', none, false, cur_path == '/chat'),
+      ('/activities',  'Lịch hẹn & Mẫu',     'ph-lightning',        (nav_counts.activities if nav_counts else none), false, in_automation),
+      ('/machines',    'Máy tính & Ứng dụng','ph-desktop',          ((nav_counts.machines + nav_counts.connectors) if (nav_counts and nav_counts.machines is not none and nav_counts.connectors is not none) else none), false, in_connections),
+      ('/inbox',       'Hộp thư & Tệp',      'ph-tray',             (nav_counts.inbox_badge if nav_counts else none), true, cur_path == '/inbox'),
+      ('/setup',       'Cài đặt',            'ph-gear',             none, false, cur_path == '/setup'),
   ] %}
-  {% set advanced_nav = [
-      ('/profiles',    'Khung giờ & Nhóm',   'ph-stack',                 (nav_counts.profiles if nav_counts else none)),
-      ('/executions',  'Nhật ký hoạt động',  'ph-list-magnifying-glass', none),
-  ] %}
-  {% set in_advanced = request.url.path in ('/profiles', '/executions') %}
 
   <div class="md:flex md:min-h-screen">
 
@@ -81,58 +77,49 @@
         </button>
       </div>
 
-      <!-- Primary Nav -->
-      <nav class="flex flex-col gap-0.5 text-sm">
-        {% for url, label, icon, counter, is_alert_badge in primary_nav %}
-          <a href="{{ url }}"
-             class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors
-                    {% if request.url.path == url or (url == '/activities' and request.url.path.startswith('/activities/')) %}
-                      bg-zinc-800 text-white
-                    {% else %}
-                      text-zinc-400 hover:text-white hover:bg-zinc-800/60
-                    {% endif %}">
-            <i class="ph {{ icon }} text-[18px]"></i>
-            <span class="truncate">{{ label }}</span>
-            {% if url == '/setup' and status and not status.llm_configured %}
-              <span title="Chưa nhập API Key AI" class="ml-auto inline-flex w-2 h-2 rounded-full bg-amber-400"></span>
-            {% elif url == '/machines' and nav_counts and nav_counts.online_machines and nav_counts.online_machines > 0 %}
-              <span title="Máy cá nhân đang trực tuyến" class="ml-auto inline-flex items-center gap-1 font-mono text-[11px] text-accent-400">
-                <span class="w-2 h-2 rounded-full bg-accent-500 animate-pulse"></span>
-                <span>{{ nav_counts.online_machines }}</span>
-              </span>
-            {% elif counter is not none %}
-              <span class="ml-auto font-mono text-[11px] {% if is_alert_badge %}px-1.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 font-bold{% else %}text-zinc-500{% endif %}">{{ counter }}</span>
-            {% endif %}
-          </a>
-        {% endfor %}
+      <!-- Streamlined 6-Space Primary Nav -->
+      <nav class="flex flex-col gap-1 text-sm">
+        {% for url, label, icon, counter, is_alert_badge, is_active in primary_nav %}
+          <div>
+            <a href="{{ url }}"
+               class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors
+                      {% if is_active %}
+                        bg-zinc-800 text-white font-medium
+                      {% else %}
+                        text-zinc-400 hover:text-white hover:bg-zinc-800/60
+                      {% endif %}">
+              <i class="ph {{ icon }} text-[18px] shrink-0"></i>
+              <span class="truncate">{{ label }}</span>
+              {% if url == '/setup' and status and not status.llm_configured %}
+                <span title="Chưa nhập API Key AI" class="ml-auto inline-flex w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+              {% elif url == '/machines' and nav_counts and nav_counts.online_machines and nav_counts.online_machines > 0 %}
+                <span title="Máy cá nhân đang trực tuyến" class="ml-auto inline-flex items-center gap-1 font-mono text-[11px] text-accent-400 shrink-0">
+                  <span class="w-2 h-2 rounded-full bg-accent-500 animate-pulse"></span>
+                  <span>{{ nav_counts.online_machines }}</span>
+                </span>
+              {% elif counter is not none and counter != 0 %}
+                <span class="ml-auto font-mono text-[11px] shrink-0 {% if is_alert_badge %}px-1.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 font-bold{% else %}text-zinc-500{% endif %}">{{ counter }}</span>
+              {% endif %}
+            </a>
 
-        <!-- Collapsible Advanced Section (keeps interface simple for beginners) -->
-        <details class="mt-3 group" {% if in_advanced %}open{% endif %}>
-          <summary class="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider text-zinc-500 hover:text-zinc-300 cursor-pointer select-none flex items-center justify-between">
-            <span>Mở rộng & Nhật ký</span>
-            <i class="ph ph-caret-down group-open:rotate-180 transition-transform"></i>
-          </summary>
-          <div class="mt-1 flex flex-col gap-0.5">
-            {% for url, label, icon, counter in advanced_nav %}
-              <a href="{{ url }}"
-                 class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-[13px]
-                        {% if request.url.path == url %}
-                          bg-zinc-800 text-white
-                        {% else %}
-                          text-zinc-400 hover:text-white hover:bg-zinc-800/60
-                        {% endif %}">
-                <i class="ph {{ icon }} text-[17px]"></i>
-                <span class="truncate">{{ label }}</span>
-                {% if counter is not none %}
-                  <span class="ml-auto font-mono text-[11px] text-zinc-500">{{ counter }}</span>
-                {% endif %}
-              </a>
-            {% endfor %}
+            {% if url == '/activities' and in_automation %}
+              <div class="mt-1 ml-6 pl-2.5 border-l border-zinc-800 flex flex-col gap-0.5 text-xs">
+                <a href="/activities" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/activities' or cur_path.startswith('/activities/') %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Công việc tự động</a>
+                <a href="/templates" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/templates' %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Thư viện mẫu</a>
+                <a href="/profiles" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/profiles' %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Nhóm &amp; Khung giờ</a>
+                <a href="/executions" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/executions' %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Nhật ký chạy</a>
+              </div>
+            {% elif url == '/machines' and in_connections %}
+              <div class="mt-1 ml-6 pl-2.5 border-l border-zinc-800 flex flex-col gap-0.5 text-xs">
+                <a href="/machines" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/machines' %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Máy tính cá nhân</a>
+                <a href="/connectors" class="px-2.5 py-1.5 rounded-lg transition-colors {% if cur_path == '/connectors' %}text-accent-400 font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">Kết nối ứng dụng</a>
+              </div>
+            {% endif %}
           </div>
-        </details>
+        {% endfor %}
       </nav>
 
-      <!-- System status card (bottom) -->
+      <!-- System status card (bottom, non-tech Vietnamese labels!) -->
       <div class="mt-auto border border-zinc-800 rounded-xl p-3.5 flex flex-col gap-2.5 text-xs">
         <div class="flex items-center gap-2">
           {% if status and status.vacation and status.vacation.paused %}
@@ -146,18 +133,18 @@
             <span class="text-zinc-400">Chế độ chạy khi bấm nút</span>
           {% endif %}
         </div>
-        <div class="font-mono text-[11px] text-zinc-500 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          <span>AI</span><span class="text-right text-zinc-300 truncate">{{ (status.model if status else none) or '—' }}</span>
-          <span>Giờ</span><span class="text-right text-zinc-300 truncate">{{ (status.timezone if status else none) or '—' }}</span>
-          <span>Chạy</span><span class="text-right text-zinc-300">{{ (status.uptime if status else none) or '—' }}</span>
-          <span>Hạn mức</span>
+        <div class="text-[11px] text-zinc-500 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <span>Mô hình</span><span class="text-right text-zinc-300 font-mono truncate">{{ (status.model if status else none) or '—' }}</span>
+          <span>Múi giờ</span><span class="text-right text-zinc-300 truncate">{{ (status.timezone_vi if status and status.timezone_vi is defined else (status.timezone if status else none)) or 'Việt Nam (GMT+7)' }}</span>
+          <span>Hoạt động</span><span class="text-right text-zinc-300">{{ (status.uptime if status else none) or '—' }}</span>
+          <span>Chi phí AI</span>
           <a href="/setup#budget"
-             title="Mở cài đặt Hạn mức token chống tốn phí"
+             title="Mở cài đặt Giới hạn mức dùng AI"
              class="text-right truncate hover:underline {% if status and status.budget and status.budget.exceeded %}text-rose-400 font-semibold{% elif status and status.budget and status.budget.enabled and status.budget.pct >= 80 %}text-amber-300 font-semibold{% elif status and status.budget and status.budget.enabled %}text-accent-400{% else %}text-zinc-400 hover:text-zinc-200{% endif %}">
             {% if status and status.budget and status.budget.enabled %}
               {{ status.budget.short_label }}
             {% else %}
-              Chưa đặt · Bật
+              Không giới hạn · Đặt mức
             {% endif %}
           </a>
         </div>
@@ -181,7 +168,7 @@
     </aside>
 
     <!-- Mobile topbar -->
-    <header class="md:hidden sticky top-0 z-30 bg-zinc-50/90 dark:bg-zinc-950/90 backdrop-blur-md border-b border-zinc-200/70 dark:border-zinc-800/70">
+    <header class="md:hidden sticky top-0 z-30 bg-zinc-50/95 dark:bg-zinc-950/95 backdrop-blur-md border-b border-zinc-200/70 dark:border-zinc-800/70">
       <div class="px-4 h-14 flex items-center justify-between">
         <a href="/" class="flex items-center gap-2.5">
           <span class="inline-flex w-7 h-7 rounded-lg bg-accent-700 items-center justify-center">
@@ -212,11 +199,11 @@
       <!-- Full mobile navigation drawer -->
       <div x-show="mobileMenu" x-transition style="display:none"
            @click.outside="mobileMenu = false"
-           class="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 space-y-1 shadow-lg">
-        {% for url, label, icon, counter, is_alert_badge in primary_nav %}
+           class="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 space-y-1 shadow-lg max-h-[80vh] overflow-y-auto">
+        {% for url, label, icon, counter, is_alert_badge, is_active in primary_nav %}
           <a href="{{ url }}"
              class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
-                    {% if request.url.path == url %}
+                    {% if is_active %}
                       bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900
                     {% else %}
                       text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800
@@ -225,24 +212,16 @@
             <span>{{ label }}</span>
             {% if url == '/setup' and status and not status.llm_configured %}
               <span class="ml-auto text-xs text-amber-600 dark:text-amber-400 font-medium">Cần cài đặt</span>
-            {% elif counter is not none %}
+            {% elif counter is not none and counter != 0 %}
               <span class="ml-auto font-mono text-xs text-zinc-500">{{ counter }}</span>
             {% endif %}
           </a>
         {% endfor %}
-        <div class="pt-1 border-t border-zinc-100 dark:border-zinc-800">
-          {% for url, label, icon, counter in advanced_nav %}
-            <a href="{{ url }}"
-               class="flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium
-                      {% if request.url.path == url %}
-                        bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900
-                      {% else %}
-                        text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800
-                      {% endif %}">
-              <i class="ph {{ icon }} text-base"></i>
-              <span>{{ label }}</span>
-            </a>
-          {% endfor %}
+        <div class="pt-2 mt-1 border-t border-zinc-100 dark:border-zinc-800 grid grid-cols-2 gap-1.5 text-xs">
+          <a href="/templates" class="px-3 py-2 rounded-lg text-zinc-600 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/60">📚 Thư viện mẫu</a>
+          <a href="/connectors" class="px-3 py-2 rounded-lg text-zinc-600 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/60">🔌 Kết nối ứng dụng</a>
+          <a href="/profiles" class="px-3 py-2 rounded-lg text-zinc-600 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/60">🗂 Nhóm &amp; Khung giờ</a>
+          <a href="/executions" class="px-3 py-2 rounded-lg text-zinc-600 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-800/60">📋 Nhật ký chạy</a>
         </div>
         {% if status and status.password_enabled %}
           <a href="/logout" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400">
@@ -255,23 +234,24 @@
 
     <!-- Main content area -->
     <main class="flex-1 md:ml-[252px] pb-24 md:pb-10 min-w-0">
-      <div class="max-w-[1240px] mx-auto px-5 md:px-10 py-6 md:py-8">
+      <div class="max-w-[1240px] mx-auto px-4 sm:px-6 md:px-10 pt-5 pb-6 md:py-8">
         {% if status and status.public_unprotected and request.url.path != '/setup' %}
-          <div class="mb-5 rounded-2xl border border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="mb-5 rounded-2xl border border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 p-3.5 sm:px-4 sm:py-3 flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3">
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
               <i class="ph-fill ph-shield-warning text-rose-600 dark:text-rose-400 text-xl mt-0.5 shrink-0"></i>
-              <div class="text-xs">
+              <div class="text-xs leading-relaxed">
                 <div class="font-semibold text-sm text-rose-900 dark:text-rose-200">
                   Cảnh báo bảo mật: Tempo đang mở qua tên miền công khai nhưng chưa đặt mật khẩu!
                 </div>
                 <div class="text-rose-700 dark:text-rose-300 mt-0.5">
-                  Bất kỳ ai biết đường dẫn này (ngrok / Cloudflare / VPS) đều có thể xem và tạo tác vụ. Hãy đặt mật khẩu quản trị ngay.
+                  Bất kỳ ai biết đường dẫn này đều có thể xem và giao việc cho Trợ lý. Hãy đặt mật khẩu bảo vệ ngay.
                 </div>
               </div>
             </div>
             <a href="/setup#security"
-               class="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
-              <i class="ph ph-lock-key"></i> Đặt mật khẩu ngay →
+               class="press w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
+              <i class="ph ph-lock-key"></i>
+              <span>Đặt mật khẩu ngay →</span>
             </a>
           </div>
         {% endif %}

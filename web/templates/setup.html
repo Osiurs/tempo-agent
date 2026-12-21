@@ -7,41 +7,57 @@
 <script>
   window.setupPage = function () {
     const cfg = JSON.parse(document.getElementById('setup-init-cfg').textContent || '{}');
+    const initialForm = {
+      LLM_PROVIDER: cfg.LLM_PROVIDER || 'openai',
+      LLM_API_BASE: cfg.LLM_API_BASE || 'https://api.openai.com/v1',
+      LLM_API_KEY: '',
+      LLM_MODEL: cfg.LLM_MODEL || 'gpt-4o-mini',
+      LLM_MAX_TOKENS: cfg.LLM_MAX_TOKENS || '2048',
+      LLM_TEMPERATURE: cfg.LLM_TEMPERATURE || '0.7',
+      TIMEZONE: cfg.TIMEZONE || 'Asia/Ho_Chi_Minh',
+      APP_PASSWORD: '',
+      FAILURE_ALERT_CHANNEL: cfg.FAILURE_ALERT_CHANNEL || 'off',
+      FAILURE_ALERT_TO: cfg.FAILURE_ALERT_TO || '',
+      TOKEN_BUDGET_LIMIT: cfg.TOKEN_BUDGET_LIMIT || '0',
+      TOKEN_BUDGET_PERIOD: cfg.TOKEN_BUDGET_PERIOD || 'day',
+      TOKEN_BUDGET_ACTION: cfg.TOKEN_BUDGET_ACTION || 'off'
+    };
     return {
       saving: false, testing: false, testingAlert: false,
       loadingModels: false, fetchedModels: [],
+      modelDropdownOpen: false, modelFilter: '',
+      showApiKey: false, showAppPassword: false,
       importingBackup: false,
       testResult: null, alertTestResult: null,
       hasPassword: Boolean(cfg.HAS_APP_PASSWORD),
       clearPassword: false,
       maskedKey: cfg.LLM_API_KEY_MASKED || '',
-      form: {
-        LLM_PROVIDER: cfg.LLM_PROVIDER || 'openai',
-        LLM_API_BASE: cfg.LLM_API_BASE || 'https://api.openai.com/v1',
-        LLM_API_KEY: '',
-        LLM_MODEL: cfg.LLM_MODEL || 'gpt-4o-mini',
-        LLM_MAX_TOKENS: cfg.LLM_MAX_TOKENS || '2048',
-        LLM_TEMPERATURE: cfg.LLM_TEMPERATURE || '0.7',
-        TIMEZONE: cfg.TIMEZONE || 'Asia/Ho_Chi_Minh',
-        APP_PASSWORD: '',
-        FAILURE_ALERT_CHANNEL: cfg.FAILURE_ALERT_CHANNEL || 'off',
-        FAILURE_ALERT_TO: cfg.FAILURE_ALERT_TO || '',
-        TOKEN_BUDGET_LIMIT: cfg.TOKEN_BUDGET_LIMIT || '0',
-        TOKEN_BUDGET_PERIOD: cfg.TOKEN_BUDGET_PERIOD || 'day',
-        TOKEN_BUDGET_ACTION: cfg.TOKEN_BUDGET_ACTION || 'off'
-      },
+      savedSnapshot: JSON.stringify(initialForm),
+      form: { ...initialForm },
       presets: [
         { id: 'gemini',     label: 'Google Gemini (Có gói miễn phí)', base: 'https://generativelanguage.googleapis.com/v1beta/openai', provider: 'openai', model: 'gemini-2.5-flash', hint: 'Đăng nhập bằng tài khoản Google tại aistudio.google.com/apikey để lấy khoá miễn phí chỉ trong 15 giây!' },
-        { id: 'groq',       label: 'Groq (Nhanh / Có gói free)',      base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile', hint: 'Phản hồi siêu nhanh, đăng ký miễn phí tại console.groq.com.' },
+        { id: 'groq',       label: 'Groq (Siêu nhanh / Miễn phí)',    base: 'https://api.groq.com/openai/v1', provider: 'openai', model: 'llama-3.3-70b-versatile', hint: 'Phản hồi siêu nhanh, đăng ký miễn phí tại console.groq.com.' },
         { id: 'openai',     label: 'OpenAI (ChatGPT)',                base: 'https://api.openai.com/v1',      provider: 'openai', model: 'gpt-4o-mini', hint: 'Phổ biến, ổn định, chi phí rất thấp với gpt-4o-mini.' },
         { id: 'deepseek',   label: 'DeepSeek',                        base: 'https://api.deepseek.com/v1',    provider: 'openai', model: 'deepseek-chat', hint: 'Chi phí cực rẻ, viết tiếng Việt tự nhiên.' },
-        { id: 'openrouter', label: 'OpenRouter',                      base: 'https://openrouter.ai/api/v1',   provider: 'openai', model: 'openai/gpt-4o-mini', hint: 'Dùng chung 1 tài khoản cho hàng trăm model AI khác nhau.' },
+        { id: 'openrouter', label: 'OpenRouter',                      base: 'https://openrouter.ai/api/v1',   provider: 'openai', model: 'openai/gpt-4o-mini', hint: 'Dùng chung 1 tài khoản cho hàng trăm mô hình AI khác nhau.' },
         { id: 'anthropic',  label: 'Anthropic (Claude)',              base: 'https://api.anthropic.com',      provider: 'anthropic', model: 'claude-sonnet-4-5', hint: 'Phù hợp cho tác vụ viết lách và phân tích sâu.' },
         { id: 'ollama',     label: 'Ollama (Chạy trên máy)',          base: 'http://localhost:11434/v1',      provider: 'openai', model: 'llama3.2', hint: 'Chạy AI ngoại tuyến ngay trên máy tính, không cần API Key.' },
-        { id: 'custom',     label: 'Custom endpoint (OpenAI-compatible)', base: '__custom__', provider: 'openai', model: '', hint: 'Dùng cho máy chủ AI bạn tự dựng (vLLM, LM Studio, LiteLLM, Text Generation WebUI, Mistral, Together, Fireworks...) hoặc dịch vụ không có sẵn trong danh sách — chỉ cần endpoint tuân theo chuẩn OpenAI Chat Completions.' }
+        { id: 'custom',     label: 'Máy chủ khác · Custom endpoint (OpenAI-compatible)', base: '__custom__', provider: 'openai', model: '', hint: 'Dùng cho dịch vụ AI bên thứ 3 khác hoặc máy chủ tự dựng tuân theo chuẩn OpenAI Chat Completions.' }
       ],
       selectedHint: '',
       customActive: false,
+      hasUnsavedChanges() {
+        return this.clearPassword || JSON.stringify(this.form) !== this.savedSnapshot;
+      },
+      filteredModels() {
+        const q = (this.modelFilter || '').trim().toLowerCase();
+        if (!q) return this.fetchedModels;
+        return this.fetchedModels.filter(m => String(m).toLowerCase().includes(q));
+      },
+      selectModel(m) {
+        this.form.LLM_MODEL = m;
+        this.modelDropdownOpen = false;
+      },
       isPresetBase(b) {
         if (!b) return false;
         return this.presets.some(p => p.id !== 'custom' && p.base === b);
@@ -52,6 +68,8 @@
       },
       preset(p) {
         this.fetchedModels = [];
+        this.modelDropdownOpen = false;
+        this.modelFilter = '';
         if (p.id === 'custom') {
           this.customActive = true;
           this.form.LLM_PROVIDER = 'openai';
@@ -103,12 +121,17 @@
           const d = await r.json();
           if (d.ok && d.models && d.models.length) {
             this.fetchedModels = d.models;
-            window.dispatchEvent(new CustomEvent('toast', {detail: `✓ Đã tải ${d.models.length} model từ máy chủ AI`}));
+            this.modelFilter = '';
+            this.modelDropdownOpen = true;
+            this.$nextTick(() => {
+              if (this.$refs.modelFilterInput) this.$refs.modelFilterInput.focus();
+            });
+            window.dispatchEvent(new CustomEvent('toast', {detail: `✓ Đã tải ${d.models.length} mô hình — hãy bấm chọn trong danh sách vừa mở`}));
           } else {
-            window.dispatchEvent(new CustomEvent('toast', {detail: {message: d.error || 'Không tải được danh sách model', kind: 'warn'}}));
+            window.dispatchEvent(new CustomEvent('toast', {detail: {message: d.error || 'Không tải được danh sách mô hình', kind: 'warn'}}));
           }
         } catch (e) {
-          window.dispatchEvent(new CustomEvent('toast', {detail: {message: 'Lỗi tải model: ' + e.message, kind: 'error'}}));
+          window.dispatchEvent(new CustomEvent('toast', {detail: {message: 'Lỗi tải danh sách mô hình: ' + e.message, kind: 'error'}}));
         } finally {
           this.loadingModels = false;
         }
@@ -117,8 +140,6 @@
         this.testing = true; this.testResult = null;
         const r = await fetch('/api/settings/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(this.form)});
         this.testResult = await r.json();
-        // If the server auto-upgraded http:// → https:// to follow a 3xx redirect,
-        // pull the new base into the form so the next "Lưu" saves the HTTPS address.
         if (this.testResult && this.testResult.ok && this.testResult.upgraded_base) {
           this.form.LLM_API_BASE = this.testResult.upgraded_base;
         }
@@ -147,8 +168,13 @@
           window.dispatchEvent(new CustomEvent('toast', {detail: {message: '✓ Đã lưu cài đặt thành công!', kind: 'success'}}));
           if (this.clearPassword) { this.hasPassword = false; this.clearPassword = false; }
           else if (this.form.APP_PASSWORD.trim()) { this.hasPassword = true; }
+          if (this.form.LLM_API_KEY.trim()) {
+            const k = this.form.LLM_API_KEY.trim();
+            this.maskedKey = '••••••••' + k.slice(-4);
+          }
           this.form.LLM_API_KEY = '';
           this.form.APP_PASSWORD = '';
+          this.savedSnapshot = JSON.stringify(this.form);
         } else {
           window.dispatchEvent(new CustomEvent('toast', {detail: {message: 'Lưu thất bại', kind: 'error'}}));
         }
@@ -189,18 +215,18 @@
   <div>
     <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
       <i class="ph ph-gear"></i>
-      <span>CÀI ĐẶT HỆ THỐNG</span>
+      <span>CÀI ĐẶT TRỢ LÝ</span>
     </div>
-    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Kết nối AI & Bảo mật</h1>
+    <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Cài đặt AI &amp; Bảo mật</h1>
     <p class="mt-2 text-zinc-500 dark:text-zinc-400">
-      Bấm chọn dịch vụ AI bên dưới, dán mã khoá (API Key) rồi bấm <strong>"Kiểm tra kết nối"</strong>. Mọi thay đổi có hiệu lực ngay lập tức mà không cần khởi động lại.
+      Chọn nhà cung cấp AI bên dưới, dán mã khoá cá nhân (API Key) của bạn rồi bấm <strong>"Lưu cài đặt"</strong>. Bạn hoàn toàn chủ động chọn gói miễn phí hoặc trả phí theo nhu cầu riêng.
     </p>
   </div>
 
   <div class="card p-6 md:p-8 space-y-6">
-    <!-- Presets -->
+    <!-- Step 1: Presets + Free BYOK Guide -->
     <div>
-      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">1. Chọn nhanh dịch vụ AI phổ biến</label>
+      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">1. Chọn dịch vụ AI bạn muốn dùng</label>
       <div class="mt-2.5 flex flex-wrap gap-2">
         <template x-for="p in presets" :key="p.id">
           <button type="button" @click="preset(p)"
@@ -212,99 +238,140 @@
       <p x-show="selectedHint" x-text="selectedHint" class="mt-2 text-xs text-accent-700 dark:text-accent-400"></p>
 
       <!-- Beginner-friendly guide to get a free API key -->
-      <details class="mt-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 p-3 text-xs text-zinc-600 dark:text-zinc-400">
-        <summary class="cursor-pointer font-medium text-zinc-800 dark:text-zinc-200">
-          💡 Bạn chưa có API Key? Xem 2 cách lấy hoàn toàn miễn phí trong 30 giây
+      <details class="mt-3 rounded-xl border border-accent-500/30 bg-accent-50/40 dark:bg-accent-500/5 p-3.5 text-xs text-zinc-600 dark:text-zinc-400" {% if not cfg.LLM_API_KEY_MASKED %}open{% endif %}>
+        <summary class="cursor-pointer font-semibold text-zinc-800 dark:text-zinc-200">
+          💡 Chưa có mã khoá (API Key)? Xem 2 cách tự lấy miễn phí chỉ trong 30 giây
         </summary>
         <div class="mt-2 space-y-1.5 pl-1 leading-relaxed">
-          <div>• <strong>Cách 1 (Dễ nhất — Google Gemini):</strong> Bấm chọn thẻ <em>Google Gemini</em> ở trên → mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="underline text-accent-700 dark:text-accent-400 font-medium">aistudio.google.com/apikey</a> bằng tài khoản Gmail → bấm <strong>Create API Key</strong> → dán vào ô số 2 bên dưới.</div>
-          <div>• <strong>Cách 2 (Groq siêu nhanh):</strong> Bấm chọn thẻ <em>Groq</em> → mở <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="underline text-accent-700 dark:text-accent-400 font-medium">console.groq.com/keys</a> → tạo khoá `gsk_...` miễn phí.</div>
+          <div>• <strong>Cách 1 (Khuyên dùng — Google Gemini miễn phí):</strong> Chọn <em>Google Gemini</em> ở trên → mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="underline text-accent-700 dark:text-accent-400 font-semibold">aistudio.google.com/apikey</a> bằng Gmail → bấm nút xanh <strong>Create API Key</strong> → copy mã dán vào mục số 2 bên dưới.</div>
+          <div>• <strong>Cách 2 (Groq siêu nhanh miễn phí):</strong> Chọn <em>Groq</em> → mở <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="underline text-accent-700 dark:text-accent-400 font-semibold">console.groq.com/keys</a> → tạo mã khoá bắt đầu bằng <code class="font-mono">gsk_...</code>.</div>
         </div>
       </details>
 
-      <!-- Custom endpoint inline input -->
+      <!-- Custom endpoint inline URL input (only shown when customActive; never duplicated below!) -->
       <div x-show="customActive" x-transition
-           class="mt-3 rounded-xl border border-accent-500/40 bg-accent-50/50 dark:bg-accent-500/5 p-3.5 space-y-2.5">
+           class="mt-3 rounded-xl border border-accent-500/40 bg-accent-50/50 dark:bg-accent-500/5 p-3.5 space-y-2">
         <div>
-          <label class="text-[11px] font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-400">Địa chỉ máy chủ AI (API Base URL)</label>
+          <label class="text-xs font-semibold text-accent-800 dark:text-accent-300">Địa chỉ kết nối máy chủ AI riêng</label>
           <input type="text" x-model.trim="form.LLM_API_BASE" x-ref="customBase"
-                 placeholder="https://your-server.example.com/v1"
+                 placeholder="https://ten-mien-ai-cua-ban.com/v1"
                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
                         bg-white dark:bg-zinc-900 font-mono text-sm
                         focus:outline-none focus:border-accent-600 dark:focus:border-accent-500">
-          <p class="mt-1 text-[11px] text-zinc-500">Dán URL endpoint của máy chủ AI riêng. Bao gồm cả <code class="font-mono">/v1</code> ở cuối nếu dịch vụ yêu cầu.</p>
+          <p class="mt-1 text-[11px] text-zinc-500">
+            Hỗ trợ mọi dịch vụ bên thứ 3 tương thích chuẩn <strong>OpenAI Chat Completions</strong>. Bạn có thể bấm nút <em>"Tải danh sách model tự động"</em> ở mục số 3 bên dưới sau khi dán khóa.
+          </p>
         </div>
-        <div>
-          <div class="flex items-center justify-between">
-            <label class="text-[11px] font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-400">Tên mô hình trên máy chủ đó (Model)</label>
-            <button type="button" @click="fetchModels()" :disabled="loadingModels"
-                    class="text-[11px] text-accent-700 dark:text-accent-400 underline font-medium">
-              <span x-text="loadingModels ? 'Đang tải...' : 'Tải danh sách model tự động'"></span>
-            </button>
-          </div>
-          <input type="text" x-model.trim="form.LLM_MODEL"
-                 placeholder="VD: deepseek-chat, mistralai/Mistral-7B-Instruct, local-model..."
-                 class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm
-                        focus:outline-none focus:border-accent-600 dark:focus:border-accent-500">
-        </div>
-        <p class="text-[11px] text-zinc-500 pt-0.5">
-          <i class="ph ph-info"></i>
-          Hệ thống sẽ gọi endpoint này theo chuẩn <strong>OpenAI Chat Completions</strong>. Nếu máy chủ của bạn không cần khoá, có thể bỏ trống ô API Key bên dưới.
-        </p>
       </div>
     </div>
 
     <hr class="border-zinc-200 dark:border-zinc-800">
 
-    <!-- API Key -->
+    <!-- Step 2: API Key with eye visibility toggle -->
     <div>
-      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">2. Mã khoá kết nối (API Key)</label>
-      <input type="password" x-model="form.LLM_API_KEY"
-             :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : (customActive ? 'Dán khoá máy chủ (có thể bỏ trống nếu máy chủ không cần)' : (maskedKey || 'Dán mã bắt đầu bằng AIza..., sk-... hoặc gsk_...'))"
-             class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
-                    bg-white dark:bg-zinc-900 font-mono text-sm
-                    focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+      <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">2. Mã khoá cá nhân (API Key)</label>
+      <div class="relative mt-2">
+        <input :type="showApiKey ? 'text' : 'password'"
+               x-model="form.LLM_API_KEY"
+               :placeholder="isLocal() ? 'Không cần nhập khi chạy Ollama trên máy' : (maskedKey ? ('Đang dùng khoá ' + maskedKey + ' — dán khoá mới nếu muốn đổi') : 'Dán mã khoá của bạn (VD: AIza..., sk-... hoặc gsk_...)')"
+               class="w-full pl-3.5 pr-11 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                      bg-white dark:bg-zinc-900 font-mono text-sm
+                      focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
+        <button type="button"
+                @click="showApiKey = !showApiKey"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                :title="showApiKey ? 'Ẩn mã khoá' : 'Hiện mã khoá để kiểm tra'">
+          <i class="ph text-base" :class="showApiKey ? 'ph-eye-slash' : 'ph-eye'"></i>
+        </button>
+      </div>
       <p class="mt-1.5 text-xs text-zinc-500">
-        {% if cfg.LLM_API_KEY_MASKED %}
-          Đang lưu sẵn khoá <code class="font-mono">{{ cfg.LLM_API_KEY_MASKED }}</code> — để trống ô này nếu muốn giữ nguyên khoá hiện tại.
-        {% else %}
-          Mã khoá được lưu nội bộ trên máy chủ và tự động ẩn đi sau khi lưu.
-        {% endif %}
+        <template x-if="maskedKey">
+          <span>Đang lưu sẵn khoá <code class="font-mono" x-text="maskedKey"></code> — để trống ô này nếu muốn giữ nguyên khoá hiện tại.</span>
+        </template>
+        <template x-if="!maskedKey">
+          <span>Mã khoá chỉ lưu riêng trên máy chủ Tempo của bạn và tự động che kín sau khi lưu.</span>
+        </template>
       </p>
     </div>
 
-    <!-- Timezone + Model -->
+    <!-- Step 3 & 4: Unified Searchable Model Combobox + Timezone -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <div x-show="!customActive">
+      <div class="relative" @click.outside="modelDropdownOpen = false">
         <div class="flex items-center justify-between gap-2">
-          <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">3. Tên mô hình AI (Model)</label>
+          <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">3. Mô hình AI sử dụng</label>
           <button type="button" @click="fetchModels()" :disabled="loadingModels"
-                  class="text-[11px] text-accent-700 dark:text-accent-400 hover:underline font-medium inline-flex items-center gap-1">
+                  class="text-[11px] text-accent-700 dark:text-accent-400 hover:underline font-semibold inline-flex items-center gap-1">
             <i class="ph ph-arrows-clockwise" :class="loadingModels ? 'animate-spin' : ''"></i>
-            <span x-text="loadingModels ? 'Đang tải...' : 'Tải danh sách model'"></span>
+            <span x-text="loadingModels ? 'Đang tải...' : 'Tải danh sách model tự động'"></span>
           </button>
         </div>
-        <input type="text" x-model="form.LLM_MODEL"
-               placeholder="gpt-4o-mini"
-               class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
-                      bg-white dark:bg-zinc-900 font-mono text-sm
-                      focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
-        <template x-if="fetchedModels.length > 0">
-          <select @change="if($event.target.value) form.LLM_MODEL = $event.target.value"
-                  class="mt-2 w-full px-3 py-2 rounded-lg border border-accent-500/40 bg-accent-50/40 dark:bg-zinc-900 text-xs font-mono">
-            <option value="">— Chọn từ danh sách model vừa tải —</option>
-            <template x-for="m in fetchedModels" :key="m">
-              <option :value="m" x-text="m" :selected="m === form.LLM_MODEL"></option>
+
+        <div class="relative mt-2">
+          <input type="text" x-model.trim="form.LLM_MODEL"
+                 @focus="if (fetchedModels.length > 0) modelDropdownOpen = true"
+                 placeholder="VD: gemini-2.5-flash, gpt-4o-mini..."
+                 class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 font-mono text-sm
+                        focus:outline-none focus:border-accent-600 dark:focus:border-accent-500">
+          <button type="button"
+                  x-show="fetchedModels.length > 0"
+                  x-cloak
+                  @click="modelDropdownOpen = !modelDropdownOpen"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-accent-700 dark:text-accent-400 hover:bg-accent-50 dark:hover:bg-accent-500/10"
+                  title="Mở danh sách mô hình đã tải">
+            <i class="ph ph-caret-down transition-transform" :class="modelDropdownOpen ? 'rotate-180' : ''"></i>
+          </button>
+        </div>
+
+        <!-- Auto-opening searchable combobox panel (works even when input already has a model value!) -->
+        <div x-show="modelDropdownOpen && fetchedModels.length > 0"
+             x-cloak x-transition
+             style="display:none"
+             class="mt-1.5 rounded-xl border border-accent-500/50 bg-white dark:bg-zinc-900 shadow-xl overflow-hidden z-30">
+          <div class="p-2 border-b border-zinc-100 dark:border-zinc-800 bg-accent-50/40 dark:bg-accent-500/5 space-y-1.5">
+            <div class="flex items-center justify-between text-[11px] px-1">
+              <span class="font-semibold text-accent-800 dark:text-accent-300"
+                    x-text="`Chọn từ ${fetchedModels.length} mô hình trên máy chủ AI`"></span>
+              <button type="button" @click="modelDropdownOpen = false" class="text-zinc-400 hover:text-zinc-700">
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+            <div class="relative">
+              <i class="ph ph-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs"></i>
+              <input type="search"
+                     x-ref="modelFilterInput"
+                     x-model="modelFilter"
+                     placeholder="Gõ để lọc nhanh (VD: flash, pro, gpt, sonnet...)"
+                     class="w-full pl-7 pr-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs focus:outline-none focus:border-accent-500">
+            </div>
+          </div>
+          <div class="max-h-52 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/70">
+            <template x-for="m in filteredModels()" :key="m">
+              <button type="button"
+                      @click="selectModel(m)"
+                      class="w-full px-3 py-2 text-left text-xs font-mono flex items-center justify-between gap-2 hover:bg-accent-50/70 dark:hover:bg-accent-500/10 transition-colors"
+                      :class="m === form.LLM_MODEL ? 'bg-accent-50 dark:bg-accent-500/15 text-accent-800 dark:text-accent-300 font-semibold' : 'text-zinc-700 dark:text-zinc-300'">
+                <span class="truncate" x-text="m"></span>
+                <i x-show="m === form.LLM_MODEL" class="ph-bold ph-check text-accent-600 shrink-0"></i>
+              </button>
             </template>
-          </select>
-        </template>
-        <p class="mt-1 text-[11px] text-zinc-500">Đã tự động điền sẵn khi bạn bấm chọn dịch vụ ở bước 1.</p>
+            <div x-show="filteredModels().length === 0" class="px-3 py-4 text-center text-xs text-zinc-400">
+              Không có mô hình nào khớp từ khoá tìm kiếm.
+            </div>
+          </div>
+        </div>
+
+        <p class="mt-1 text-[11px] text-zinc-500">
+          <span x-show="fetchedModels.length === 0">Đã điền sẵn mô hình gợi ý khi chọn dịch vụ ở bước 1.</span>
+          <button type="button" x-show="fetchedModels.length > 0 && !modelDropdownOpen" x-cloak
+                  @click="modelDropdownOpen = true"
+                  class="text-accent-700 dark:text-accent-400 font-medium hover:underline"
+                  x-text="`Đang có sẵn danh sách ${fetchedModels.length} mô hình — bấm để mở chọn`"></button>
+        </p>
       </div>
 
-      <div :class="customActive ? 'md:col-span-2' : ''">
-        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-               x-text="(customActive ? '3' : '4') + '. Múi giờ hẹn lịch'">4. Múi giờ hẹn lịch</label>
+      <div>
+        <label class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">4. Múi giờ của bạn</label>
         <select x-model="form.TIMEZONE"
                 class="mt-2 w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800
                        bg-white dark:bg-zinc-900 text-sm
@@ -316,16 +383,15 @@
           <option value="Europe/London">London / Anh</option>
           <option value="America/Los_Angeles">Los Angeles / Mỹ</option>
         </select>
-        <p class="mt-1 text-[11px] text-zinc-500">Tất cả lịch chạy tự động sẽ canh theo múi giờ này.</p>
+        <p class="mt-1 text-[11px] text-zinc-500">Mọi tin nhắn chat và lịch hẹn tự động sẽ canh theo giờ này.</p>
       </div>
     </div>
 
-    <!-- Automatic Failure Notifications (TB2) -->
+    <!-- Step 5: Automatic Failure Notifications -->
     <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div>
-        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-             x-text="(customActive ? '4' : '5') + '. Báo tin cho tôi khi lịch chạy tự động bị LỖI'">5. Báo tin cho tôi khi lịch chạy tự động bị LỖI</div>
-        <p class="text-xs text-zinc-500 mt-0.5">Khi một công việc gặp sự cố hoặc quá giờ, Tempo tự động gửi cảnh báo (tối đa 1 lần / 5 phút để không làm phiền).</p>
+        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">5. Báo tin cho tôi khi lịch chạy tự động gặp sự cố</div>
+        <p class="text-xs text-zinc-500 mt-0.5">Khi một công việc gặp lỗi kết nối hoặc quá giờ, Tempo tự động gửi cảnh báo (tối đa 1 lần / 5 phút để không làm phiền).</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <select x-model="form.FAILURE_ALERT_CHANNEL"
@@ -335,7 +401,7 @@
           <option value="telegram">Gửi tin nhắn qua Telegram (cần kết nối Telegram)</option>
           <option value="discord">Gửi vào kênh Discord (cần kết nối Discord)</option>
           <option value="slack">Gửi vào kênh Slack (cần kết nối Slack)</option>
-          <option value="smtp">Gửi Email cảnh báo (cần kết nối Email SMTP)</option>
+          <option value="smtp">Gửi Email cảnh báo (cần kết nối Email)</option>
           <option value="desktop">Hiện thông báo trên Trình duyệt / Màn hình máy tính</option>
         </select>
         <button type="button" @click="testAlert()" :disabled="testingAlert || form.FAILURE_ALERT_CHANNEL === 'off'"
@@ -355,13 +421,12 @@
       </template>
     </div>
 
-    <!-- Token budget (feature #6) with plain-language Vietnamese estimator -->
+    <!-- Step 6: Friendly Cost / Usage Guardrail -->
     <div id="budget" class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div>
-        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-             x-text="(customActive ? '5' : '6') + '. Giới hạn hạn mức AI (chống tốn tiền / tốn lượt ngoài ý muốn)'">6. Giới hạn hạn mức AI (chống tốn tiền / tốn lượt ngoài ý muốn)</div>
+        <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">6. Giới hạn mức dùng AI (chống tốn chi phí ngoài ý muốn)</div>
         <p class="text-xs text-zinc-500 mt-0.5">
-          Đặt mức trần lượng từ (Token) AI được phép dùng. Bạn có thể bấm chọn nhanh gói gợi ý bên dưới:
+          Chọn nhanh mức giới hạn an toàn bên dưới để yên tâm dùng hằng ngày:
         </p>
       </div>
 
@@ -388,7 +453,7 @@
               <strong class="{% if budget.exceeded %}text-rose-600 dark:text-rose-400{% elif budget.pct >= 80 %}text-amber-600 dark:text-amber-400{% else %}text-zinc-800 dark:text-zinc-200{% endif %}">
                 {{ "{:,}".format(budget.used).replace(",", " ") }}
               </strong>
-              / {{ "{:,}".format(budget.limit).replace(",", " ") }} token
+              / {{ "{:,}".format(budget.limit).replace(",", " ") }} lượt từ
               ({{ budget.pct }}%)
             </span>
           </div>
@@ -402,16 +467,16 @@
 
       <div class="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3">
         <div>
-          <label class="text-[11px] text-zinc-500 dark:text-zinc-400">Trần token</label>
+          <label class="text-[11px] text-zinc-500 dark:text-zinc-400">Hạn mức lượng từ AI (0 = không giới hạn)</label>
           <input type="number" x-model.number="form.TOKEN_BUDGET_LIMIT" min="0" step="1000"
-                 placeholder="VD: 100000 (0 = tắt hoàn toàn)"
+                 placeholder="VD: 100000 (0 = không giới hạn)"
                  class="mt-1 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
                         bg-white dark:bg-zinc-900 font-mono text-sm
                         focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100">
           <p class="mt-1 text-[11px] text-accent-700 dark:text-accent-400 font-medium" x-text="budgetHumanEstimate()"></p>
         </div>
         <div>
-          <label class="text-[11px] text-zinc-500 dark:text-zinc-400">Khoảng thời gian</label>
+          <label class="text-[11px] text-zinc-500 dark:text-zinc-400">Chu kỳ tính</label>
           <select x-model="form.TOKEN_BUDGET_PERIOD"
                   class="mt-1 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm">
             <option value="day">Mỗi ngày</option>
@@ -422,59 +487,66 @@
       </div>
 
       <div>
-        <div class="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1.5">Khi vượt trần, Tempo sẽ:</div>
+        <div class="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1.5">Khi chạm hạn mức, Tempo sẽ:</div>
         <div class="space-y-1.5">
           <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
                  :class="form.TOKEN_BUDGET_ACTION === 'off' ? 'bg-zinc-50 dark:bg-zinc-800/40' : ''">
             <input type="radio" value="off" x-model="form.TOKEN_BUDGET_ACTION" class="mt-0.5 accent-zinc-500">
             <div class="text-xs">
               <div class="font-medium">Tắt — Không giới hạn</div>
-              <div class="text-zinc-500">Tempo chạy không giới hạn token. Bạn tự theo dõi.</div>
+              <div class="text-zinc-500">Trợ lý hoạt động tự do không giới hạn mức dùng.</div>
             </div>
           </label>
           <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
                  :class="form.TOKEN_BUDGET_ACTION === 'alert_only' ? 'bg-amber-50 dark:bg-amber-500/5 border border-amber-500/20' : ''">
             <input type="radio" value="alert_only" x-model="form.TOKEN_BUDGET_ACTION" class="mt-0.5 accent-amber-500">
             <div class="text-xs">
-              <div class="font-medium">Chỉ cảnh báo — Các việc vẫn chạy bình thường</div>
-              <div class="text-zinc-500">Khi vượt trần, Tempo gửi thông báo một lần/kỳ, nhưng không dừng gì cả.</div>
+              <div class="font-medium">Chỉ nhắc báo — Các việc vẫn chạy bình thường</div>
+              <div class="text-zinc-500">Khi chạm mức trần, Tempo gửi thông báo nhắc bạn một lần mỗi kỳ.</div>
             </div>
           </label>
           <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
                  :class="form.TOKEN_BUDGET_ACTION === 'block_new' ? 'bg-orange-50 dark:bg-orange-500/5 border border-orange-500/20' : ''">
             <input type="radio" value="block_new" x-model="form.TOKEN_BUDGET_ACTION" class="mt-0.5 accent-orange-500">
             <div class="text-xs">
-              <div class="font-medium">Chặn Chạy mới — Các việc đã lên lịch sẽ tạm bị bỏ qua</div>
-              <div class="text-zinc-500">Vượt trần thì không nhận lịch chạy mới (cả "Chạy ngay" và theo lịch) cho đến khi sang kỳ sau hoặc bạn nâng trần.</div>
+              <div class="font-medium">Tạm ngưng nhận việc mới cho tới kỳ kế tiếp</div>
+              <div class="text-zinc-500">Chạm mức trần sẽ tạm nghỉ chạy thêm việc mới cho đến ngày/tháng sau hoặc khi bạn nâng hạn mức.</div>
             </div>
           </label>
           <label class="flex items-start gap-2 cursor-pointer p-2 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
                  :class="form.TOKEN_BUDGET_ACTION === 'auto_pause' ? 'bg-rose-50 dark:bg-rose-500/5 border border-rose-500/20' : ''">
             <input type="radio" value="auto_pause" x-model="form.TOKEN_BUDGET_ACTION" class="mt-0.5 accent-rose-500">
             <div class="text-xs">
-              <div class="font-medium">Tự tạm dừng toàn bộ việc — Mạnh tay nhất</div>
-              <div class="text-zinc-500">Khi vượt trần, Tempo tắt tất cả việc đang bật. Bạn cần vào Dashboard bấm <strong>"Mở lại các việc đã tạm dừng"</strong> khi sẵn sàng.</div>
+              <div class="font-medium">Tự động tắt toàn bộ lịch hẹn</div>
+              <div class="text-zinc-500">Khi chạm mức trần, Tempo tắt toàn bộ lịch tự động cho đến khi bạn bấm <strong>"Mở lại các việc đã tạm dừng"</strong> ở Trang chủ.</div>
             </div>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- Optional Password Protection -->
+    <!-- Step 7: Friendly Password Protection (de-jargonized!) -->
     <div id="security" class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-               x-text="(customActive ? '6' : '7') + '. Khoá trang quản trị bằng mật khẩu & Mã hoá dữ liệu'">7. Khoá trang quản trị bằng mật khẩu & Mã hoá dữ liệu</div>
-          <p class="text-xs text-zinc-500 mt-0.5">Bắt buộc nên đặt mật khẩu nếu bạn mở Tempo qua ngrok, Cloudflare Tunnel hoặc VPS trên Internet.</p>
+          <div class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">7. Bảo vệ Trợ lý Tempo bằng mật khẩu riêng</div>
+          <p class="text-xs text-zinc-500 mt-0.5">Hãy đặt mật khẩu nếu bạn truy cập Tempo từ xa qua Internet để chỉ một mình bạn mở được.</p>
         </div>
-        <span x-show="hasPassword && !clearPassword" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400">Đang bật</span>
+        <span x-show="hasPassword && !clearPassword" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-400">Đang bảo vệ</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <input type="password" x-model="form.APP_PASSWORD" :disabled="clearPassword"
-               :placeholder="hasPassword ? '(Để trống = giữ nguyên mật khẩu cũ)' : 'Nhập mật khẩu mới nếu muốn khoá trang...'"
-               class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800
-                      bg-white dark:bg-zinc-900 text-sm disabled:opacity-50">
+        <div class="relative flex-1 min-w-[220px]">
+          <input :type="showAppPassword ? 'text' : 'password'"
+                 x-model="form.APP_PASSWORD" :disabled="clearPassword"
+                 :placeholder="hasPassword ? '(Để trống = giữ nguyên mật khẩu hiện tại)' : 'Nhập mật khẩu bảo vệ mới...'"
+                 class="w-full pl-3.5 pr-10 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800
+                        bg-white dark:bg-zinc-900 text-sm disabled:opacity-50">
+          <button type="button"
+                  @click="showAppPassword = !showAppPassword"
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+            <i class="ph text-sm" :class="showAppPassword ? 'ph-eye-slash' : 'ph-eye'"></i>
+          </button>
+        </div>
         <template x-if="hasPassword">
           <label class="inline-flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 cursor-pointer px-2 py-1">
             <input type="checkbox" x-model="clearPassword" class="accent-rose-600">
@@ -482,59 +554,52 @@
           </label>
         </template>
       </div>
-      <div class="text-[11px] text-zinc-500 flex items-start gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
-        <i class="ph ph-shield-check text-accent-600 mt-0.5 shrink-0"></i>
-        <span>
-          Khoá mã hoá thông tin kết nối (Fernet AES):
-          {% if status and status.fernet_source == 'env' %}
-            <strong class="text-accent-700 dark:text-accent-400">Đang nạp từ biến môi trường FERNET_KEY (chuẩn Production)</strong>.
-          {% else %}
-            <strong>Đang tách riêng tại tệp khoá bảo mật (.fernet.key, quyền 0600 — không lưu trong tempo.db)</strong>. Khi triển khai máy chủ Production, bạn có thể đặt biến môi trường <code class="font-mono">FERNET_KEY</code>.
-          {% endif %}
-        </span>
+      <div class="text-[11px] text-zinc-500 flex items-center gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+        <i class="ph-fill ph-lock-key text-accent-600 shrink-0"></i>
+        <span>Khóa kết nối và dữ liệu tài khoản của bạn đang được mã hóa an toàn trên máy chủ.</span>
       </div>
     </div>
 
-    <!-- Advanced -->
+    <!-- Technical Advanced Section (collapsed, NO duplicate Base URL when customActive is open!) -->
     <details class="group">
-      <summary class="cursor-pointer text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 select-none">
+      <summary class="cursor-pointer text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 select-none">
         <i class="ph ph-caret-right group-open:hidden"></i>
         <i class="ph ph-caret-down hidden group-open:inline"></i>
-        Cài đặt kỹ thuật nâng cao (chỉ chỉnh khi dùng máy chủ AI riêng)
+        Dành cho kỹ thuật viên (chỉnh sâu thông số phản hồi AI)
       </summary>
-      <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-5">
         <div>
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Chuẩn kết nối (Provider)</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Chuẩn giao tiếp AI</label>
           <select x-model="form.LLM_PROVIDER"
                   class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                         bg-white dark:bg-zinc-900 font-mono text-sm">
+                         bg-white dark:bg-zinc-900 text-xs">
             <option value="openai">Chuẩn OpenAI (Gemini, OpenAI, Groq, OpenRouter, Ollama...)</option>
             <option value="anthropic">Chuẩn Anthropic gốc (Claude)</option>
           </select>
         </div>
-        <div>
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Địa chỉ máy chủ AI (API Base URL)</label>
+        <div x-show="!customActive">
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Địa chỉ máy chủ AI</label>
           <input type="text" x-model="form.LLM_API_BASE"
                  placeholder="https://api.openai.com/v1"
                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm">
+                        bg-white dark:bg-zinc-900 font-mono text-xs">
         </div>
         <div>
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ dài câu trả lời tối đa (Max tokens)</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ dài câu trả lời tối đa</label>
           <input type="number" x-model="form.LLM_MAX_TOKENS" min="64" max="32000"
                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm">
+                        bg-white dark:bg-zinc-900 font-mono text-xs">
         </div>
         <div>
-          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ sáng tạo (0 = chính xác nhất, 0.7 = tự nhiên)</label>
+          <label class="text-xs font-medium text-zinc-600 dark:text-zinc-400">Độ linh hoạt câu chữ (0 = chính xác nhất, 0.7 = tự nhiên)</label>
           <input type="number" x-model="form.LLM_TEMPERATURE" min="0" max="2" step="0.1"
                  class="mt-1.5 w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800
-                        bg-white dark:bg-zinc-900 font-mono text-sm">
+                        bg-white dark:bg-zinc-900 font-mono text-xs">
         </div>
       </div>
     </details>
 
-    <!-- Test result -->
+    <!-- Test result (only reminds to click Save when unsaved edits exist!) -->
     <template x-if="testResult">
       <div class="rounded-xl p-4 border"
            :class="testResult.ok
@@ -542,7 +607,8 @@
              : 'border-red-300 bg-red-50 dark:bg-red-500/5'">
         <div class="flex items-center gap-2 text-sm font-medium">
           <i class="ph text-base" :class="testResult.ok ? 'ph-check-circle text-accent-600' : 'ph-x-circle text-red-500'"></i>
-          <span x-show="testResult.ok" x-text="`Kết nối AI thành công (${testResult.model}) — đừng quên bấm Lưu cài đặt!`"></span>
+          <span x-show="testResult.ok"
+                x-text="hasUnsavedChanges() ? `Kết nối AI thành công (${testResult.model}) — hãy bấm Lưu cài đặt để áp dụng!` : `Kết nối AI đang hoạt động tốt (${testResult.model}) ✓`"></span>
           <span x-show="!testResult.ok" x-text="testResult.error || 'Kết nối thất bại'"></span>
         </div>
         <template x-if="testResult.ok && testResult.note">

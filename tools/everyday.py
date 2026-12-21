@@ -875,24 +875,31 @@ async def create_office_document(
     }
 
     if save_to_local_pc:
-        from agent import tools as tool_registry
-        if tool_registry.get_tool("local_write_file") is not None:
-            dest_path = (local_subpath or "").strip() or raw_name
-            pc_res = await tool_registry.execute(
-                "local_write_file",
-                {
-                    "path": dest_path,
-                    "content": "",
-                    "encoding": "base64",
-                    "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
-                    "overwrite": True,
-                },
-            )
+        from agent import mcp_bridge, tools as tool_registry
+        dest_path = (local_subpath or "").strip() or raw_name
+        write_payload = {
+            "path": dest_path,
+            "content": "",
+            "encoding": "base64",
+            "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+            "overwrite": True,
+        }
+        if mcp_bridge.list_online_machines() and tool_registry.get_tool("local_write_file") is not None:
+            pc_res = await tool_registry.execute("local_write_file", dict(write_payload))
             out["local_pc_save"] = pc_res
         else:
-            out["local_pc_save"] = {
-                "ok": False,
-                "error": "Chưa có máy tính cá nhân nào ghép nối. Người dùng vẫn có thể tải trực tiếp qua đường link trên Web.",
-            }
+            queued_ids = mcp_bridge.enqueue_for_offline_machines("write_file", write_payload)
+            if queued_ids:
+                out["local_pc_save"] = {
+                    "ok": True,
+                    "queued_offline": True,
+                    "queued_machines": queued_ids,
+                    "note": "Máy tính cá nhân hiện đang tắt — tệp đã được đưa vào hàng đợi và sẽ tự động gửi về máy ngay khi bật lên.",
+                }
+            else:
+                out["local_pc_save"] = {
+                    "ok": False,
+                    "error": "Chưa có máy tính cá nhân nào ghép nối. Người dùng vẫn có thể tải trực tiếp qua đường link trên Web.",
+                }
     return out
 

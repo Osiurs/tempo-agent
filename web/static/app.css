@@ -5,17 +5,26 @@
    Dark mode: `html.dark` (matches Tailwind darkMode: 'class')
    ============================================================ */
 
-/* Reset body font - override Tailwind CDN default */
+/* Reset body font - full Vietnamese glyph coverage via Be Vietnam Pro */
 html, body {
-  font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  font-feature-settings: 'ss01', 'cv11';
+  font-family: 'Be Vietnam Pro', 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.005em;
 }
-code, pre, .font-mono {
-  font-family: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+code, pre {
+  font-family: 'Geist Mono', 'Be Vietnam Pro', ui-monospace, 'SF Mono', Menlo, monospace;
   font-feature-settings: 'zero', 'ss01';
+}
+.font-mono {
+  font-family: 'Be Vietnam Pro', 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+/* Prevent Vietnamese accented uppercase badges from over-spacing combining/precomposed marks */
+.uppercase.tracking-wider,
+.uppercase.tracking-wide {
+  font-family: 'Be Vietnam Pro', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.03em;
 }
 
 /* Prevent iOS zoom on input focus */

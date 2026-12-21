@@ -46,8 +46,20 @@ for (const variant of ['regular', 'fill', 'bold']) {
   }
 }
 
-console.log('[vendor] copying Geist font files');
+console.log('[vendor] copying Be Vietnam Pro (Vietnamese + Latin) & Geist Mono font files');
 const fontMap = [
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-400-normal.woff2', 'bvp-vi-400.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-ext-400-normal.woff2',  'bvp-le-400.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-400-normal.woff2',      'bvp-la-400.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-500-normal.woff2', 'bvp-vi-500.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-ext-500-normal.woff2',  'bvp-le-500.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-500-normal.woff2',      'bvp-la-500.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-600-normal.woff2', 'bvp-vi-600.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-ext-600-normal.woff2',  'bvp-le-600.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-600-normal.woff2',      'bvp-la-600.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-vietnamese-700-normal.woff2', 'bvp-vi-700.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-ext-700-normal.woff2',  'bvp-le-700.woff2'],
+  ['@fontsource/be-vietnam-pro/files/be-vietnam-pro-latin-700-normal.woff2',      'bvp-la-700.woff2'],
   ['@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2', 'geist-400.woff2'],
   ['@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2', 'geist-500.woff2'],
   ['@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2', 'geist-600.woff2'],

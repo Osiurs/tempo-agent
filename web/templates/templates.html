@@ -97,22 +97,24 @@
 
 <section x-data="tmplPicker()">
 
+  {% include 'partials/automation_tabs.html' %}
+
   <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
     <div>
       <div class="flex items-center gap-2 text-xs font-mono text-zinc-500 mb-2">
         <i class="ph ph-books"></i>
         <span>THƯ VIỆN MẪU ({{ items|length }} MẪU SẴN DÙNG)</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Mẫu công việc tự động có sẵn</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Thư viện mẫu công việc</h1>
       <p class="mt-2 text-zinc-500 dark:text-zinc-400 max-w-prose">
         Chọn một mẫu bên dưới và bấm <strong>"Dùng mẫu này"</strong> — nếu mẫu cần địa chỉ web, thành phố hay email của riêng bạn, Tempo sẽ hỏi ngắn gọn bằng tiếng Việt rồi tự lắp ghép toàn bộ.
       </p>
     </div>
 
-    <div class="w-full sm:w-64">
+    <div class="w-full sm:w-80 md:w-96">
       <div class="relative">
         <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-sm"></i>
-        <input type="search" x-model="search" placeholder="Tìm mẫu (thời tiết, email, RSS...)"
+        <input type="search" x-model="search" placeholder="Tìm mẫu (thời tiết, email, tin tức...)"
                class="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm focus:outline-none focus:border-accent-500">
       </div>
     </div>
@@ -124,7 +126,7 @@
       <select x-model.number="profileId"
               class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm">
         {% for p in profiles %}
-          <option value="{{ p.id }}">{{ p.name }}</option>
+          <option value="{{ p.id }}">{{ p.name | profile_vi }}</option>
         {% endfor %}
       </select>
     </div>

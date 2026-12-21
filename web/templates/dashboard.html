@@ -330,20 +330,20 @@
   <section class="card p-5 md:p-6 border-accent-500/40 bg-accent-50/40 dark:bg-accent-500/5">
     <div class="flex items-start justify-between gap-3 mb-4">
       <div>
-        <div class="text-xs font-mono uppercase tracking-wider text-accent-700 dark:text-accent-400 font-semibold">Bắt đầu dễ dàng trong 3 bước</div>
+        <div class="text-xs font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-400">Bắt đầu dễ dàng trong 3 bước</div>
         <h2 class="font-semibold text-base mt-0.5">Chào mừng bạn đến với Tempo — trợ lý AI không cần biết lập trình</h2>
       </div>
     </div>
-    <div class="grid gap-3 md:grid-cols-3">
+    <div class="grid gap-3 lg:grid-cols-3">
       <a href="/setup" class="group card p-4 flex items-start gap-3 cursor-pointer hover:border-accent-500 hover:shadow-md transition-all">
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_llm %}ph-check-circle text-accent-600{% else %}ph-number-circle-one text-amber-500{% endif %}"></i>
         <div class="flex-1 min-w-0">
           <div class="font-medium text-sm flex items-center justify-between gap-2">
-            <span>1. Kết nối dịch vụ AI</span>
+            <span>1. Nhập khoá dịch vụ AI</span>
             {% if not onboarding.has_llm %}<i class="ph ph-arrow-right text-xs text-accent-600 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
           </div>
-          <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Dán API Key miễn phí (Google Gemini, Groq, OpenAI...) hoặc dùng Ollama. <span class="text-accent-600 font-medium">Bấm để mở →</span>{% endif %}
+          <p class="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {% if onboarding.has_llm %}Đã kết nối sẵn sàng.{% else %}Tự lấy API Key miễn phí trong 30 giây (Google Gemini, Groq...) hoặc dán khoá OpenAI/Claude của bạn. <span class="text-accent-600 font-medium">Mở Cài đặt →</span>{% endif %}
           </p>
         </div>
       </a>
@@ -351,11 +351,11 @@
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_activity %}ph-check-circle text-accent-600{% else %}ph-number-circle-two text-zinc-400{% endif %}"></i>
         <div class="flex-1 min-w-0">
           <div class="font-medium text-sm flex items-center justify-between gap-2">
-            <span>2. Hỏi Trợ lý hoặc chọn mẫu</span>
+            <span>2. Trò chuyện hoặc chọn mẫu</span>
             {% if not onboarding.has_activity %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
           </div>
-          <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_activity %}Đã sẵn sàng làm việc.{% else %}Trò chuyện trực tiếp với Trợ lý Tempo, chọn từ 22 mẫu sẵn dùng hoặc gõ 1 câu hẹn giờ ở trên.{% endif %}
+          <p class="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {% if onboarding.has_activity %}Đã sẵn sàng làm việc.{% else %}Hỏi đáp trực tiếp với Trợ lý Tempo, chọn từ 22 mẫu công việc tiếng Việt hoặc hẹn giờ ở khung bên trên.{% endif %}
           </p>
         </div>
       </a>
@@ -363,11 +363,11 @@
         <i class="ph-fill text-xl shrink-0 mt-0.5 {% if onboarding.has_connector_or_run %}ph-check-circle text-accent-600{% else %}ph-number-circle-three text-zinc-400{% endif %}"></i>
         <div class="flex-1 min-w-0">
           <div class="font-medium text-sm flex items-center justify-between gap-2">
-            <span>3. Nối máy tính cá nhân / Telegram</span>
+            <span>3. Nối máy tính bằng mã 6 số</span>
             {% if not onboarding.has_connector_or_run %}<i class="ph ph-arrow-right text-xs text-zinc-500 group-hover:translate-x-0.5 transition-transform"></i>{% endif %}
           </div>
-          <p class="text-xs text-zinc-500 mt-0.5">
-            {% if onboarding.has_connector_or_run %}Đã sẵn sàng hoạt động.{% else %}Kết nối máy tính cá nhân 1 chạm (siêu nhẹ, AI xử lý trên server) hoặc nối Telegram để dùng từ xa.{% endif %}
+          <p class="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+            {% if onboarding.has_connector_or_run %}Đã sẵn sàng hoạt động.{% else %}Tải bộ cài gọn nhẹ cho máy tính và nhập mã 6 số (máy cực nhẹ, mọi xử lý AI đều chạy trên máy chủ).{% endif %}
           </p>
         </div>
       </a>
@@ -385,7 +385,7 @@
       </div>
       <a href="/inbox" class="text-xs text-accent-700 dark:text-accent-400 font-medium hover:underline whitespace-nowrap shrink-0">Mở Hộp thư & Tủ tệp đầy đủ →</a>
     </div>
-    <div class="grid gap-3 {% if latest_results|length == 1 %}md:grid-cols-1{% elif latest_results|length == 2 %}md:grid-cols-2{% else %}md:grid-cols-3{% endif %}">
+    <div class="grid gap-3 {% if latest_results|length == 1 %}md:grid-cols-1{% elif latest_results|length == 2 %}md:grid-cols-2{% else %}lg:grid-cols-3{% endif %}">
       {% for item in latest_results %}
         <article class="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/60 p-4 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2 text-xs">
@@ -404,7 +404,7 @@
 
   <!-- 24h band timeline (Detailed view) -->
   <section x-show="!simpleMode" x-transition class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6">
-    <div class="flex flex-wrap justify-between gap-3 mb-5">
+    <div class="flex flex-wrap justify-between gap-3 mb-6">
       <h2 class="font-semibold text-base">Lịch trình 24 giờ hôm nay</h2>
       <div class="flex flex-wrap gap-4 text-xs text-zinc-500 dark:text-zinc-400">
         <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-zinc-900 dark:bg-zinc-100"></span>Đã chạy</span>
@@ -415,22 +415,22 @@
     </div>
 
     {% if timeline_rows %}
-      <div class="overflow-x-auto">
-        <div class="min-w-[760px]">
-          <div class="flex pl-[168px]">
+      <div class="overflow-x-auto pt-3">
+        <div class="min-w-[800px]">
+          <div class="flex pl-[216px]">
             <div class="flex-1 flex justify-between font-mono text-[11px] text-zinc-500 pb-2 select-none">
-              {% for h in [0, 3, 6, 9, 12, 15, 18, 21, 24] %}<span>{{ "%02d" | format(h) }}</span>{% endfor %}
+              {% for h in [0, 3, 6, 9, 12, 15, 18, 21, 24] %}<span>{{ "%02d:00" | format(h) }}</span>{% endfor %}
             </div>
           </div>
 
           <div class="relative">
             {% for row in timeline_rows %}
-              <div class="flex items-center h-[52px] border-t border-zinc-100 dark:border-zinc-800">
-                <div class="w-[168px] flex-none pr-3">
+              <div class="flex items-center h-[54px] border-t border-zinc-100 dark:border-zinc-800">
+                <div class="w-[216px] flex-none pr-3" title="{{ row.name }} ({{ row.meta }})">
                   <a href="/activities/{{ row.id }}" class="block text-sm font-semibold truncate hover:text-accent-700 dark:hover:text-accent-400 transition-colors">{{ row.name }}</a>
                   <div class="text-[11px] text-zinc-500 truncate">{{ row.meta }}</div>
                 </div>
-                <div class="flex-1 relative h-[52px]">
+                <div class="flex-1 relative h-[54px]">
                   {% for b in row.bands %}
                     <div class="absolute top-[10px] bottom-[10px] rounded bg-accent-100 dark:bg-accent-700/25"
                          style="left: {{ (b.start/24*100)|round(3) }}%; width: {{ ((b.end - b.start)/24*100)|round(3) }}%;"></div>
@@ -451,10 +451,10 @@
               </div>
             {% endfor %}
 
-            <div class="absolute -top-6 bottom-0 w-[2px] bg-accent-700"
-                 style="left: calc(168px + (100% - 168px) * {{ (now_hour/24)|round(4) }});">
-              <div class="absolute -top-0 left-1/2 -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold text-white bg-accent-700 whitespace-nowrap">
-                {{ "%02d:%02d" | format((now_hour|int), ((now_hour - (now_hour|int)) * 60)|int) }}
+            <div class="absolute -top-6 bottom-0 w-[2px] bg-accent-700 z-10 pointer-events-none"
+                 style="left: calc(216px + (100% - 216px) * {{ (now_hour/24)|round(4) }});">
+              <div class="absolute -top-1 left-1/2 -translate-x-1/2 -translate-y-full px-2 py-0.5 rounded-md font-mono text-[11px] font-bold text-white bg-accent-700 shadow-sm ring-2 ring-white dark:ring-zinc-900 whitespace-nowrap">
+                Hiện tại {{ "%02d:%02d" | format((now_hour|int), ((now_hour - (now_hour|int)) * 60)|int) }}
               </div>
             </div>
           </div>
@@ -487,8 +487,8 @@
     {% endif %}
   </section>
 
-  <!-- 4 stat tiles (Detailed view) -->
-  <section x-show="!simpleMode" x-transition class="grid grid-cols-2 md:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
+  <!-- 4 stat tiles (Detailed view — responsive sm:grid-cols-2 xl:grid-cols-4 so headings never clip!) -->
+  <section x-show="!simpleMode" x-transition class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-px bg-zinc-200 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
       <div class="text-xs text-zinc-500 dark:text-zinc-400">Số lần chạy hôm nay</div>
       <div class="font-mono text-2xl md:text-3xl font-semibold mt-1 num">{{ runs_today }}</div>
@@ -507,9 +507,9 @@
       <div class="text-xs text-zinc-500 mt-0.5">{{ ok_today }} / {{ runs_today }} lần</div>
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-        <span class="truncate">Lượng từ AI đã dùng</span>
-        <a href="/setup#budget" class="whitespace-nowrap shrink-0 text-accent-700 dark:text-accent-400 hover:underline font-medium">
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+        <span>Lượng từ AI đã dùng</span>
+        <a href="/setup#budget" class="whitespace-nowrap text-accent-700 dark:text-accent-400 hover:underline font-medium">
           {% if status and status.budget and status.budget.enabled %}Điều chỉnh →{% else %}Đặt hạn mức →{% endif %}
         </a>
       </div>
@@ -524,11 +524,11 @@
           {{ status.budget.pct|int }}% hạn mức {{ status.budget.period_label_vi }} (trần {{ status.budget.short_limit }})
         </div>
       {% else %}
-        <div class="text-xs text-zinc-500 mt-0.5">token hôm nay · chưa đặt trần</div>
+        <div class="text-xs text-zinc-500 mt-0.5">lượt từ hôm nay · chưa đặt giới hạn</div>
       {% endif %}
     </div>
     <div class="bg-white dark:bg-zinc-900 px-5 py-4">
-      <div class="text-xs text-zinc-500 dark:text-zinc-400">Thời gian xử lý TB</div>
+      <div class="text-xs text-zinc-500 dark:text-zinc-400">Thời gian xử lý trung bình</div>
       <div class="font-mono text-2xl md:text-3xl font-semibold mt-1 num">{{ avg_dur }}</div>
       <div class="text-xs text-zinc-500 mt-0.5">
         {% if max_dur %}lâu nhất {{ max_dur }}{% else %}chưa có dữ liệu{% endif %}
@@ -551,7 +551,7 @@
               <div class="font-mono text-[15px] font-semibold w-14 shrink-0">{{ q.time }}</div>
               <div class="flex-1 min-w-0">
                 <a href="/activities/{{ q.id }}" class="block text-sm font-medium truncate hover:text-accent-700 dark:hover:text-accent-400 transition-colors">{{ q.name }}</a>
-                <div class="text-xs text-zinc-500 truncate">{{ q.profile }} · {{ q.trigger }}</div>
+                <div class="text-xs text-zinc-500 truncate">{{ q.profile | profile_vi }} · {{ q.trigger }}</div>
               </div>
               <div class="font-mono text-xs text-zinc-500 shrink-0">{{ q.eta }}</div>
             </li>
@@ -627,7 +627,7 @@
           <i class="ph ph-check-circle text-2xl text-accent-500"></i>
           <p>Không có lỗi nào trong hôm nay.</p>
           {% if status and status.failure_alert_channel in ('', 'off') %}
-            <p class="text-xs text-zinc-400">Mẹo: Bật <strong>Báo tin khi lịch chạy bị lỗi</strong> trong <a href="/setup" class="underline text-accent-700 dark:text-accent-400">Cài đặt</a> để nhận thông báo qua Telegram/Email/Trình duyệt.</p>
+            <p class="text-xs text-zinc-400">Mẹo: Bật <strong>Báo tin khi lịch chạy gặp sự cố</strong> trong <a href="/setup" class="underline text-accent-700 dark:text-accent-400">Cài đặt</a> để nhận thông báo qua Telegram/Email/Trình duyệt.</p>
           {% endif %}
         </div>
       {% endif %}
@@ -663,7 +663,7 @@
               <th class="font-medium px-3 py-2.5">Thời điểm</th>
               <th class="font-medium px-3 py-2.5">Khả năng đã dùng</th>
               <th class="font-medium px-3 py-2.5 text-right">Thời lượng</th>
-              <th class="font-medium px-3 py-2.5 text-right">Token</th>
+              <th class="font-medium px-3 py-2.5 text-right">Lượt từ</th>
               <th class="font-medium px-5 py-2.5">Kết quả</th>
             </tr>
           </thead>
@@ -672,7 +672,7 @@
               <tr class="border-t border-zinc-100 dark:border-zinc-800 hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 transition-colors">
                 <td class="px-5 py-3">
                   <a href="/activities/{{ r.activity_id }}" class="block font-medium hover:text-accent-700 dark:hover:text-accent-400">{{ r.name }}</a>
-                  <div class="text-xs text-zinc-500">{{ r.profile }}</div>
+                  <div class="text-xs text-zinc-500">{{ r.profile | profile_vi }}</div>
                 </td>
                 <td class="font-mono text-[13px] px-3 py-3">{{ r.at }}</td>
                 <td class="text-xs text-zinc-700 dark:text-zinc-300 px-3 py-3 max-w-[230px] truncate" title="{{ r.tools }}">{{ r.tools_friendly }}</td>

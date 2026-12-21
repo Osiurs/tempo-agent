@@ -74,10 +74,39 @@ def _format_uptime(delta: timedelta) -> str:
     h, rem = divmod(rem, 3600)
     m, _ = divmod(rem, 60)
     if d:
-        return f"{d}d {h:02d}h"
+        return f"{d} ngày {h}g"
     if h:
-        return f"{h}h {m:02d}m"
-    return f"{m}m"
+        return f"{h}g {m:02d}p"
+    return f"{m} phút"
+
+
+_TZ_LABELS_VI = {
+    "Asia/Ho_Chi_Minh": "Việt Nam (GMT+7)",
+    "Asia/Saigon": "Việt Nam (GMT+7)",
+    "Asia/Bangkok": "GMT+7",
+    "UTC": "Quốc tế (UTC)",
+    "Asia/Tokyo": "Nhật Bản (GMT+9)",
+    "Asia/Singapore": "Singapore (GMT+8)",
+    "Europe/London": "London (Anh)",
+    "America/Los_Angeles": "Los Angeles (Mỹ)",
+}
+
+_PROFILE_LABELS_VI = {
+    "General": "Chung",
+    "Work": "Công việc",
+    "Personal": "Cá nhân",
+    "Default": "Mặc định",
+}
+
+
+def _timezone_vi(tz_name: str | None) -> str:
+    raw = (tz_name or "").strip()
+    return _TZ_LABELS_VI.get(raw, raw or "—")
+
+
+def _profile_name_vi(name: str | None) -> str:
+    raw = str(name or "").strip()
+    return _PROFILE_LABELS_VI.get(raw, raw or "?")
 
 
 def _cron_from_cfg(cfg) -> str | None:
@@ -198,12 +227,37 @@ def _error_raw(err) -> str:
     return _parse_error(err)["raw"]
 
 
-_MD_LINK = re.compile(r"\[([^\[\]\n]+?)\]\(((?:https?://|/api/files/download\?path=)[^\s\)\"'\<\>]+?)\)")
+_SAFE_INTERNAL_ROUTES = (
+    "/machines",
+    "/setup",
+    "/connectors",
+    "/inbox",
+    "/activities",
+    "/templates",
+    "/chat",
+    "/profiles",
+    "/executions",
+)
+_MD_LINK = re.compile(
+    r"\[([^\[\]\n]+?)\]\(((?:https?://|/api/files/download\?path=|/[a-z][a-z0-9_\-/]*(?:#[a-z0-9_\-]+)?)[^\s\)\"'\<\>]*)\)"
+)
+_MD_FENCE = re.compile(r"```([a-zA-Z0-9_+\-]*)\n([\s\S]*?)```")
 _MD_BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
 _MD_ITALIC = re.compile(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)")
 _MD_CODE = re.compile(r"`([^`\n]+?)`")
 _MD_H = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
 _MD_LI = re.compile(r"^\s*[-*]\s+(.+)$", re.MULTILINE)
+_MD_OLI = re.compile(r"^\s*(\d+)\.\s+(.+)$", re.MULTILINE)
+_TABLE_SEP_CELL = re.compile(r"^:?-{2,}:?$")
+
+
+def _is_safe_internal_route(url: str) -> bool:
+    base = url.split("#", 1)[0].split("?", 1)[0].rstrip("/") or "/"
+    if base in _SAFE_INTERNAL_ROUTES:
+        return True
+    if base.startswith("/activities/") and base[len("/activities/"):].isdigit():
+        return True
+    return False
 
 
 def _safe_md_link(match: re.Match) -> str:
@@ -217,6 +271,12 @@ def _safe_md_link(match: re.Match) -> str:
             f'<a href="{raw_url}" download '
             f'class="text-accent-700 dark:text-accent-400 underline font-semibold">{label}</a>'
         )
+    if raw_url.startswith("/") and _is_safe_internal_route(raw_url):
+        return (
+            f'<a href="{raw_url}" '
+            f'class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-50 dark:bg-accent-500/15 '
+            f'text-accent-700 dark:text-accent-300 hover:underline font-semibold text-[12.5px]">{label} →</a>'
+        )
     if not low_url.startswith(("http://", "https://")):
         return match.group(0)
     return (
@@ -225,19 +285,142 @@ def _safe_md_link(match: re.Match) -> str:
     )
 
 
+def _format_inline_md(s: str) -> str:
+    s = _MD_LINK.sub(_safe_md_link, s)
+    s = _MD_BOLD.sub(r"<strong>\1</strong>", s)
+    s = _MD_ITALIC.sub(r"<em>\1</em>", s)
+    s = _MD_CODE.sub(r'<code class="bg-zinc-200 dark:bg-zinc-800 rounded px-1 font-mono text-[11px]">\1</code>', s)
+    return s
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    parts = re.split(r"(?<!\\)\|", s)
+    return [p.replace(r"\|", "|").strip() for p in parts]
+
+
+def _is_md_table_sep(line: str) -> list[str] | None:
+    if "|" not in line:
+        return None
+    cells = _split_md_table_row(line)
+    if not cells or not all(_TABLE_SEP_CELL.match(c) for c in cells):
+        return None
+    aligns: list[str] = []
+    for c in cells:
+        if c.startswith(":") and c.endswith(":"):
+            aligns.append("text-center")
+        elif c.endswith(":"):
+            aligns.append("text-right")
+        else:
+            aligns.append("text-left")
+    return aligns
+
+
+def _extract_gfm_tables(text: str, placeholders: list[str]) -> str:
+    """Replace GFM pipe tables with compact single-line HTML table placeholders
+    (no internal newlines so `whitespace-pre-wrap` containers render cleanly)."""
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        if (
+            i + 1 < n
+            and "|" in lines[i]
+            and lines[i].strip()
+        ):
+            aligns = _is_md_table_sep(lines[i + 1])
+            headers = _split_md_table_row(lines[i]) if aligns else []
+            if aligns and headers and len(headers) >= 1 and len(aligns) == len(headers):
+                col_count = len(headers)
+                body_rows: list[list[str]] = []
+                j = i + 2
+                while j < n and "|" in lines[j] and lines[j].strip():
+                    if _is_md_table_sep(lines[j]) is not None:
+                        j += 1
+                        continue
+                    row_cells = _split_md_table_row(lines[j])
+                    if len(row_cells) < col_count:
+                        row_cells.extend([""] * (col_count - len(row_cells)))
+                    elif len(row_cells) > col_count:
+                        row_cells = row_cells[:col_count]
+                    body_rows.append(row_cells)
+                    j += 1
+
+                ths = "".join(
+                    f'<th class="px-3 py-2 font-semibold text-zinc-800 dark:text-zinc-100 '
+                    f'bg-zinc-100/90 dark:bg-zinc-800/90 border-b border-zinc-200 dark:border-zinc-700 '
+                    f'{aligns[c]}">{_format_inline_md(headers[c])}</th>'
+                    for c in range(col_count)
+                )
+                trs = []
+                for r_idx, r_cells in enumerate(body_rows):
+                    row_bg = (
+                        "bg-white dark:bg-zinc-900/60"
+                        if r_idx % 2 == 0
+                        else "bg-zinc-50/80 dark:bg-zinc-900/30"
+                    )
+                    tds = "".join(
+                        f'<td class="px-3 py-2 border-t border-zinc-200/80 dark:border-zinc-800 '
+                        f'text-zinc-700 dark:text-zinc-200 align-top {aligns[c]}">'
+                        f'{_format_inline_md(r_cells[c])}</td>'
+                        for c in range(col_count)
+                    )
+                    trs.append(f'<tr class="{row_bg}">{tds}</tr>')
+
+                table_html = (
+                    '<div class="overflow-x-auto my-2 rounded-xl border border-zinc-200 dark:border-zinc-800 whitespace-normal">'
+                    '<table class="min-w-full text-xs border-collapse">'
+                    f"<thead><tr>{ths}</tr></thead>"
+                    f'<tbody>{"".join(trs)}</tbody>'
+                    "</table></div>"
+                )
+                tok = f"\x00MD_BLOCK_{len(placeholders)}\x00"
+                placeholders.append(table_html)
+                out.append(tok)
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def _output_md(text) -> "Markup":
-    """Render minimal markdown in a trusted-size AI output: links, bold, italic,
-    inline code, headings, bullets. HTML-escapes first so raw tags/scripts can never execute."""
+    """Render safe GFM markdown in AI outputs: tables, fenced code blocks, links (external,
+    downloads, and safe internal app routes), bold, italic, inline code, headings, and lists.
+    Normalizes Unicode to NFC and HTML-escapes first so raw tags/scripts can never execute."""
+    import unicodedata
     from markupsafe import Markup, escape
     if text is None:
         return Markup("")
-    t = str(escape(str(text)))
-    t = _MD_LINK.sub(_safe_md_link, t)
-    t = _MD_BOLD.sub(r"<strong>\1</strong>", t)
-    t = _MD_ITALIC.sub(r"<em>\1</em>", t)
-    t = _MD_CODE.sub(r'<code class="bg-zinc-200 dark:bg-zinc-800 rounded px-1 font-mono text-[11px]">\1</code>', t)
+    norm = unicodedata.normalize("NFC", str(text)).replace("\r\n", "\n")
+    t = str(escape(norm))
+
+    placeholders: list[str] = []
+
+    def _stash_fence(m: re.Match) -> str:
+        code_body = m.group(2).strip("\n")
+        html_block = (
+            '<pre class="my-2 p-3 rounded-xl bg-zinc-900 text-zinc-100 font-mono text-xs '
+            f'overflow-x-auto whitespace-pre"><code>{code_body}</code></pre>'
+        )
+        tok = f"\x00MD_BLOCK_{len(placeholders)}\x00"
+        placeholders.append(html_block)
+        return tok
+
+    t = _MD_FENCE.sub(_stash_fence, t)
+    t = _extract_gfm_tables(t, placeholders)
+    t = _format_inline_md(t)
     t = _MD_H.sub(lambda m: f'<div class="font-semibold text-zinc-800 dark:text-zinc-200 mt-2">{m.group(2)}</div>', t)
     t = _MD_LI.sub(r'<div class="pl-3 before:content-[\'•\'] before:text-zinc-400 before:mr-1.5">\1</div>', t)
+    t = _MD_OLI.sub(r'<div class="pl-3"><span class="font-semibold text-zinc-500 mr-1.5">\1.</span>\2</div>', t)
+
+    for idx, block_html in enumerate(placeholders):
+        t = t.replace(f"\x00MD_BLOCK_{idx}\x00", block_html)
     return Markup(t)
 
 
@@ -248,6 +431,7 @@ templates.env.filters["error_user"] = _error_user
 templates.env.filters["error_raw"] = _error_raw
 templates.env.filters["tool_label"] = tool_registry.friendly_tool_label
 templates.env.filters["output_md"] = _output_md
+templates.env.filters["profile_vi"] = _profile_name_vi
 
 router = APIRouter(include_in_schema=False)
 
@@ -363,6 +547,7 @@ def _system_status(request: Request | None = None) -> dict:
         "version": ver,
         "model": model,
         "timezone": config.timezone,
+        "timezone_vi": _timezone_vi(config.timezone),
         "uptime": uptime,
         "scheduler_running": is_scheduler_running(),
         "llm_configured": llm_ok,
@@ -615,12 +800,14 @@ def _build_queue(activities, profiles, limit=4):
 
 
 def _enrich_activity_cards(activities: list[dict], profiles: list[dict], all_activities: list[dict] | None = None) -> list[dict]:
-    """Attach profile name, chain target, last execution summary, and next run time to activity dicts."""
+    """Attach profile name, profile_enabled state, chain target, last execution summary, and next run time."""
     _attach_profile_names(activities, profiles, all_activities=all_activities)
     pmap = {p["id"]: p for p in profiles}
     latest_map = db.get_latest_executions_by_activity()
     now = _now_local()
     for a in activities:
+        parent_p = pmap.get(a["profile_id"])
+        a["profile_enabled"] = bool(parent_p.get("enabled", True)) if parent_p is not None else True
         conds = a.get("conditions") if isinstance(a.get("conditions"), dict) else {}
         a["require_approval"] = bool(conds.get("require_approval"))
         last_ex = latest_map.get(a["id"])
@@ -630,7 +817,7 @@ def _enrich_activity_cards(activities: list[dict], profiles: list[dict], all_act
         else:
             a["last_status"] = None
             a["last_at"] = None
-        nxt_dt, _ = _next_fire_for_activity(a, pmap.get(a["profile_id"]), now)
+        nxt_dt, _ = _next_fire_for_activity(a, parent_p, now)
         a["next_run_short"] = nxt_dt.strftime("%H:%M · %d/%m") if nxt_dt else None
     return activities
 
@@ -1138,13 +1325,31 @@ def page_connectors(request: Request):
 def page_machines(request: Request):
     from agent import mcp_bridge
     from api.auth import is_https_request
-    from api.mcp import _safe_public_http_base, available_native_installers
+    from api.mcp import _safe_public_http_base, available_native_installers, format_pair_code_display
 
+    now_utc = datetime.now(timezone.utc)
     machines = []
     for m in db.list_machines():
+        raw_code = m.get("pair_code")
+        expired = False
+        if raw_code and m.get("pair_expires_at"):
+            try:
+                exp_dt = datetime.fromisoformat(str(m["pair_expires_at"]).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                expired = now_utc > exp_dt
+            except ValueError:
+                expired = False
+        try:
+            q_cnt = db.count_queued_machine_tasks(m["id"])
+        except Exception:
+            q_cnt = 0
         machines.append({
             **m,
             "online": mcp_bridge.get_session(m["id"]) is not None,
+            "pair_code_display": format_pair_code_display(raw_code) if raw_code else "",
+            "pair_expired": expired,
+            "queued_count": q_cnt,
             "last_seen_local": _to_local(m.get("last_seen_at")) if m.get("last_seen_at") else "",
         })
     ws_host = (
@@ -1170,11 +1375,22 @@ def page_machines(request: Request):
 # ==================== Conversational Assistant (/chat) ====================
 
 @router.get("/chat", response_class=HTMLResponse)
-def page_chat(request: Request):
+def page_chat(request: Request, thread: int | None = None):
     from agent import mcp_bridge
     from agent.assistant import enrich_chat_message_approvals
 
-    rows = db.list_chat_messages(limit=60)
+    raw_threads = db.list_chat_threads(limit=30)
+    threads = [
+        {
+            **t,
+            "updated_local": _to_local(t.get("updated_at"), "%H:%M · %d/%m") if t.get("updated_at") else "",
+        }
+        for t in raw_threads
+    ]
+    valid_ids = {t["id"] for t in threads}
+    active_tid = int(thread) if (thread and int(thread) in valid_ids) else (threads[0]["id"] if threads else 1)
+
+    rows = db.list_chat_messages(limit=60, thread_id=active_tid)
     messages = []
     for r in rows:
         enriched = enrich_chat_message_approvals(r)
@@ -1193,6 +1409,9 @@ def page_chat(request: Request):
         request,
         "chat.html",
         initial_messages=messages,
+        threads=threads,
+        active_thread_id=active_tid,
+        app_timezone=config.timezone,
         online_machines=online_machines,
         assistant_memory=mem.get("content") or "",
     )

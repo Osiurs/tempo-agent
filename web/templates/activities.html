@@ -4,6 +4,8 @@
 {% block content %}
 <div class="space-y-6" x-data="{ search: '', statusFilter: 'all', showOnePrompt: false }">
 
+  {% include 'partials/automation_tabs.html' %}
+
   <!-- Header -->
   <section class="flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0 flex-1">
@@ -11,7 +13,7 @@
         <i class="ph ph-lightning text-sm"></i>
         <span>CÔNG VIỆC TỰ ĐỘNG</span>
       </div>
-      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Công việc của bạn</h1>
+      <h1 class="text-3xl md:text-4xl font-semibold tracking-tight">Công việc tự động</h1>
       <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400 max-w-prose">
         Mỗi việc là một nhiệm vụ bạn giao cho trợ lý AI: có thể tạo nhanh bằng 1 câu nói, chọn từ Thư viện mẫu hoặc tuỳ chỉnh chi tiết.
       </p>
@@ -60,25 +62,26 @@
         </a>
         {% for p in profiles %}
           <a href="/activities?profile={{ p.id }}"
-             class="px-3 py-1.5 rounded-full border transition-colors font-medium
+             class="px-3 py-1.5 rounded-full border transition-colors font-medium inline-flex items-center gap-1.5
                     {% if current_profile == p.id %}
                       bg-zinc-900 dark:bg-zinc-100 text-zinc-50 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100
                     {% else %}
                       bg-transparent border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300
                     {% endif %}">
-            {{ p.name }}
+            <span>{{ p.name | profile_vi }}</span>
+            {% if not p.enabled %}<span class="text-[10px] opacity-75">(đang tắt)</span>{% endif %}
           </a>
         {% endfor %}
         <a href="/profiles" title="Quản lý nhóm & khung giờ hoạt động"
            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-zinc-500 hover:text-accent-700 dark:hover:text-accent-400">
-          <i class="ph ph-clock"></i> <span>Khung giờ nhóm</span>
+          <i class="ph ph-clock"></i> <span>Nhóm &amp; Khung giờ</span>
         </a>
       {% endif %}
     </div>
 
     {% if activities %}
     <div class="flex items-center gap-2 w-full sm:w-auto">
-      <div class="relative flex-1 sm:w-56">
+      <div class="relative flex-1 sm:w-72">
         <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-xs"></i>
         <input type="search" x-model="search" placeholder="Tìm theo tên hoặc yêu cầu..."
                class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs focus:outline-none focus:border-accent-500">

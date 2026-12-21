@@ -479,7 +479,7 @@ def test_token_budget_visible_on_sidebar_and_dashboard(client):
     r1 = client.get("/")
     assert r1.status_code == 200
     assert "/setup#budget" in r1.text
-    assert "Chưa đặt · Bật" in r1.text
+    assert "Không giới hạn · Đặt mức" in r1.text
     assert "Đặt hạn mức →" in r1.text
 
     # Once configured, Sidebar & Dashboard KPI tile display active percentage & compact limit

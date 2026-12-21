@@ -1211,6 +1211,12 @@ class _AssistantChatIn(_BM):
     message: str = _Field("", max_length=8000)
     require_approval: bool = False
     attachments: list[dict] | None = None
+    thread_id: int | None = None
+    regenerate: bool = False
+
+
+class _AssistantThreadCreateIn(_BM):
+    title: str = _Field("Cuộc trò chuyện mới", max_length=80)
 
 
 class _AssistantUploadIn(_BM):
@@ -1240,6 +1246,34 @@ def api_get_assistant_memory():
 @app.delete("/api/assistant/memory")
 def api_clear_assistant_memory():
     db.clear_assistant_memory()
+    return {"ok": True}
+
+
+@app.get("/api/assistant/threads")
+def api_list_assistant_threads():
+    from api.web import _to_local
+    rows = db.list_chat_threads(limit=30)
+    items = [
+        {
+            **r,
+            "updated_local": _to_local(r.get("updated_at"), "%H:%M · %d/%m") if r.get("updated_at") else "",
+        }
+        for r in rows
+    ]
+    return {"ok": True, "threads": items}
+
+
+@app.post("/api/assistant/threads")
+def api_create_assistant_thread(data: _AssistantThreadCreateIn | None = None):
+    from api.web import _to_local
+    t = db.create_chat_thread(title=(data.title if data else "Cuộc trò chuyện mới"))
+    t["updated_local"] = _to_local(t.get("updated_at"), "%H:%M · %d/%m") if t.get("updated_at") else ""
+    return {"ok": True, "thread": t}
+
+
+@app.delete("/api/assistant/threads/{thread_id}")
+def api_delete_assistant_thread(thread_id: int):
+    db.delete_chat_thread(thread_id)
     return {"ok": True}
 
 
@@ -1309,10 +1343,10 @@ async def api_assistant_upload(data: _AssistantUploadIn):
 
 
 @app.get("/api/assistant/history")
-def api_assistant_history(limit: int = 50):
+def api_assistant_history(limit: int = 50, thread_id: int | None = None):
     from agent.assistant import enrich_chat_message_approvals
     from api.web import _output_md, _to_local
-    rows = db.list_chat_messages(limit=max(1, min(int(limit or 50), 200)))
+    rows = db.list_chat_messages(limit=max(1, min(int(limit or 50), 200)), thread_id=thread_id)
     items = []
     for r in rows:
         enriched = enrich_chat_message_approvals(r)
@@ -1325,20 +1359,22 @@ def api_assistant_history(limit: int = 50):
 
 
 @app.delete("/api/assistant/history")
-def api_clear_assistant_history():
-    deleted = db.clear_chat_messages()
+def api_clear_assistant_history(thread_id: int | None = None):
+    deleted = db.clear_chat_messages(thread_id=thread_id)
     return {"ok": True, "deleted": deleted}
 
 
 @app.post("/api/assistant/chat")
 async def api_assistant_chat(data: _AssistantChatIn):
     from agent.assistant import run_assistant_turn
-    if not (data.message or "").strip() and not data.attachments:
+    if not (data.message or "").strip() and not data.attachments and not data.regenerate:
         raise HTTPException(422, "Vui lòng nhập nội dung hoặc đính kèm tệp.")
     res = await run_assistant_turn(
         data.message,
         require_approval=bool(data.require_approval),
         attachments=data.attachments,
+        thread_id=data.thread_id,
+        regenerate=bool(data.regenerate),
     )
     if isinstance(res, dict) and res.get("status") == "blocked":
         return JSONResponse(status_code=429, content=res)
@@ -1351,7 +1387,7 @@ async def api_assistant_chat_stream(data: _AssistantChatIn):
     from fastapi.responses import StreamingResponse
     from agent.assistant import stream_assistant_turn
 
-    if not (data.message or "").strip() and not data.attachments:
+    if not (data.message or "").strip() and not data.attachments and not data.regenerate:
         raise HTTPException(422, "Vui lòng nhập nội dung hoặc đính kèm tệp.")
 
     async def _sse_gen():
@@ -1359,6 +1395,8 @@ async def api_assistant_chat_stream(data: _AssistantChatIn):
             data.message,
             require_approval=bool(data.require_approval),
             attachments=data.attachments,
+            thread_id=data.thread_id,
+            regenerate=bool(data.regenerate),
         ):
             yield f"data: {_json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
         yield "data: [DONE]\n\n"

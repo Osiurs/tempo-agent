@@ -31,11 +31,28 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 PAIR_CODE_TTL_SECONDS = 15 * 60       # 15 minutes
-PAIR_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # dropped look-alikes 0/O/1/I/L
+
+
+def normalize_pair_code(raw: str | None) -> str:
+    """Normalize a 6-digit (or legacy alphanumeric) pair code by stripping spaces and hyphens."""
+    import re
+    return re.sub(r"[\s\-]+", "", (raw or "").strip().upper())
+
+
+def format_pair_code_display(code: str | None) -> str:
+    clean = normalize_pair_code(code)
+    if len(clean) == 6:
+        return f"{clean[:3]}-{clean[3:]}"
+    return clean
 
 
 def _new_pair_code() -> str:
-    return "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(6))
+    """Generate a TV/Zalo-style 6-digit numeric pairing code (e.g. '482915', displayed as '482-915')."""
+    for _ in range(12):
+        cand = f"{secrets.randbelow(900_000) + 100_000:06d}"
+        if db.get_machine_by_pair_code(cand) is None:
+            return cand
+    return f"{secrets.randbelow(900_000) + 100_000:06d}"
 
 
 def _new_token() -> str:
@@ -62,7 +79,9 @@ class MachineReadPublic(BaseModel):
     online: bool
     tools: list[dict]
     pair_code: str | None = None
+    pair_code_display: str | None = None
     pair_expires_at: str | None = None
+    queued_count: int = 0
 
 
 class MachineUpdate(BaseModel):
@@ -72,6 +91,11 @@ class MachineUpdate(BaseModel):
 
 def _to_public(row: dict) -> dict:
     online = mcp_bridge.get_session(row["id"]) is not None
+    raw_code = row.get("pair_code")
+    try:
+        q_cnt = db.count_queued_machine_tasks(row["id"])
+    except Exception:
+        q_cnt = 0
     return {
         "id": row["id"],
         "name": row["name"],
@@ -81,8 +105,10 @@ def _to_public(row: dict) -> dict:
         "last_seen_at": row.get("last_seen_at"),
         "online": online,
         "tools": row.get("tools") or [],
-        "pair_code": row.get("pair_code"),
+        "pair_code": raw_code,
+        "pair_code_display": format_pair_code_display(raw_code) if raw_code else None,
         "pair_expires_at": row.get("pair_expires_at"),
+        "queued_count": q_cnt,
     }
 
 
@@ -93,7 +119,7 @@ def list_machines() -> list[dict]:
 
 @router.post("/api/machines")
 def create_machine_pairing(data: MachineCreate) -> dict:
-    """Generate a one-time pair code + long-lived token for a new machine."""
+    """Generate a one-time 6-digit pair code + long-lived token for a new machine."""
     name = (data.name or "").strip()
     if not name:
         raise HTTPException(400, "name không được để trống")
@@ -104,10 +130,20 @@ def create_machine_pairing(data: MachineCreate) -> dict:
                                     pair_expires_at=expires_at)
     row = db.get_machine(mid) or {}
     public = _to_public(row)
-    # Only this response ever exposes the token — the UI needs it to show the
-    # install command to the user. From here on the UI shows only the pair code.
     public["token"] = token
     return public
+
+
+@router.post("/api/machines/{machine_id}/refresh-code")
+def refresh_machine_code(machine_id: int) -> dict:
+    """Issue a fresh 15-minute 6-digit pairing code for an existing machine card."""
+    if not db.get_machine(machine_id):
+        raise HTTPException(404, "Không thấy máy")
+    code = _new_pair_code()
+    expires_at = _utc_iso(datetime.now(timezone.utc) + timedelta(seconds=PAIR_CODE_TTL_SECONDS))
+    db.refresh_machine_pair_code(machine_id, pair_code=code, pair_expires_at=expires_at)
+    row = db.get_machine(machine_id) or {}
+    return _to_public(row)
 
 
 @router.patch("/api/machines/{machine_id}")
@@ -151,9 +187,10 @@ def _authenticate(code: str | None, token: str | None) -> tuple[dict | None, str
             return None, "máy đã bị tắt trong Tempo"
         return row, ""
     if code:
-        row = db.get_machine_by_pair_code(code.strip().upper())
+        norm_code = normalize_pair_code(code)
+        row = db.get_machine_by_pair_code(norm_code) if norm_code else None
         if row is None:
-            return None, "mã pair không hợp lệ"
+            return None, "mã ghép 6 số không hợp lệ"
         expires_at = row.get("pair_expires_at")
         if expires_at:
             try:
@@ -161,7 +198,7 @@ def _authenticate(code: str | None, token: str | None) -> tuple[dict | None, str
                 if exp.tzinfo is None:
                     exp = exp.replace(tzinfo=timezone.utc)
                 if datetime.now(timezone.utc) > exp:
-                    return None, "mã pair đã hết hạn — tạo mã mới trong UI"
+                    return None, "mã ghép đã hết hạn (15 phút) — hãy bấm Lấy mã 6 số mới trên trang web"
             except ValueError:
                 pass
         return row, ""
@@ -324,6 +361,7 @@ async def _discover_tools(session: mcp_bridge.MCPSession) -> None:
         tools = await session.list_tools()
         mcp_bridge.refresh_machine_tools(session.machine_id, tools)
         log.info("machine %s registered %d tools", session.machine_id, len(tools))
+        await mcp_bridge.flush_offline_queue(session)
     except mcp_bridge.MCPRemoteError as e:
         # Common & benign: pair_once closes its WS right after receiving the token,
         # so this call races with disconnect. The real serve session will try again.
@@ -357,7 +395,8 @@ def _safe_public_http_base(request) -> str:
 
 def _sanitize_pair_code_param(code: str | None) -> str:
     import re
-    m = re.match(r"^([A-Z0-9]{1,12})", (code or "").strip().upper())
+    norm = normalize_pair_code(code)
+    m = re.match(r"^([A-Z0-9]{1,12})", norm)
     return m.group(1) if m else ""
 
 
@@ -383,24 +422,53 @@ def find_native_binary(platform_key: str) -> Path | None:
     return None
 
 
+def configured_installer_urls() -> dict[str, str]:
+    """Return external download URLs for pre-built `.exe` / `.dmg` / Linux installers if configured."""
+    import os
+    env_map = {
+        "windows": (os.getenv("TEMPO_COMPANION_WINDOWS_URL") or "").strip(),
+        "macos": (os.getenv("TEMPO_COMPANION_MACOS_URL") or "").strip(),
+        "linux": (os.getenv("TEMPO_COMPANION_LINUX_URL") or "").strip(),
+    }
+    base_rel = (os.getenv("TEMPO_COMPANION_RELEASES_URL") or "").strip().rstrip("/")
+    if base_rel:
+        for k, (fname, _) in _NATIVE_BIN_CANDIDATES.items():
+            if not env_map[k]:
+                env_map[k] = f"{base_rel}/{fname}"
+    return env_map
+
+
 def available_native_installers() -> dict[str, bool]:
-    return {k: (find_native_binary(k) is not None) for k in _NATIVE_BIN_CANDIDATES}
+    ext_urls = configured_installer_urls()
+    return {
+        k: (find_native_binary(k) is not None or bool(ext_urls.get(k)))
+        for k in _NATIVE_BIN_CANDIDATES
+    }
 
 
 @router.get("/tempo-local/native/{platform_key}")
 def download_native_companion_binary(platform_key: str):
     """Serve pre-built standalone System Tray executable (.exe / .dmg / Linux binary) when built."""
-    from fastapi.responses import FileResponse
+    from fastapi.responses import FileResponse, RedirectResponse
     key = (platform_key or "").strip().lower()
     spec = _NATIVE_BIN_CANDIDATES.get(key)
     path = find_native_binary(key)
-    if not spec or path is None:
-        raise HTTPException(
-            404,
-            "Chưa có bản đóng gói sẵn cho hệ điều hành này trên máy chủ (hãy dùng bộ mở 1 chạm .bat / .command hoặc chạy tempo-local/build_companion.py).",
-        )
-    fname, media = spec
-    return FileResponse(path=str(path), filename=fname, media_type=media)
+    if spec and path is not None:
+        fname, media = spec
+        return FileResponse(path=str(path), filename=fname, media_type=media)
+    ext_url = configured_installer_urls().get(key, "")
+    if spec and ext_url.startswith(("https://", "http://")):
+        return RedirectResponse(url=ext_url, status_code=302)
+    raise HTTPException(
+        404,
+        "Chưa có bộ cài đóng gói sẵn (.exe / .dmg) cho hệ điều hành này trên máy chủ. Quản trị viên có thể đặt TempoCompanion.exe / TempoCompanion.dmg vào storage/bin/ hoặc chạy GitHub Actions 'Build Tempo Companion Desktop Apps'.",
+    )
+
+
+@router.get("/tempo-local/installer/{platform_key}")
+def download_companion_installer(platform_key: str):
+    """User-facing installer endpoint for `/machines` (.exe / .dmg / Linux binary)."""
+    return download_native_companion_binary(platform_key)
 
 
 @router.get("/tempo-local/client.py")

@@ -1,0 +1,25 @@
+{% set cur = request.url.path %}
+{% set auto_tabs = [
+    ('/activities', 'Công việc tự động', 'ph-lightning',             (nav_counts.activities if nav_counts else none)),
+    ('/templates',  'Thư viện mẫu',      'ph-books',                 none),
+    ('/profiles',   'Nhóm & Khung giờ',  'ph-stack',                 (nav_counts.profiles if nav_counts else none)),
+    ('/executions', 'Nhật ký chạy',      'ph-list-magnifying-glass', none),
+] %}
+<nav aria-label="Phân khu Tự động hóa" class="mb-5 flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-zinc-200/80 dark:border-zinc-800">
+  {% for url, label, icon, cnt in auto_tabs %}
+    {% set active = (cur == url) or (url == '/activities' and cur.startswith('/activities/')) %}
+    <a href="{{ url }}"
+       class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors
+              {% if active %}
+                border-accent-600 text-accent-700 dark:text-accent-400 font-semibold bg-accent-50/50 dark:bg-accent-500/10
+              {% else %}
+                border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100/60 dark:hover:bg-zinc-900
+              {% endif %}">
+      <i class="ph {{ icon }} text-sm"></i>
+      <span>{{ label }}</span>
+      {% if cnt is not none %}
+        <span class="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono {% if active %}bg-accent-100 dark:bg-accent-500/20 text-accent-800 dark:text-accent-300{% else %}bg-zinc-100 dark:bg-zinc-800 text-zinc-500{% endif %}">{{ cnt }}</span>
+      {% endif %}
+    </a>
+  {% endfor %}
+</nav>

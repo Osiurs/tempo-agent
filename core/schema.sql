@@ -104,6 +104,20 @@ CREATE TABLE IF NOT EXISTS machines (
 CREATE INDEX IF NOT EXISTS idx_machines_token ON machines(token);
 CREATE INDEX IF NOT EXISTS idx_machines_pair_code ON machines(pair_code);
 
+-- Offline queue for paired machines: stores notifications & Server-generated files
+-- while the user's PC is turned off, auto-delivering as soon as it reconnects.
+CREATE TABLE IF NOT EXISTS machine_queue (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id   INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    tool_name    TEXT    NOT NULL,
+    arguments    TEXT    NOT NULL DEFAULT '{}',
+    status       TEXT    NOT NULL DEFAULT 'queued', -- queued | delivered | failed
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    delivered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_machine_queue_pending ON machine_queue(machine_id, status, id ASC);
+
 -- Per-activity short-term memory to avoid duplicate alerts/summaries across runs.
 CREATE TABLE IF NOT EXISTS activity_memory (
     activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
@@ -141,9 +155,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, id DESC);
 
--- Conversational Assistant chat history (multi-turn interactive assistant).
+-- Conversational Assistant threads & chat history (multi-conversation support).
+CREATE TABLE IF NOT EXISTS chat_threads (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT    NOT NULL DEFAULT 'Cuộc trò chuyện mới',
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id    INTEGER NOT NULL DEFAULT 1,
     role         TEXT    NOT NULL,          -- 'user' | 'assistant'
     content      TEXT    NOT NULL DEFAULT '',
     actions_json TEXT    NOT NULL DEFAULT '[]',
@@ -152,6 +174,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id);
 
 -- Long-term personal memory for the Conversational Assistant (/chat & 2-way Telegram).
 CREATE TABLE IF NOT EXISTS assistant_memory (

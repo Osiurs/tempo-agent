@@ -81,15 +81,20 @@ def _clean_placeholder(val: str) -> str:
     return "" if s.startswith("__TEMPO_") and s.endswith("__") else s
 
 
+def normalize_pair_code(val: str) -> str:
+    """Normalize a 6-digit code like '482-915' or '482 915' into '482915'."""
+    return "".join(ch for ch in (val or "").strip().upper() if not ch.isspace() and ch != "-")
+
+
 def parse_deep_link(uri: str) -> tuple[str, str]:
-    """Parse `tempo://pair?server=https://...&code=ABC123` into (server, code)."""
+    """Parse `tempo://pair?server=https://...&code=482915` into (server, code)."""
     raw = (uri or "").strip()
     if not raw.lower().startswith("tempo://"):
         return "", ""
     parsed = urlparse(raw)
     qs = parse_qs(parsed.query)
     srv = (qs.get("server", [""])[0] or "").strip()
-    code = (qs.get("code", [""])[0] or "").strip().upper()
+    code = normalize_pair_code(qs.get("code", [""])[0] or "")
     return srv, code
 
 
@@ -557,7 +562,7 @@ async def do_pair(server: str, code: str, on_log=None) -> int:
         if on_log:
             on_log(msg)
 
-    clean_code = (code or "").strip().upper()
+    clean_code = normalize_pair_code(code)
     async with websockets.connect(_ws_url(server), max_size=MAX_WS_FRAME_BYTES, **_ws_headers(code=clean_code)) as ws:
         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
         if msg.get("method") != "auth/ok":
@@ -586,7 +591,7 @@ async def do_run(extra_dirs: list[str] | None = None, stop_event: asyncio.Event 
 
     cfg = _load_cfg()
     if not cfg.get("server") or not cfg.get("token"):
-        _emit("✗ Chưa ghép máy. Hãy nhập Mã ghép nối 6 ký tự trước.")
+        _emit("✗ Chưa ghép máy. Hãy nhập Mã ghép nối 6 chữ số trước.")
         if on_status:
             on_status("unpaired")
         return 1
@@ -667,15 +672,25 @@ def _set_autostart(enabled: bool) -> bool:
     parts = _launch_command_parts()
     try:
         if sys.platform in ("win32", "cygwin"):
+            # Clean up any legacy Startup .bat file so no CMD window ever flashes on login
             appdata = os.environ.get("APPDATA")
-            if not appdata:
-                return False
-            bat = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "TempoCompanion.bat"
-            if enabled:
-                quoted = " ".join(f'"{p}"' for p in parts)
-                bat.write_text(f'@echo off\r\nstart "" {quoted}\r\n', encoding="utf-8")
-            elif bat.exists():
-                bat.unlink()
+            if appdata:
+                legacy_bat = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "TempoCompanion.bat"
+                if legacy_bat.exists():
+                    try:
+                        legacy_bat.unlink()
+                    except Exception:
+                        pass
+            import winreg  # type: ignore[import-not-found]
+            quoted = " ".join(f'"{p}"' for p in parts)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as rk:
+                if enabled:
+                    winreg.SetValueEx(rk, "TempoCompanion", 0, winreg.REG_SZ, quoted)
+                else:
+                    try:
+                        winreg.DeleteValue(rk, "TempoCompanion")
+                    except FileNotFoundError:
+                        pass
             return True
         if sys.platform == "darwin":
             plist = Path.home() / "Library" / "LaunchAgents" / "com.tempo.companion.plist"
@@ -767,7 +782,7 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
     embedded_srv = _clean_placeholder(DEFAULT_SERVER)
     embedded_code = _clean_placeholder(DEFAULT_PAIR_CODE)
     eff_server = (initial_server or "").strip() or embedded_srv
-    eff_code = ((initial_code or "").strip() or embedded_code).upper()
+    eff_code = normalize_pair_code((initial_code or "").strip() or embedded_code)
 
     try:
         if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -792,10 +807,10 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
 
     root = tk.Tk()
     root.title("Tempo Companion — Kết nối Máy tính cá nhân")
-    root.geometry("560x540")
+    root.geometry("560x550")
     root.configure(padx=16, pady=14)
 
-    status_var = tk.StringVar(value="⚪ Chưa kết nối")
+    status_var = tk.StringVar(value="⚪ Chưa kết nối — Nhập mã 6 chữ số hiển thị trên Web")
     server_var = tk.StringVar(value=default_srv)
     code_var = tk.StringVar(value=eff_code)
     autostart_var = tk.BooleanVar(value=bool(cfg.get("autostart", False)))
@@ -805,14 +820,33 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
     status_lbl = tk.Label(root, textvariable=status_var, font=("Segoe UI", 10, "bold"), fg="#047857")
     status_lbl.pack(anchor="w", pady=(2, 10))
 
-    frm = tk.Frame(root)
-    frm.pack(fill="x")
-    tk.Label(frm, text="Địa chỉ máy chủ Tempo:").grid(row=0, column=0, sticky="w", pady=3)
-    tk.Entry(frm, textvariable=server_var, width=44).grid(row=0, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
+    pair_box = tk.LabelFrame(root, text=" Ghép nối nhanh bằng Mã 6 chữ số (như đăng nhập Zalo / TV) ", padx=10, pady=8)
+    pair_box.pack(fill="x")
 
-    tk.Label(frm, text="Mã ghép máy (6 ký tự):").grid(row=1, column=0, sticky="w", pady=3)
-    tk.Entry(frm, textvariable=code_var, width=18, font=("Consolas", 11, "bold")).grid(row=1, column=1, sticky="w", padx=(8, 0), pady=3)
-    frm.columnconfigure(1, weight=1)
+    code_row = tk.Frame(pair_box)
+    code_row.pack(fill="x")
+    tk.Label(code_row, text="Mã ghép 6 chữ số:", font=("Segoe UI", 10, "bold")).pack(side="left")
+    tk.Entry(code_row, textvariable=code_var, width=14, justify="center", font=("Consolas", 14, "bold")).pack(side="left", padx=(10, 8))
+    tk.Label(code_row, text="(VD: 482-915)", fg="#71717a", font=("Segoe UI", 9)).pack(side="left")
+
+    srv_frame = tk.Frame(pair_box)
+    tk.Label(srv_frame, text="Trang web Tempo:").pack(side="left")
+    tk.Entry(srv_frame, textvariable=server_var, width=38).pack(side="left", padx=(8, 0), fill="x", expand=True)
+
+    if not default_srv:
+        srv_frame.pack(fill="x", pady=(6, 0))
+    else:
+        srv_hint_row = tk.Frame(pair_box)
+        srv_hint_row.pack(fill="x", pady=(4, 0))
+        tk.Label(srv_hint_row, text=f"Máy chủ: {default_srv}", fg="#71717a", font=("Segoe UI", 8)).pack(side="left")
+        tk.Button(
+            srv_hint_row,
+            text="Đổi máy chủ",
+            font=("Segoe UI", 8),
+            relief="flat",
+            fg="#047857",
+            command=lambda: (srv_hint_row.pack_forget(), srv_frame.pack(fill="x", pady=(6, 0))),
+        ).pack(side="right")
 
     # Multi-folder graphical allowlist section
     dir_sec = tk.LabelFrame(root, text=" Các thư mục cho phép Trợ lý AI hỗ trợ (An toàn, tự chặn tệp mật) ", padx=8, pady=6)
@@ -860,7 +894,8 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
     dir_btns = tk.Frame(dir_sec)
     dir_btns.pack(fill="x")
     tk.Button(dir_btns, text="+ Chọn thư mục...", command=_pick_folder).pack(side="left")
-    tk.Button(dir_btns, text="+ Downloads", command=lambda: _add_dir_path(str(Path.home() / "Downloads"))).pack(side="left", padx=4)
+    tk.Button(dir_btns, text="+ Tải xuống", command=lambda: _add_dir_path(str(Path.home() / "Downloads"))).pack(side="left", padx=4)
+    tk.Button(dir_btns, text="+ Tài liệu", command=lambda: _add_dir_path(str(Path.home() / "Documents"))).pack(side="left", padx=(0, 4))
     tk.Button(dir_btns, text="+ Desktop", command=lambda: _add_dir_path(str(Path.home() / "Desktop"))).pack(side="left")
     tk.Button(dir_btns, text="Bỏ mục chọn", command=_remove_selected_folder).pack(side="right")
 
@@ -870,9 +905,9 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
         cur["autostart"] = bool(autostart_var.get() and ok)
         _save_cfg(cur)
 
-    tk.Checkbutton(root, text="Tự động mở kết nối ngầm khi bật máy tính", variable=autostart_var, command=_toggle_autostart).pack(anchor="w", pady=(4, 4))
+    tk.Checkbutton(root, text="Tự động mở kết nối ngầm ở khay hệ thống khi bật máy", variable=autostart_var, command=_toggle_autostart).pack(anchor="w", pady=(4, 4))
 
-    log_box = tk.Text(root, height=7, state="disabled", font=("Consolas", 9), bg="#f4f4f5")
+    log_box = tk.Text(root, height=6, state="disabled", font=("Consolas", 9), bg="#f4f4f5")
     log_box.pack(fill="both", expand=True, pady=(2, 10))
 
     worker_state: dict = {"loop": None, "stop": None, "thread": None, "tray": None}
@@ -891,8 +926,8 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
             "online": ("🟢 Đang trực tuyến — Trợ lý Tempo đã sẵn sàng!", "#047857"),
             "connecting": ("🟡 Đang kết nối tới máy chủ Tempo...", "#b45309"),
             "reconnecting": ("🟡 Mất mạng tạm thời — đang tự kết nối lại...", "#b45309"),
-            "auth_failed": ("🔴 Mã kết nối hết hạn — hãy nhập mã ghép 6 ký tự mới", "#be123c"),
-            "unpaired": ("⚪ Chưa ghép nối — nhập mã 6 ký tự rồi bấm Kết nối", "#52525b"),
+            "auth_failed": ("🔴 Mã ghép 6 số hết hạn — hãy lấy mã 6 số mới trên trang web", "#be123c"),
+            "unpaired": ("⚪ Chưa ghép nối — nhập mã 6 chữ số rồi bấm Kết nối", "#52525b"),
         }
         txt, col = mapping.get(st, ("⚪ Đã dừng", "#52525b"))
         root.after(0, lambda: (status_var.set(txt), status_lbl.configure(fg=col)))
@@ -904,10 +939,11 @@ def run_gui(initial_server: str = "", initial_code: str = "") -> int:
 
     def _start_connect() -> None:
         srv = server_var.get().strip()
-        code = code_var.get().strip().upper()
+        code = normalize_pair_code(code_var.get())
         folders = _current_dirs()
         if not srv:
-            messagebox.showwarning("Thiếu địa chỉ", "Vui lòng nhập địa chỉ trang web Tempo của bạn.")
+            srv_frame.pack(fill="x", pady=(6, 0))
+            messagebox.showwarning("Nhập địa chỉ Tempo", "Vui lòng nhập địa chỉ trang web Tempo của bạn (hoặc bấm nút Tự động ghép nối trên trang web Tempo).")
             return
         _stop_worker()
 

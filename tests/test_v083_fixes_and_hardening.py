@@ -426,10 +426,10 @@ def test_standalone_local_client_download_and_machines_ui(client):
     assert 'Authorization' in src and 'Bearer ' in src
     assert "?token=" not in src
 
-    # /machines page displays 1-click download link and no longer tells end-users `pip install -e tempo-local/`
+    # /machines page displays 1-click standalone installer download and no longer tells end-users `pip install -e tempo-local/`
     mp = client.get("/machines")
     assert mp.status_code == 200
-    assert "/tempo-local/client.py" in mp.text
+    assert "/tempo-local/installer/" in mp.text
     assert "pip install -e tempo-local/" not in mp.text
 
 
@@ -660,12 +660,10 @@ def test_v086_ui_polish_escape_modals_setup_numbering_and_vietnamese_labels(clie
     assert 'rows="3"' in dash
     assert "whitespace-nowrap shrink-0" in dash
 
-    # #9 Dynamic numbering on `/setup` when `customActive` toggles section 3
+    # #9 Uninterrupted 1..7 numbering on `/setup` (section 3 searchable combobox stays visible in both preset & customActive modes)
     setup_html = client.get("/setup").text
-    assert "(customActive ? '3' : '4')" in setup_html
-    assert "(customActive ? '4' : '5')" in setup_html
-    assert "(customActive ? '5' : '6')" in setup_html
-    assert "(customActive ? '6' : '7')" in setup_html
+    for step_no in ("1. ", "2. ", "3. ", "4. ", "5. ", "6. ", "7. "):
+        assert step_no in setup_html
 
     # #10 `@keydown.escape.window` on every modal in `/connectors` (3 modals) and `/machines` (2 modals)
     conn_html = client.get("/connectors").text

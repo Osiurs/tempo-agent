@@ -38,7 +38,7 @@ Additional conversational guidelines:
 - Use available tools proactively whenever the user asks about live information (weather, news, web search, unread emails, Notion/GitHub, exact math via `calculate`, daily checklist via `todo_manage`, reminders/schedules via `schedule_task` / `list_scheduled_tasks`, creating Word/Excel files via `create_office_document`, or files/documents/clipboard/notifications on their paired personal computer via `local_*` tools).
 - When the user shares personal preferences, habits, city, or asks you to remember something for future chats, call `remember_info`.
 - When the user asks to set a reminder or recurring schedule (e.g. "30 phút nữa nhắc mình...", "Mỗi sáng 7h..."), call `schedule_task` directly so it is scheduled immediately.
-- If the user asks to find or read a file on their computer and `local_*` tools are available, use `local_search_files` / `local_list_dir` / `local_read_file`. If no personal computer is paired/online yet, politely guide them to open the 'Máy tính cá nhân' page to connect in 1 click (or attach the file directly using the 📎 button in Chat).
+- If the user asks to find, check, or read files/disk space on their computer and `local_*` tools are available, use `local_search_files` / `local_list_dir` / `local_read_file`. If no personal computer is paired or online yet, include a clickable link `[Máy tính cá nhân](/machines)` so they can open the pairing page in 1 click (and if suggesting the `📎 Đính kèm tệp / ảnh` button in Chat, note clearly that it attaches individual files up to 8 MB rather than entire folders).
 """
 
 
@@ -107,9 +107,13 @@ def _build_assistant_system_prompt() -> str:
     return base
 
 
-def _load_recent_history(max_turns: int = MAX_HISTORY_TURNS, max_chars: int = MAX_HISTORY_CHARS) -> list[dict]:
+def _load_recent_history(
+    max_turns: int = MAX_HISTORY_TURNS,
+    max_chars: int = MAX_HISTORY_CHARS,
+    thread_id: int | None = None,
+) -> list[dict]:
     """Load bounded recent conversation turns from SQLite before adding the new user prompt."""
-    rows = db.list_chat_messages(limit=max_turns * 2)
+    rows = db.list_chat_messages(limit=max_turns * 2, thread_id=thread_id)
     picked: list[dict] = []
     used_chars = 0
     for r in reversed(rows):
@@ -169,12 +173,23 @@ async def stream_assistant_turn(
     require_approval: bool = False,
     persist: bool = True,
     attachments: list[dict[str, Any]] | None = None,
+    thread_id: int | None = None,
+    regenerate: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     """Execute one conversational assistant turn and yield structured progress/delta events."""
     from agent.context import in_assistant_chat
-    from api.web import _output_md
+    from api.web import _now_local, _output_md
 
+    eff_tid = int(thread_id) if (thread_id and int(thread_id) > 0) else 1
     clean_msg = (message or "").strip()
+    reused_user_turn = False
+    if regenerate and persist:
+        popped_user = db.pop_last_assistant_reply(thread_id=eff_tid)
+        if popped_user:
+            reused_user_turn = True
+            if not clean_msg:
+                clean_msg = popped_user.strip()
+
     has_atts = bool(attachments and any(isinstance(a, dict) for a in attachments))
     if not clean_msg and not has_atts:
         yield {"type": "error", "status": "failed", "error": "Vui lòng nhập nội dung câu hỏi hoặc đính kèm tệp cần hỗ trợ."}
@@ -194,13 +209,16 @@ async def stream_assistant_turn(
 
     tool_registry.load_builtin_tools()
     tool_schemas = tool_registry.get_schemas()
-    history = _load_recent_history() if persist else []
+    history = _load_recent_history(thread_id=eff_tid) if persist else []
 
     display_msg, llm_user_msg = _compose_llm_user_message(clean_msg, attachments)
 
     user_msg_id: int | None = None
-    if persist:
-        user_msg_id = db.add_chat_message("user", display_msg)
+    if persist and not reused_user_turn:
+        user_msg_id = db.add_chat_message("user", display_msg, thread_id=eff_tid)
+    elif reused_user_turn and history and history[-1].get("role") == "user":
+        # Avoid sending duplicate user prompt when regenerating the last turn
+        history = history[:-1]
 
     messages: list[dict[str, Any]] = [*history, {"role": "user", "content": llm_user_msg}]
     system_prompt = _build_assistant_system_prompt()
@@ -212,8 +230,15 @@ async def stream_assistant_turn(
     total_tokens = 0
     final_text = ""
 
+    now_hhmm = _now_local().strftime("%H:%M")
     ctx_token = in_assistant_chat.set(bool(persist))
-    yield {"type": "status", "text": "Đang suy nghĩ...", "user_message_id": user_msg_id}
+    yield {
+        "type": "status",
+        "text": "Đang suy nghĩ...",
+        "user_message_id": user_msg_id,
+        "thread_id": eff_tid,
+        "created_local": now_hhmm,
+    }
 
     try:
         for step in range(MAX_ASSISTANT_STEPS):
@@ -360,13 +385,18 @@ async def stream_assistant_turn(
         yield {"type": "delta", "text": final_text}
 
     asst_msg_id: int | None = None
+    thread_title: str | None = None
     if persist:
         asst_msg_id = db.add_chat_message(
             "assistant",
             final_text,
             actions=actions,
             tokens_used=total_tokens,
+            thread_id=eff_tid,
         )
+        trow = db.get_chat_thread(eff_tid)
+        if trow:
+            thread_title = trow.get("title")
 
     try:
         from core.token_budget import check_and_enforce_after_execution
@@ -374,11 +404,15 @@ async def stream_assistant_turn(
     except Exception:  # noqa: BLE001
         logger.exception("token budget post-check in assistant failed")
 
+    done_hhmm = _now_local().strftime("%H:%M")
     yield {
         "type": "done",
         "ok": True,
         "status": "pending_approval" if queued_approvals else "success",
         "message_id": asst_msg_id,
+        "thread_id": eff_tid,
+        "thread_title": thread_title,
+        "created_local": done_hhmm,
         "output": final_text,
         "output_html": str(_output_md(final_text)),
         "tokens": total_tokens,
@@ -394,6 +428,8 @@ async def run_assistant_turn(
     require_approval: bool = False,
     persist: bool = True,
     attachments: list[dict[str, Any]] | None = None,
+    thread_id: int | None = None,
+    regenerate: bool = False,
 ) -> dict[str, Any]:
     """Non-streaming helper for REST JSON callers and 2-way Telegram chat."""
     last_err: dict[str, Any] | None = None
@@ -402,6 +438,8 @@ async def run_assistant_turn(
         require_approval=require_approval,
         persist=persist,
         attachments=attachments,
+        thread_id=thread_id,
+        regenerate=regenerate,
     ):
         if ev.get("type") == "done":
             return {k: v for k, v in ev.items() if k != "type"}

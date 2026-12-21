@@ -45,7 +45,16 @@ def init_db() -> None:
     config.ensure_storage()
     schema = _SCHEMA_PATH.read_text(encoding="utf-8")
     with connect() as conn:
+        # Migrate legacy chat_messages before executescript creates idx_chat_messages_thread
+        existing_tables = {
+            r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if "chat_messages" in existing_tables:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            if "thread_id" not in cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 1")
         conn.executescript(schema)
+        _ensure_chat_threads_schema(conn)
 
 
 # ---- Profile queries ----
@@ -495,6 +504,110 @@ def delete_machine(machine_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def refresh_machine_pair_code(machine_id: int, pair_code: str, pair_expires_at: str) -> bool:
+    """Issue a fresh 6-digit one-time pairing code for an existing machine entry."""
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE machines SET pair_code = ?, pair_expires_at = ? WHERE id = ?",
+            (pair_code, pair_expires_at, int(machine_id)),
+        )
+        return cur.rowcount > 0
+
+
+# ---- machine_queue (Offline queue for paired machines when PC is turned off) ----
+
+_MAX_MACHINE_QUEUE_PER_PC = 50
+
+
+def _ensure_machine_queue_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS machine_queue (
+               id           INTEGER PRIMARY KEY AUTOINCREMENT,
+               machine_id   INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+               tool_name    TEXT    NOT NULL,
+               arguments    TEXT    NOT NULL DEFAULT '{}',
+               status       TEXT    NOT NULL DEFAULT 'queued',
+               created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+               delivered_at TEXT
+           )"""
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_machine_queue_pending ON machine_queue(machine_id, status, id ASC)"
+    )
+
+
+def enqueue_machine_task(machine_id: int, tool_name: str, arguments: dict | None) -> int:
+    mid = int(machine_id)
+    args_json = json.dumps(arguments or {}, ensure_ascii=False, default=str)
+    with connect() as conn:
+        _ensure_machine_queue_schema(conn)
+        cur = conn.execute(
+            """INSERT INTO machine_queue (machine_id, tool_name, arguments, status)
+               VALUES (?, ?, ?, 'queued')""",
+            (mid, str(tool_name or "").strip(), args_json),
+        )
+        qid = int(cur.lastrowid)
+        conn.execute(
+            """DELETE FROM machine_queue
+               WHERE machine_id = ? AND status = 'queued' AND id NOT IN (
+                   SELECT id FROM machine_queue
+                   WHERE machine_id = ? AND status = 'queued'
+                   ORDER BY id DESC LIMIT ?
+               )""",
+            (mid, mid, _MAX_MACHINE_QUEUE_PER_PC),
+        )
+        return qid
+
+
+def list_queued_machine_tasks(machine_id: int, limit: int = 50) -> list[dict[str, Any]]:
+    safe_lim = max(1, min(int(limit or 50), _MAX_MACHINE_QUEUE_PER_PC))
+    with connect() as conn:
+        _ensure_machine_queue_schema(conn)
+        rows = conn.execute(
+            """SELECT * FROM machine_queue
+               WHERE machine_id = ? AND status = 'queued'
+               ORDER BY id ASC LIMIT ?""",
+            (int(machine_id), safe_lim),
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        raw_args = d.get("arguments")
+        if isinstance(raw_args, str) and raw_args:
+            try:
+                d["arguments"] = json.loads(raw_args)
+            except json.JSONDecodeError:
+                d["arguments"] = {}
+        out.append(d)
+    return out
+
+
+def resolve_queued_machine_task(task_id: int, status: str = "delivered") -> bool:
+    eff_st = status if status in ("delivered", "failed") else "delivered"
+    with connect() as conn:
+        _ensure_machine_queue_schema(conn)
+        cur = conn.execute(
+            "UPDATE machine_queue SET status = ?, delivered_at = datetime('now') WHERE id = ?",
+            (eff_st, int(task_id)),
+        )
+        return cur.rowcount > 0
+
+
+def count_queued_machine_tasks(machine_id: int | None = None) -> int:
+    with connect() as conn:
+        _ensure_machine_queue_schema(conn)
+        if machine_id is not None:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM machine_queue WHERE machine_id = ? AND status = 'queued'",
+                (int(machine_id),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM machine_queue WHERE status = 'queued'"
+            ).fetchone()
+        return int(row["c"] or 0) if row else 0
+
+
 # ---- activity_memory (per-activity short-term memory) ----
 
 _MAX_MEMORY_CHARS = 4000
@@ -884,9 +997,107 @@ def import_backup_data(data: dict) -> dict:
     }
 
 
-# ---- chat_messages (Conversational Assistant history) ----
+# ---- chat_threads & chat_messages (Conversational Assistant history) ----
 
 _MAX_CHAT_MESSAGES = 200
+_MAX_CHAT_THREADS = 40
+_DEFAULT_THREAD_TITLES = ("Cuộc trò chuyện mới", "Hội thoại mặc định")
+
+
+def _ensure_chat_threads_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS chat_threads (
+               id         INTEGER PRIMARY KEY AUTOINCREMENT,
+               title      TEXT    NOT NULL DEFAULT 'Cuộc trò chuyện mới',
+               created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+           )"""
+    )
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+    if "thread_id" not in cols:
+        conn.execute("ALTER TABLE chat_messages ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 1")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id)")
+    conn.execute(
+        """INSERT OR IGNORE INTO chat_threads (id, title)
+           VALUES (1, 'Cuộc trò chuyện mới')"""
+    )
+
+
+def _derive_thread_title(user_text: str) -> str:
+    lines = [ln.strip() for ln in str(user_text or "").splitlines() if ln.strip()]
+    picked = ""
+    for ln in lines:
+        if not ln.startswith("📎"):
+            picked = ln
+            break
+    if not picked and lines:
+        picked = lines[0].replace("📎 Đính kèm:", "").strip()
+    picked = " ".join(picked.split())
+    if not picked:
+        return "Cuộc trò chuyện mới"
+    return (picked[:46] + "…") if len(picked) > 48 else picked
+
+
+def list_chat_threads(limit: int = 30) -> list[dict[str, Any]]:
+    safe_lim = max(1, min(int(limit or 30), _MAX_CHAT_THREADS))
+    with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        rows = conn.execute(
+            """SELECT t.id, t.title, t.created_at, t.updated_at,
+                      COUNT(m.id) AS message_count
+               FROM chat_threads t
+               LEFT JOIN chat_messages m ON m.thread_id = t.id
+               GROUP BY t.id
+               ORDER BY t.updated_at DESC, t.id DESC
+               LIMIT ?""",
+            (safe_lim,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_chat_thread(thread_id: int) -> dict[str, Any] | None:
+    with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        row = conn.execute("SELECT * FROM chat_threads WHERE id = ?", (int(thread_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def create_chat_thread(title: str = "Cuộc trò chuyện mới") -> dict[str, Any]:
+    clean_title = (str(title or "").strip() or "Cuộc trò chuyện mới")[:80]
+    with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        cur = conn.execute(
+            "INSERT INTO chat_threads (title) VALUES (?)",
+            (clean_title,),
+        )
+        tid = int(cur.lastrowid)
+        # Keep thread list bounded (never auto-delete thread 1)
+        conn.execute(
+            """DELETE FROM chat_threads
+               WHERE id != 1 AND id NOT IN (
+                   SELECT id FROM chat_threads ORDER BY updated_at DESC, id DESC LIMIT ?
+               )""",
+            (_MAX_CHAT_THREADS,),
+        )
+        conn.execute(
+            "DELETE FROM chat_messages WHERE thread_id NOT IN (SELECT id FROM chat_threads)"
+        )
+        row = conn.execute("SELECT * FROM chat_threads WHERE id = ?", (tid,)).fetchone()
+        return {**(dict(row) if row else {"id": tid, "title": clean_title}), "message_count": 0}
+
+
+def delete_chat_thread(thread_id: int) -> bool:
+    tid = int(thread_id)
+    with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        conn.execute("DELETE FROM chat_messages WHERE thread_id = ?", (tid,))
+        if tid == 1:
+            conn.execute(
+                "UPDATE chat_threads SET title = 'Cuộc trò chuyện mới', updated_at = datetime('now') WHERE id = 1"
+            )
+            return True
+        cur = conn.execute("DELETE FROM chat_threads WHERE id = ?", (tid,))
+        return cur.rowcount > 0
 
 
 def _row_to_chat_message(row: sqlite3.Row) -> dict[str, Any]:
@@ -905,40 +1116,103 @@ def add_chat_message(
     content: str,
     actions: list[dict] | None = None,
     tokens_used: int = 0,
+    thread_id: int | None = None,
 ) -> int:
     clean_role = "assistant" if role == "assistant" else "user"
     clean_content = str(content or "")[:32000]
     actions_json = json.dumps(actions or [], ensure_ascii=False, default=str)
+    eff_tid = int(thread_id) if (thread_id and int(thread_id) > 0) else 1
     with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        trow = conn.execute("SELECT id, title FROM chat_threads WHERE id = ?", (eff_tid,)).fetchone()
+        if not trow:
+            conn.execute(
+                "INSERT INTO chat_threads (id, title) VALUES (?, 'Cuộc trò chuyện mới')",
+                (eff_tid,),
+            )
+            cur_title = "Cuộc trò chuyện mới"
+        else:
+            cur_title = str(trow["title"] or "")
+
         cur = conn.execute(
-            """INSERT INTO chat_messages (role, content, actions_json, tokens_used)
-               VALUES (?, ?, ?, ?)""",
-            (clean_role, clean_content, actions_json, max(0, int(tokens_used or 0))),
+            """INSERT INTO chat_messages (thread_id, role, content, actions_json, tokens_used)
+               VALUES (?, ?, ?, ?, ?)""",
+            (eff_tid, clean_role, clean_content, actions_json, max(0, int(tokens_used or 0))),
         )
         msg_id = cur.lastrowid
+
+        if clean_role == "user" and (not cur_title or cur_title in _DEFAULT_THREAD_TITLES):
+            new_title = _derive_thread_title(clean_content)
+            conn.execute(
+                "UPDATE chat_threads SET title = ?, updated_at = datetime('now') WHERE id = ?",
+                (new_title, eff_tid),
+            )
+        else:
+            conn.execute(
+                "UPDATE chat_threads SET updated_at = datetime('now') WHERE id = ?",
+                (eff_tid,),
+            )
+
         conn.execute(
             """DELETE FROM chat_messages
-               WHERE id NOT IN (
-                   SELECT id FROM chat_messages ORDER BY id DESC LIMIT ?
+               WHERE thread_id = ? AND id NOT IN (
+                   SELECT id FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?
                )""",
-            (_MAX_CHAT_MESSAGES,),
+            (eff_tid, eff_tid, _MAX_CHAT_MESSAGES),
         )
         return msg_id
 
 
-def list_chat_messages(limit: int = 50) -> list[dict]:
+def list_chat_messages(limit: int = 50, thread_id: int | None = None) -> list[dict]:
     safe_limit = max(1, min(int(limit or 50), _MAX_CHAT_MESSAGES))
+    eff_tid = int(thread_id) if (thread_id and int(thread_id) > 0) else 1
     with connect() as conn:
+        _ensure_chat_threads_schema(conn)
         rows = conn.execute(
-            "SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?",
-            (safe_limit,),
+            "SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?",
+            (eff_tid, safe_limit),
         ).fetchall()
     return [_row_to_chat_message(r) for r in reversed(rows)]
 
 
-def clear_chat_messages() -> int:
+def pop_last_assistant_reply(thread_id: int | None = None) -> str | None:
+    """For 'Thử lại' (Regenerate): remove trailing assistant message(s) in `thread_id`
+    and return the last user message content so it can be re-answered without duplicating user rows."""
+    eff_tid = int(thread_id) if (thread_id and int(thread_id) > 0) else 1
     with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        rows = conn.execute(
+            "SELECT id, role, content FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 6",
+            (eff_tid,),
+        ).fetchall()
+        if not rows:
+            return None
+        to_delete: list[int] = []
+        last_user_content: str | None = None
+        for r in rows:
+            if r["role"] == "assistant" and last_user_content is None:
+                to_delete.append(int(r["id"]))
+            elif r["role"] == "user":
+                last_user_content = str(r["content"] or "")
+                break
+        for mid in to_delete:
+            conn.execute("DELETE FROM chat_messages WHERE id = ?", (mid,))
+        return last_user_content
+
+
+def clear_chat_messages(thread_id: int | None = None) -> int:
+    with connect() as conn:
+        _ensure_chat_threads_schema(conn)
+        if thread_id is not None and int(thread_id) > 0:
+            tid = int(thread_id)
+            cur = conn.execute("DELETE FROM chat_messages WHERE thread_id = ?", (tid,))
+            conn.execute(
+                "UPDATE chat_threads SET title = 'Cuộc trò chuyện mới', updated_at = datetime('now') WHERE id = ?",
+                (tid,),
+            )
+            return cur.rowcount
         cur = conn.execute("DELETE FROM chat_messages")
+        conn.execute("UPDATE chat_threads SET title = 'Cuộc trò chuyện mới', updated_at = datetime('now') WHERE id = 1")
         return cur.rowcount
 
 
