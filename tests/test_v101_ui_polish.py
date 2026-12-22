@@ -141,6 +141,9 @@ def test_machines_download_is_direct_not_a_github_redirect(client):
     assert "downloadingOs" in html
     assert "window.location.href = '/tempo-local/installer" not in html
     assert "createObjectURL" in html
+    # On a server-relay failure, fall back to the browser downloading the asset
+    # directly via direct_url (still a download, not a GitHub page).
+    assert "direct_url" in html
 
 
 # ==================== /chat layout + new-thread loading ====================

@@ -112,6 +112,17 @@ def test_desktop_notify_missing_title_rejected():
 
 # ==================== tools/notify._notify_via_tray ====================
 
+def test_ws_handshake_status_parses_http_code():
+    assert comp._ws_handshake_status(Exception("server rejected WebSocket connection: HTTP 404")) == 404
+    assert comp._ws_handshake_status(Exception("... HTTP 403 ...")) == 403
+    assert comp._ws_handshake_status(Exception("connection reset by peer")) is None
+
+    class _Exc(Exception):
+        status_code = 410
+
+    assert comp._ws_handshake_status(_Exc("gone")) == 410
+
+
 def test_tools_notify_via_tray_reads_companion_active_tray(monkeypatch):
     tray = _FakeTray()
     monkeypatch.setattr(comp, "_ACTIVE_TRAY", tray)

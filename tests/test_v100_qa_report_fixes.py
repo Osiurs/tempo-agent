@@ -444,3 +444,17 @@ def test_mobile_security_banner_and_inline_js_syntax_across_all_10_routes(client
             )
             checked_blocks += 1
     assert checked_blocks >= 10
+
+
+def test_installer_direct_url_fallback_when_server_cannot_proxy(client, monkeypatch):
+    """When the host can't relay the asset itself, the endpoint returns 502 with
+    `direct_url` so the browser downloads straight from the release (no page)."""
+    import api.mcp as _mcp
+    monkeypatch.setenv("TEMPO_COMPANION_WINDOWS_URL", "https://releases.example.com/TempoCompanion.exe")
+    monkeypatch.setattr(_mcp, "find_native_binary", lambda _k: None)
+    monkeypatch.setattr(_mcp, "_proxy_remote_binary", lambda *a, **k: None)
+    r = client.get("/tempo-local/installer/windows", follow_redirects=False)
+    assert r.status_code == 502
+    body = r.json()
+    assert body["direct_url"] == "https://releases.example.com/TempoCompanion.exe"
+    assert body.get("detail")

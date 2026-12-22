@@ -604,7 +604,19 @@ def download_native_companion_binary(platform_key: str):
         proxied = _proxy_remote_binary(ext_url, fname, media)
         if proxied is not None:
             return proxied
-    # No packaged binary and no reachable remote asset yet. Guide the user to the
+        # The server itself couldn't fetch the asset (e.g. the host has no
+        # outbound access to GitHub). Hand the direct URL back so the user's own
+        # browser downloads it — release assets carry attachment headers, so it
+        # starts a download, not a page. The web UI uses `direct_url` for this.
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            {
+                "detail": "Máy chủ chưa tải hộ được tệp — đang để trình duyệt tải trực tiếp từ kho phát hành.",
+                "direct_url": ext_url,
+            },
+            status_code=502,
+        )
+    # No packaged binary and nothing configured to fetch. Guide the user to the
     # 1-click launcher instead of exposing GitHub Actions / pip internals.
     raise HTTPException(
         404,

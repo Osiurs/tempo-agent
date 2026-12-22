@@ -682,10 +682,41 @@ async def do_run(extra_dirs: list[str] | None = None, stop_event: asyncio.Event 
                 break
             if on_status:
                 on_status("reconnecting")
-            _emit(f"! Tạm mất kết nối ({exc}), tự thử lại sau {delay:.0f}s...")
+            status = _ws_handshake_status(exc)
+            if status in (404, 403, 410):
+                # Server reachable but the path/tunnel is wrong — classically the
+                # address changed (e.g. ngrok hands out a new URL after a
+                # restart). Point the user at "Đổi máy chủ" instead of looping.
+                _emit(
+                    f"✗ Máy chủ trả HTTP {status} tại địa chỉ này — rất có thể ĐỊA CHỈ MÁY CHỦ ĐÃ ĐỔI "
+                    f"(ví dụ ngrok cấp URL mới sau khi khởi động lại máy chủ). Hãy bấm “Đổi máy chủ”, "
+                    f"dán địa chỉ mới hiển thị ở trang “Máy tính cá nhân”, rồi Ghép & Kết nối lại. "
+                    f"(Vẫn tự thử lại sau {delay:.0f}s phòng khi địa chỉ này sống lại.)"
+                )
+            else:
+                _emit(f"! Tạm mất kết nối ({exc}), tự thử lại sau {delay:.0f}s...")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60.0)
     return 0
+
+
+def _ws_handshake_status(exc) -> "int | None":
+    """Best-effort HTTP status from a failed WebSocket handshake.
+
+    `websockets` raises InvalidStatus (>=12) / InvalidStatusCode (<12) on a
+    non-101 response; pull the code out however this version exposes it.
+    """
+    for attr in ("status_code", "code"):
+        v = getattr(exc, attr, None)
+        if isinstance(v, int):
+            return v
+    resp = getattr(exc, "response", None)
+    v = getattr(resp, "status_code", None)
+    if isinstance(v, int):
+        return v
+    import re as _re
+    m = _re.search(r"HTTP (\d{3})", str(exc))
+    return int(m.group(1)) if m else None
 
 
 def _launch_command_parts() -> list[str]:

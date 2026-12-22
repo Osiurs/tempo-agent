@@ -475,7 +475,21 @@ function machinesPage() {
         const r = await fetch(url, { headers: { 'Accept': 'application/octet-stream' } });
         if (!r.ok) {
           let msg = 'Chưa tải được bộ cài. Vui lòng thử lại sau giây lát.';
-          try { const d = await r.json(); if (d && d.detail) msg = d.detail; } catch (e) {}
+          let direct = '';
+          try { const d = await r.json(); if (d && d.detail) msg = d.detail; if (d && d.direct_url) direct = d.direct_url; } catch (e) {}
+          if (direct) {
+            // Server couldn't relay the file; let the browser fetch it directly
+            // (release assets send attachment headers → a download, not a page).
+            const a2 = document.createElement('a');
+            a2.href = direct;
+            a2.download = meta.file;
+            a2.rel = 'noopener';
+            document.body.appendChild(a2);
+            a2.click();
+            a2.remove();
+            window.dispatchEvent(new CustomEvent('toast', { detail: { message: 'Đang tải ' + meta.file + ' trực tiếp từ kho phát hành...', kind: 'info' } }));
+            return;
+          }
           window.dispatchEvent(new CustomEvent('toast', { detail: { message: msg, kind: 'error' } }));
           this.installerGuideOpen = true;
           return;
