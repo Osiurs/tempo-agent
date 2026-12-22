@@ -45,7 +45,7 @@
   {% set primary_nav = [
       ('/',            'Nhịp hôm nay',       'ph-waveform',         none, false, cur_path == '/'),
       ('/chat',        'Trợ lý AI',          'ph-chat-circle-dots', none, false, cur_path == '/chat'),
-      ('/activities',  'Lịch hẹn & Mẫu',     'ph-lightning',        (nav_counts.activities if nav_counts else none), false, in_automation),
+      ('/activities',  'Công việc tự động',  'ph-lightning',        (nav_counts.activities if nav_counts else none), false, in_automation),
       ('/machines',    'Máy tính & Ứng dụng','ph-desktop',          ((nav_counts.machines + nav_counts.connectors) if (nav_counts and nav_counts.machines is not none and nav_counts.connectors is not none) else none), false, in_connections),
       ('/inbox',       'Hộp thư & Tệp',      'ph-tray',             (nav_counts.inbox_badge if nav_counts else none), true, cur_path == '/inbox'),
       ('/setup',       'Cài đặt',            'ph-gear',             none, false, cur_path == '/setup'),
@@ -144,7 +144,7 @@
             {% if status and status.budget and status.budget.enabled %}
               {{ status.budget.short_label }}
             {% else %}
-              Không giới hạn · Đặt mức
+              Chưa giới hạn
             {% endif %}
           </a>
         </div>

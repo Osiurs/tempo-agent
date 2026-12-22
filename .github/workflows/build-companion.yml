@@ -5,6 +5,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: write
+
 jobs:
   build-companion:
     strategy:
@@ -41,3 +44,13 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.asset_path }}
+      # On a published Release, attach the built binary as a release asset so the
+      # web UI's download button (→ releases/latest/download/<asset>) serves it
+      # directly to non-technical users — no Actions tab, no login, no CLI.
+      - name: Attach binary to the published Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset_path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Không tìm thấy trang · Tempo{% endblock %}
+{% block content %}
+
+<div class="max-w-lg mx-auto text-center py-16 space-y-5">
+  <div class="inline-flex w-16 h-16 rounded-2xl bg-accent-100 dark:bg-accent-500/15 items-center justify-center">
+    <i class="ph ph-compass text-accent-700 dark:text-accent-400 text-3xl"></i>
+  </div>
+  <div class="space-y-2">
+    <h1 class="text-2xl font-bold tracking-tight">Không tìm thấy trang này</h1>
+    <p class="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
+      Đường dẫn bạn vừa mở không tồn tại hoặc đã được đổi tên. Bạn có thể quay về Trang chủ
+      hoặc mở một trong các mục chính bên dưới.
+    </p>
+  </div>
+  <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+    <a href="/" class="press inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white text-sm font-semibold">
+      <i class="ph ph-house"></i><span>Về Trang chủ</span>
+    </a>
+    <a href="/chat" class="press inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:border-accent-500 text-sm font-semibold">
+      <i class="ph ph-chat-circle-dots"></i><span>Trò chuyện Trợ lý</span>
+    </a>
+    <a href="/setup" class="press inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:border-accent-500 text-sm font-semibold">
+      <i class="ph ph-gear"></i><span>Cài đặt</span>
+    </a>
+  </div>
+</div>
+
+{% endblock %}

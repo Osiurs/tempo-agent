@@ -250,6 +250,19 @@ def test_csrf_referer_fallback_and_activity_schema_clamping(client):
     assert client.patch(f"/api/activities/{aid}", json={"max_retries": 50}).status_code == 422
 
 
+def _force_client_ip(asgi_app, ip: str = "14.161.22.33", port: int = 54321):
+    """Version-agnostic shim injecting ``scope['client']`` so the test can simulate
+    uvicorn's ProxyHeadersMiddleware having rewritten the peer IP to a public address,
+    without relying on Starlette TestClient's ``client=`` kwarg (only added in Starlette 0.41+).
+    Lifespan and other scopes pass through untouched."""
+    async def _app(scope, receive, send):
+        if scope.get("type") in ("http", "websocket"):
+            scope = dict(scope)
+            scope["client"] = (ip, port)
+        await asgi_app(scope, receive, send)
+    return _app
+
+
 def test_ngrok_and_reverse_proxy_login_and_api_mutations_succeed_while_csrf_blocked(tmp_path, monkeypatch):
     """Regression for ngrok / Colab / reverse-proxy deployments where uvicorn's
     ProxyHeadersMiddleware already unwrapped request.client.host to the visitor's public IP,
@@ -261,7 +274,7 @@ def test_ngrok_and_reverse_proxy_login_and_api_mutations_succeed_while_csrf_bloc
     db.init_db()
 
     # Simulate uvicorn ProxyHeadersMiddleware having already rewritten client IP to a public IP!
-    with TestClient(app, client=("14.161.22.33", 54321)) as c:
+    with TestClient(_force_client_ip(app)) as c:
         # Case A: ngrok default (Host rewritten to localhost:8000, X-Forwarded-Host has ngrok domain or :443)
         r_login_a = c.post(
             "/login",

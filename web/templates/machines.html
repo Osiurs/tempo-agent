@@ -84,17 +84,17 @@
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 px-1">
             <span>Đổi hệ điều hành khác:</span>
             <div class="inline-flex items-center gap-2">
-              <button type="button" @click="detectedOs = 'windows'"
+              <button type="button" @click="selectOs('windows')"
                       :class="detectedOs === 'windows' ? 'text-accent-700 dark:text-accent-400 font-semibold underline' : 'hover:text-zinc-800 dark:hover:text-zinc-200'">
                 Windows (.exe)
               </button>
               <span>·</span>
-              <button type="button" @click="detectedOs = 'macos'"
+              <button type="button" @click="selectOs('macos')"
                       :class="detectedOs === 'macos' ? 'text-accent-700 dark:text-accent-400 font-semibold underline' : 'hover:text-zinc-800 dark:hover:text-zinc-200'">
                 macOS (.dmg)
               </button>
               <span>·</span>
-              <button type="button" @click="detectedOs = 'linux'"
+              <button type="button" @click="selectOs('linux')"
                       :class="detectedOs === 'linux' ? 'text-accent-700 dark:text-accent-400 font-semibold underline' : 'hover:text-zinc-800 dark:hover:text-zinc-200'">
                 Linux
               </button>
@@ -199,12 +199,12 @@
 
                 <!-- Large TV/Zalo-style 6-Digit Code Display -->
                 <div class="rounded-xl bg-white dark:bg-zinc-950 border border-amber-200 dark:border-amber-500/20 px-3.5 py-3 flex items-center justify-between gap-2">
-                  <span class="font-mono text-2xl font-bold tracking-[0.18em] {% if m.pair_expired %}line-through text-zinc-400{% else %}text-zinc-900 dark:text-zinc-50{% endif %}">
+                  <span class="font-mono text-2xl font-bold tracking-[0.18em] whitespace-nowrap {% if m.pair_expired %}line-through text-zinc-400{% else %}text-zinc-900 dark:text-zinc-50{% endif %}">
                     {{ m.pair_code_display or m.pair_code }}
                   </span>
                   <button type="button"
                           @click='copyPairCode({{ (m.pair_code_display or m.pair_code) | tojson }}, {{ m.id }})'
-                          class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                          class="press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                           :class="copiedMachineId === {{ m.id }}
                             ? 'bg-accent-100 text-accent-800 dark:bg-accent-500/20 dark:text-accent-300'
                             : 'bg-amber-100/80 hover:bg-amber-200/80 text-amber-950 dark:bg-amber-500/20 dark:text-amber-200'">
@@ -421,6 +421,22 @@ function machinesPage() {
         this.detectedOs = 'windows';
         this.quickName = 'Máy tính Windows của tôi';
       }
+    },
+
+    _defaultNames: {
+      windows: 'Máy tính Windows của tôi',
+      macos: 'MacBook của tôi',
+      linux: 'Máy tính Linux của tôi',
+    },
+
+    selectOs(os) {
+      // Keep the Step-2 default name in sync with the chosen OS, but never
+      // overwrite a name the user has already typed themselves.
+      const pristine = Object.values(this._defaultNames).includes((this.quickName || '').trim());
+      if (pristine && this._defaultNames[os]) {
+        this.quickName = this._defaultNames[os];
+      }
+      this.detectedOs = os;
     },
 
     osMeta(osKey) {

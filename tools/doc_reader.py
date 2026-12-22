@@ -53,6 +53,35 @@ def _safe_read_zip_member(zf: zipfile.ZipFile, name: str, limit: int = _MAX_UNZI
     return data
 
 
+# Reject any XML that declares a DTD or custom entities before parsing. Office
+# OOXML parts never legitimately carry a <!DOCTYPE>/<!ENTITY>, so this blocks the
+# classic "billion laughs" / entity-expansion and external-entity (XXE) attacks
+# that `xml.etree.ElementTree` is otherwise vulnerable to — using stdlib only.
+_DTD_MARKER = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _safe_fromstring(xml_bytes: bytes) -> "ET.Element":
+    head = xml_bytes[:65536]
+    if _DTD_MARKER.search(head):
+        raise ValueError("Tài liệu chứa khai báo DTD/ENTITY không được phép (nguy cơ bom XML).")
+    return ET.fromstring(xml_bytes)
+
+
+def _bounded_inflate(data: bytes, limit: int = _MAX_UNZIPPED_XML_BYTES) -> bytes:
+    """Decompress a zlib/raw-deflate stream with a hard output ceiling so a tiny
+    compressed PDF stream cannot balloon into gigabytes of RAM (decompression bomb)."""
+    for wbits in (zlib.MAX_WBITS, -15):
+        try:
+            dec = zlib.decompressobj(wbits)
+            out = dec.decompress(data, limit + 1)
+        except zlib.error:
+            continue
+        if len(out) > limit:
+            raise ValueError("Luồng dữ liệu giải nén vượt ngưỡng an toàn (nghi bom nén).")
+        return out
+    raise zlib.error("Không giải nén được luồng dữ liệu.")
+
+
 def _local_tag(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
@@ -63,7 +92,7 @@ def _extract_docx(raw: bytes) -> str:
             raise ValueError("Tệp .docx không hợp lệ (thiếu word/document.xml).")
         xml_bytes = _safe_read_zip_member(zf, "word/document.xml")
 
-    root = ET.fromstring(xml_bytes)
+    root = _safe_fromstring(xml_bytes)
     body = next((el for el in root.iter() if _local_tag(el.tag) == "body"), root)
 
     lines: list[str] = []
@@ -114,7 +143,7 @@ def _extract_xlsx(raw: bytes) -> str:
         names = set(zf.namelist())
         shared: list[str] = []
         if "xl/sharedStrings.xml" in names:
-            ss_root = ET.fromstring(_safe_read_zip_member(zf, "xl/sharedStrings.xml"))
+            ss_root = _safe_fromstring(_safe_read_zip_member(zf, "xl/sharedStrings.xml"))
             for si in ss_root:
                 if _local_tag(si.tag) == "si":
                     txt = "".join(n.text or "" for n in si.iter() if _local_tag(n.tag) == "t")
@@ -122,10 +151,10 @@ def _extract_xlsx(raw: bytes) -> str:
 
         sheet_titles: list[tuple[str, str]] = []
         if "xl/workbook.xml" in names:
-            wb_root = ET.fromstring(_safe_read_zip_member(zf, "xl/workbook.xml"))
+            wb_root = _safe_fromstring(_safe_read_zip_member(zf, "xl/workbook.xml"))
             rels_map: dict[str, str] = {}
             if "xl/_rels/workbook.xml.rels" in names:
-                rels_root = ET.fromstring(_safe_read_zip_member(zf, "xl/_rels/workbook.xml.rels"))
+                rels_root = _safe_fromstring(_safe_read_zip_member(zf, "xl/_rels/workbook.xml.rels"))
                 for rel in rels_root:
                     rid = rel.attrib.get("Id", "")
                     tgt = (rel.attrib.get("Target") or "").lstrip("/")
@@ -148,7 +177,7 @@ def _extract_xlsx(raw: bytes) -> str:
 
         sections: list[str] = []
         for title, spath in sheet_titles[:15]:
-            s_root = ET.fromstring(_safe_read_zip_member(zf, spath))
+            s_root = _safe_fromstring(_safe_read_zip_member(zf, spath))
             rows_out: list[str] = []
             for row_el in s_root.iter():
                 if _local_tag(row_el.tag) != "row":
@@ -197,7 +226,7 @@ def _extract_pptx(raw: bytes) -> str:
         )
         out: list[str] = []
         for idx, sname in enumerate(slides[:60], start=1):
-            root = ET.fromstring(_safe_read_zip_member(zf, sname))
+            root = _safe_fromstring(_safe_read_zip_member(zf, sname))
             texts = [el.text.strip() for el in root.iter() if _local_tag(el.tag) == "t" and el.text and el.text.strip()]
             if texts:
                 out.append(f"### Slide {idx}\n" + "\n".join(texts))
@@ -273,12 +302,9 @@ def _extract_pdf(raw: bytes) -> str:
         data = stream_data
         if b"FlateDecode" in header:
             try:
-                data = zlib.decompress(stream_data)
+                data = _bounded_inflate(stream_data)
             except Exception:
-                try:
-                    data = zlib.decompress(stream_data, -15)
-                except Exception:
-                    continue
+                continue
         if b"BT" not in data:
             continue
         for bt_m in re.finditer(rb"BT\b(.*?)\bET", data, re.DOTALL):

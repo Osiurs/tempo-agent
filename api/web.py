@@ -239,7 +239,7 @@ _SAFE_INTERNAL_ROUTES = (
     "/executions",
 )
 _MD_LINK = re.compile(
-    r"\[([^\[\]\n]+?)\]\(((?:https?://|/api/files/download\?path=|/[a-z][a-z0-9_\-/]*(?:#[a-z0-9_\-]+)?)[^\s\)\"'\<\>]*)\)"
+    r"\[([^\[\]\n]+?)\]\(\s*((?:https?://|/api/files/download\?path=|/[a-z][a-z0-9_\-/]*(?:#[a-z0-9_\-]+)?)[^\s\)\"'\<\>]*)\s*\)"
 )
 _MD_FENCE = re.compile(r"```([a-zA-Z0-9_+\-]*)\n([\s\S]*?)```")
 _MD_BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
@@ -503,7 +503,7 @@ def _system_status(request: Request | None = None) -> dict:
         ver = f"v{_fastapi_app.version}"
     except Exception:
         uptime = "—"
-        ver = "v0.9.0"
+        ver = "v1.0.1"
     try:
         from scheduler.engine import get_vacation_state
         vacation = get_vacation_state()
@@ -560,10 +560,15 @@ def _system_status(request: Request | None = None) -> dict:
     }
 
 
-def _tpl(request: Request, name: str, **ctx):
+def _tpl(request: Request, name: str, status_code: int = 200, **ctx):
     ctx.setdefault("nav_counts", _nav_counts())
     ctx.setdefault("status", _system_status(request))
-    return templates.TemplateResponse(request=request, name=name, context=ctx)
+    return templates.TemplateResponse(request=request, name=name, context=ctx, status_code=status_code)
+
+
+def render_not_found(request: Request):
+    """Friendly HTML 404 for browser page requests (API paths keep JSON)."""
+    return _tpl(request, "404.html", status_code=404)
 
 
 def _attach_profile_names(

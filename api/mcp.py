@@ -18,7 +18,10 @@ import asyncio
 import json
 import logging
 import secrets
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -31,6 +34,67 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 PAIR_CODE_TTL_SECONDS = 15 * 60       # 15 minutes
+
+# --- Brute-force guard for /ws/mcp pairing (6-digit code = 900k space) ---
+# A failed code/token auth is throttled per client IP so an attacker cannot
+# hammer the public WebSocket to guess a live pairing code within its 15-min
+# window. Mirrors the in-memory sliding-window limiter used for /login.
+_PAIR_FAIL_LIMIT = 10            # max failed auths per IP within the window
+_PAIR_FAIL_WINDOW = 60.0        # seconds
+_PAIR_FAIL_BACKOFF_S = 0.75     # deliberate delay added to each failed attempt
+_MAX_TRACKED_PAIR_IPS = 1024
+_pair_fail: dict[str, deque[float]] = {}
+_pair_fail_lock = Lock()
+
+
+def _ws_client_ip(ws: WebSocket) -> str:
+    from api.auth import _is_trusted_proxy_peer
+    peer = ws.client.host if ws.client else ""
+    if _is_trusted_proxy_peer(peer):
+        xff = (ws.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if xff:
+            return xff[:64]
+    return (peer or "unknown")[:64]
+
+
+def _pair_rate_limited(ip: str) -> bool:
+    now = time.monotonic()
+    with _pair_fail_lock:
+        dq = _pair_fail.get(ip)
+        if not dq:
+            return False
+        while dq and (now - dq[0]) > _PAIR_FAIL_WINDOW:
+            dq.popleft()
+        if not dq:
+            _pair_fail.pop(ip, None)
+            return False
+        return len(dq) >= _PAIR_FAIL_LIMIT
+
+
+def _record_pair_failure(ip: str) -> None:
+    now = time.monotonic()
+    with _pair_fail_lock:
+        if len(_pair_fail) >= _MAX_TRACKED_PAIR_IPS or len(_pair_fail) % 64 == 0:
+            for k in [k for k, dq in _pair_fail.items() if not dq or (now - dq[-1]) > _PAIR_FAIL_WINDOW]:
+                _pair_fail.pop(k, None)
+            while len(_pair_fail) >= _MAX_TRACKED_PAIR_IPS:
+                _pair_fail.pop(next(iter(_pair_fail)), None)
+        dq = _pair_fail.setdefault(ip, deque())
+        while dq and (now - dq[0]) > _PAIR_FAIL_WINDOW:
+            dq.popleft()
+        dq.append(now)
+
+
+def _reset_pair_failures(ip: str) -> None:
+    with _pair_fail_lock:
+        _pair_fail.pop(ip, None)
+
+
+def reset_pair_failures_all() -> None:
+    """Clear the per-IP pairing brute-force throttle. Used by tests to avoid
+    cross-test state leaking (every TestClient shares one client IP)."""
+    with _pair_fail_lock:
+        _pair_fail.clear()
 
 
 def normalize_pair_code(raw: str | None) -> str:
@@ -260,12 +324,22 @@ async def mcp_endpoint(ws: WebSocket):
         except (asyncio.TimeoutError, json.JSONDecodeError, WebSocketDisconnect):
             pass
 
+    client_ip = _ws_client_ip(ws)
+    if _pair_rate_limited(client_ip):
+        await _send(ws, {"jsonrpc": "2.0", "method": "auth/failed",
+                         "params": {"reason": "quá nhiều lần thử mã ghép sai — vui lòng chờ 1 phút rồi thử lại"}})
+        await ws.close(code=4429)
+        return
+
     row, failure = _authenticate(code, token)
     if row is None:
+        _record_pair_failure(client_ip)
+        await asyncio.sleep(_PAIR_FAIL_BACKOFF_S)
         await _send(ws, {"jsonrpc": "2.0", "method": "auth/failed",
                          "params": {"reason": failure}})
         await ws.close(code=4401)
         return
+    _reset_pair_failures(client_ip)
 
     machine_id = row["id"]
     machine_name = row["name"]
@@ -422,8 +496,24 @@ def find_native_binary(platform_key: str) -> Path | None:
     return None
 
 
+# Default public GitHub repo whose Releases host the pre-built companion binaries.
+# Overridable via env so forks/self-hosters can point elsewhere.
+_DEFAULT_COMPANION_REPO = "Osiurs/tempo-agent"
+
+
 def configured_installer_urls() -> dict[str, str]:
-    """Return external download URLs for pre-built `.exe` / `.dmg` / Linux installers if configured."""
+    """Return direct download URLs for pre-built `.exe` / `.dmg` / Linux installers.
+
+    Resolution order (first hit wins per OS):
+    1. Per-OS override env (`TEMPO_COMPANION_WINDOWS_URL`, ...).
+    2. A custom release base dir env (`TEMPO_COMPANION_RELEASES_URL`).
+    3. The GitHub Releases *latest* asset URL of the configured repo
+       (`TEMPO_COMPANION_REPO`, default `Osiurs/tempo-agent`) — a stable
+       `releases/latest/download/<asset>` link the browser downloads directly,
+       so a non-technical user never has to browse GitHub by hand.
+
+    Set `TEMPO_COMPANION_REPO=""` (empty) to disable the GitHub default entirely.
+    """
     import os
     env_map = {
         "windows": (os.getenv("TEMPO_COMPANION_WINDOWS_URL") or "").strip(),
@@ -431,10 +521,18 @@ def configured_installer_urls() -> dict[str, str]:
         "linux": (os.getenv("TEMPO_COMPANION_LINUX_URL") or "").strip(),
     }
     base_rel = (os.getenv("TEMPO_COMPANION_RELEASES_URL") or "").strip().rstrip("/")
-    if base_rel:
-        for k, (fname, _) in _NATIVE_BIN_CANDIDATES.items():
-            if not env_map[k]:
-                env_map[k] = f"{base_rel}/{fname}"
+    if "TEMPO_COMPANION_REPO" in os.environ:
+        repo = os.environ["TEMPO_COMPANION_REPO"].strip().strip("/")
+    else:
+        repo = _DEFAULT_COMPANION_REPO
+    gh_base = f"https://github.com/{repo}/releases/latest/download" if repo else ""
+    for k, (fname, _) in _NATIVE_BIN_CANDIDATES.items():
+        if env_map[k]:
+            continue
+        if base_rel:
+            env_map[k] = f"{base_rel}/{fname}"
+        elif gh_base:
+            env_map[k] = f"{gh_base}/{fname}"
     return env_map
 
 
@@ -459,9 +557,13 @@ def download_native_companion_binary(platform_key: str):
     ext_url = configured_installer_urls().get(key, "")
     if spec and ext_url.startswith(("https://", "http://")):
         return RedirectResponse(url=ext_url, status_code=302)
+    # No packaged binary yet. Guide the user to the 1-click launcher instead of
+    # exposing GitHub Actions / pip internals to a non-technical person.
     raise HTTPException(
         404,
-        "Chưa có bộ cài đóng gói sẵn (.exe / .dmg) cho hệ điều hành này trên máy chủ. Quản trị viên có thể đặt TempoCompanion.exe / TempoCompanion.dmg vào storage/bin/ hoặc chạy GitHub Actions 'Build Tempo Companion Desktop Apps'.",
+        "Bộ cài bấm-một-lần cho hệ điều hành này đang được chuẩn bị. Trong lúc chờ, "
+        "bạn hãy dùng nút “Tải trình kết nối 1 chạm” (tệp .bat cho Windows hoặc .command cho macOS/Linux) "
+        "— chỉ cần tải về rồi bấm đúp để tự động kết nối, không cần gõ lệnh.",
     )
 
 

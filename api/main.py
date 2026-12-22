@@ -23,7 +23,22 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="0.9.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="1.0.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+
+@app.exception_handler(404)
+async def _friendly_404(request: Request, exc):
+    """Serve a friendly HTML 404 for browser page requests; keep JSON for API/XHR."""
+    accepts_html = "text/html" in (request.headers.get("accept") or "")
+    is_api = request.url.path.startswith("/api/") or request.url.path.startswith("/ws/")
+    if accepts_html and not is_api and request.headers.get("hx-request") != "true":
+        try:
+            from api.web import render_not_found
+            return render_not_found(request)
+        except Exception:  # noqa: BLE001 — never let the error page itself 500
+            pass
+    detail = getattr(exc, "detail", None) or "Not Found"
+    return JSONResponse({"detail": detail}, status_code=404)
 
 
 # Baseline security headers — safe defaults for a self-hosted single-tenant app.
