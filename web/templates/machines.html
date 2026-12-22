@@ -75,9 +75,10 @@
           <!-- Primary Auto-Detected OS Button -->
           <button type="button"
                   @click="downloadInstaller(detectedOs)"
-                  class="press w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold shadow-sm transition-colors">
-            <i class="ph-fill text-lg" :class="osMeta(detectedOs).icon"></i>
-            <span x-text="osMeta(detectedOs).cta"></span>
+                  :disabled="downloadingOs !== null"
+                  class="press w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-accent-700 hover:bg-accent-600 text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+            <i class="text-lg" :class="downloadingOs === detectedOs ? 'ph-bold ph-circle-notch animate-spin' : 'ph-fill ' + osMeta(detectedOs).icon"></i>
+            <span x-text="downloadingOs === detectedOs ? 'Đang tải về máy...' : osMeta(detectedOs).cta"></span>
           </button>
 
           <!-- Subtle OS Switcher -->
@@ -403,6 +404,7 @@ function machinesPage() {
     quickName: 'Máy tính Windows của tôi',
     creatingCode: false,
     copiedMachineId: null,
+    downloadingOs: null,
     installerGuideOpen: false,
     addOpen: false,
     addName: '',
@@ -461,12 +463,38 @@ function machinesPage() {
       };
     },
 
-    downloadInstaller(osKey) {
-      if (this.nativeMap && this.nativeMap[osKey]) {
-        window.location.href = '/tempo-local/installer/' + encodeURIComponent(osKey);
-        return;
+    async downloadInstaller(osKey) {
+      if (this.downloadingOs) return;
+      const meta = this.osMeta(osKey);
+      const url = '/tempo-local/installer/' + encodeURIComponent(osKey);
+      this.downloadingOs = osKey;
+      window.dispatchEvent(new CustomEvent('toast', { detail: { message: 'Đang tải ' + meta.file + ' về máy, vui lòng chờ...', kind: 'info' } }));
+      try {
+        // Stream the installer through our own server so the browser downloads
+        // it directly here — no navigating to GitHub, no 404 page on a miss.
+        const r = await fetch(url, { headers: { 'Accept': 'application/octet-stream' } });
+        if (!r.ok) {
+          let msg = 'Chưa tải được bộ cài. Vui lòng thử lại sau giây lát.';
+          try { const d = await r.json(); if (d && d.detail) msg = d.detail; } catch (e) {}
+          window.dispatchEvent(new CustomEvent('toast', { detail: { message: msg, kind: 'error' } }));
+          this.installerGuideOpen = true;
+          return;
+        }
+        const blob = await r.blob();
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = meta.file;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 15000);
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: '✓ Đã tải xong ' + meta.file + ' — mở thư mục Tải xuống và bấm đúp để cài.', kind: 'success' } }));
+      } catch (e) {
+        window.dispatchEvent(new CustomEvent('toast', { detail: { message: 'Không kết nối được máy chủ để tải bộ cài. Kiểm tra mạng rồi thử lại.', kind: 'error' } }));
+      } finally {
+        this.downloadingOs = null;
       }
-      this.installerGuideOpen = true;
     },
 
     openAdd() {

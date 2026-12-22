@@ -10,6 +10,7 @@ Covers the issues found in review + QA report round 2:
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import zipfile
 import zlib
@@ -154,3 +155,71 @@ def test_installer_fallback_message_is_non_technical(monkeypatch):
     assert "pip" not in detail.lower()
     assert "github actions" not in detail.lower()
     assert ".bat" in detail or "1 chạm" in detail or "bấm đúp" in detail
+
+
+def test_proxy_remote_binary_streams_or_reports_missing(monkeypatch):
+    """The installer is piped through our server (direct download, same origin);
+    a missing upstream asset returns None so the caller shows a friendly message
+    rather than bouncing the user to GitHub's 404 page."""
+    import httpx
+    from api import mcp as mcp_mod
+
+    class _FakeResp:
+        def __init__(self, status, body=b""):
+            self.status_code = status
+            self._body = body
+            self.headers = {"content-length": str(len(body))} if body else {}
+            self.closed = False
+
+        def iter_bytes(self, n=65536):
+            for i in range(0, len(self._body), n):
+                yield self._body[i:i + n]
+
+        def close(self):
+            self.closed = True
+
+    class _FakeClient:
+        def __init__(self, resp):
+            self._resp = resp
+            self.closed = False
+
+        def build_request(self, method, url):
+            return (method, url)
+
+        def send(self, req, stream=False):
+            return self._resp
+
+        def close(self):
+            self.closed = True
+
+    # 200 -> streamed back with an attachment disposition, never a redirect.
+    ok_resp = _FakeResp(200, b"MZ-BINARY-PAYLOAD")
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: _FakeClient(ok_resp))
+    streamed = mcp_mod._proxy_remote_binary(
+        "https://github.com/x/releases/latest/download/TempoCompanion.exe",
+        "TempoCompanion.exe", "application/octet-stream")
+    assert streamed is not None
+
+    async def _drain(ait):
+        out = b""
+        async for chunk in ait:
+            out += chunk
+        return out
+
+    body = asyncio.run(_drain(streamed.body_iterator))
+    assert body == b"MZ-BINARY-PAYLOAD"
+    assert 'filename="TempoCompanion.exe"' in streamed.headers["content-disposition"]
+
+    # 404 upstream -> None (caller renders the friendly in-app fallback).
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: _FakeClient(_FakeResp(404)))
+    assert mcp_mod._proxy_remote_binary("https://x/missing.exe", "f.exe", "application/octet-stream") is None
+
+    # Connection error -> None, not an exception leaking to the user.
+    class _BoomClient:
+        def __init__(self, *a, **k): ...
+        def build_request(self, *a, **k): return ("GET", "x")
+        def send(self, *a, **k): raise httpx.ConnectError("boom")
+        def close(self): ...
+
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: _BoomClient())
+    assert mcp_mod._proxy_remote_binary("https://x/down.exe", "f.exe", "application/octet-stream") is None

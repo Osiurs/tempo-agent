@@ -616,7 +616,7 @@ def test_nontech_ui_pages_login_toggle_pwa_sw_and_alpine_ast(client, monkeypatch
         assert r.status_code == 200, f"{path} returned {r.status_code}"
 
     sw_txt = client.get("/sw.js").text
-    assert "tempo-v1.0.1" in sw_txt
+    assert "tempo-v1.0.2" in sw_txt
     assert "url.pathname.startsWith('/api/')" in sw_txt
 
     chat_html = client.get("/chat").text

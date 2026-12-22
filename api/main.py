@@ -23,7 +23,7 @@ from api.schemas import (
     ProfileCreate, ProfileRead, ProfileUpdate,
 )
 
-app = FastAPI(title="Tempo Agent", version="1.0.1", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app = FastAPI(title="Tempo Agent", version="1.0.2", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
 @app.exception_handler(404)

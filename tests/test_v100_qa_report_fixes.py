@@ -299,20 +299,35 @@ def test_machines_installer_6digit_pairing_hyphenated_ws_and_offline_queue_flush
     assert "/tempo-local/install.bat" not in m_page
     assert "/tempo-local/install.command" not in m_page
 
-    # 3. /tempo-local/installer/windows redirects to configured release URL or serves local .exe binary
-    monkeypatch.setenv("TEMPO_COMPANION_WINDOWS_URL", "https://releases.example.com/TempoCompanion.exe")
-    r_redir = client.get("/tempo-local/installer/windows", follow_redirects=False)
-    assert r_redir.status_code == 302
-    assert r_redir.headers["location"] == "https://releases.example.com/TempoCompanion.exe"
-
-    monkeypatch.delenv("TEMPO_COMPANION_WINDOWS_URL", raising=False)
+    # 3. /tempo-local/installer/windows streams the binary THROUGH our server
+    #    (no 302 redirect to GitHub). A local binary is served directly…
     bin_dir = Path(config.database_path).parent / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     fake_exe = bin_dir / "TempoCompanion.exe"
     fake_exe.write_bytes(b"MZ-TEMPO-COMPANION-EXE-STUB")
-    r_exe = client.get("/tempo-local/installer/windows")
+    r_exe = client.get("/tempo-local/installer/windows", follow_redirects=False)
     assert r_exe.status_code == 200
     assert r_exe.content == b"MZ-TEMPO-COMPANION-EXE-STUB"
+    assert "attachment" in r_exe.headers.get("content-disposition", "")
+    fake_exe.unlink()
+
+    #    …and when only a remote URL is configured, the server proxies the bytes
+    #    back itself (same origin, still 200 + attachment, never a redirect).
+    import api.mcp as _mcp
+    from fastapi.responses import Response as _Resp
+    monkeypatch.setenv("TEMPO_COMPANION_WINDOWS_URL", "https://releases.example.com/TempoCompanion.exe")
+
+    def _fake_proxy(url, fname, media):
+        assert url == "https://releases.example.com/TempoCompanion.exe"
+        return _Resp(content=b"PROXIED-EXE", media_type=media,
+                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    monkeypatch.setattr(_mcp, "_proxy_remote_binary", _fake_proxy)
+    r_stream = client.get("/tempo-local/installer/windows", follow_redirects=False)
+    assert r_stream.status_code == 200
+    assert r_stream.content == b"PROXIED-EXE"
+    assert "attachment" in r_stream.headers.get("content-disposition", "")
+    monkeypatch.delenv("TEMPO_COMPANION_WINDOWS_URL", raising=False)
 
     # 4. Create machine -> 6-digit numeric code (`^\d{6}$`) + display `DDD-DDD` + refresh-code rotation
     created = client.post("/api/machines", json={"name": "Laptop Văn Phòng"}).json()

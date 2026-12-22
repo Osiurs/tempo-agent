@@ -544,10 +544,54 @@ def available_native_installers() -> dict[str, bool]:
     }
 
 
+def _proxy_remote_binary(url: str, fname: str, media: str):
+    """Stream a remote installer back to the browser as a direct download, or
+    return None when the upstream asset is missing/unreachable.
+
+    The file is piped through this server (same origin) so the user's browser
+    downloads it immediately without ever navigating to GitHub — and a missing
+    asset becomes a friendly in-app message here instead of GitHub's 404 page.
+    """
+    import httpx
+    from fastapi.responses import StreamingResponse
+    try:
+        client = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(90.0, connect=15.0))
+        resp = client.send(client.build_request("GET", url), stream=True)
+    except httpx.HTTPError:
+        try:
+            client.close()
+        except Exception:
+            pass
+        return None
+    if resp.status_code != 200:
+        resp.close()
+        client.close()
+        return None
+
+    def _iter():
+        try:
+            for chunk in resp.iter_bytes(65536):
+                yield chunk
+        finally:
+            resp.close()
+            client.close()
+
+    headers = {"Content-Disposition": f'attachment; filename="{fname}"'}
+    clen = resp.headers.get("content-length")
+    if clen:
+        headers["Content-Length"] = clen
+    return StreamingResponse(_iter(), media_type=media, headers=headers)
+
+
 @router.get("/tempo-local/native/{platform_key}")
 def download_native_companion_binary(platform_key: str):
-    """Serve pre-built standalone System Tray executable (.exe / .dmg / Linux binary) when built."""
-    from fastapi.responses import FileResponse, RedirectResponse
+    """Serve the standalone System Tray installer (.exe / .dmg / Linux binary).
+
+    Priority: a binary placed on this server, else stream it straight from the
+    configured GitHub Release through this server so the browser downloads
+    immediately from Tempo's own domain — no GitHub page, no redirect.
+    """
+    from fastapi.responses import FileResponse
     key = (platform_key or "").strip().lower()
     spec = _NATIVE_BIN_CANDIDATES.get(key)
     path = find_native_binary(key)
@@ -556,14 +600,18 @@ def download_native_companion_binary(platform_key: str):
         return FileResponse(path=str(path), filename=fname, media_type=media)
     ext_url = configured_installer_urls().get(key, "")
     if spec and ext_url.startswith(("https://", "http://")):
-        return RedirectResponse(url=ext_url, status_code=302)
-    # No packaged binary yet. Guide the user to the 1-click launcher instead of
-    # exposing GitHub Actions / pip internals to a non-technical person.
+        fname, media = spec
+        proxied = _proxy_remote_binary(ext_url, fname, media)
+        if proxied is not None:
+            return proxied
+    # No packaged binary and no reachable remote asset yet. Guide the user to the
+    # 1-click launcher instead of exposing GitHub Actions / pip internals.
     raise HTTPException(
         404,
-        "Bộ cài bấm-một-lần cho hệ điều hành này đang được chuẩn bị. Trong lúc chờ, "
-        "bạn hãy dùng nút “Tải trình kết nối 1 chạm” (tệp .bat cho Windows hoặc .command cho macOS/Linux) "
-        "— chỉ cần tải về rồi bấm đúp để tự động kết nối, không cần gõ lệnh.",
+        "Bộ cài cho hệ điều hành này đang được chuẩn bị (máy chủ chưa lấy được tệp). "
+        "Trong lúc chờ, bạn hãy dùng nút “Tải trình kết nối 1 chạm” (tệp .bat cho Windows "
+        "hoặc .command cho macOS/Linux) — chỉ cần tải về rồi bấm đúp để tự động kết nối, "
+        "không cần gõ lệnh.",
     )
 
 
