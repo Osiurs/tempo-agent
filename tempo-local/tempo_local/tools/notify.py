@@ -71,6 +71,22 @@ _WINDOWS_TOAST_PS = (
 )
 
 
+def _notify_via_tray(title: str, body: str) -> bool:
+    """Reliable Windows path: use the live System Tray icon's balloon
+    (Shell_NotifyIcon) instead of a WinRT toast, which is dropped silently when
+    the 'Windows PowerShell' AppUserModelID isn't registered. Returns False when
+    no tray is active (e.g. headless) so the caller falls back."""
+    try:
+        from .. import companion  # lazy: avoids an import cycle with the tools package
+        tray = getattr(companion, "_ACTIVE_TRAY", None)
+        if tray is None:
+            return False
+        tray.notify(body or title, title)  # pystray: notify(message, title=None)
+        return True
+    except Exception:
+        return False
+
+
 async def _notify_windows(title: str, body: str) -> bool:
     import os
     ps_bin = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
@@ -114,7 +130,8 @@ async def desktop_notify(cfg: Config, args: dict) -> dict:
     elif sys.platform.startswith("linux"):
         ok = await _notify_linux(title, body)
     elif sys.platform in ("win32", "cygwin"):
-        ok = await _notify_windows(title, body)
+        # Tray balloon first (reliable), WinRT toast only as a fallback.
+        ok = _notify_via_tray(title, body) or await _notify_windows(title, body)
 
     if not ok:
         # Best-effort fallback: dump to stderr so the user still sees it in the terminal.

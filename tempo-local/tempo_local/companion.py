@@ -55,6 +55,12 @@ MAX_BINARY_DOC_BYTES = 8 * 1024 * 1024
 MAX_WS_FRAME_BYTES = 16 * 1024 * 1024
 _SKIP_SEARCH_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".idea", ".vscode", "AppData", "Library"}
 
+# Reference to the live System Tray icon, set once it is created. On Windows this
+# is the most reliable way to raise a notification: its balloon goes through the
+# already-registered Shell_NotifyIcon, so it is not silently dropped the way a
+# WinRT toast is when the 'Windows PowerShell' AppUserModelID isn't registered.
+_ACTIVE_TRAY = None
+
 WINDOWS_PS = (
     "$ErrorActionPreference='Stop';"
     "$t=[string]$env:TEMPO_NOTIFY_TITLE;$b=[string]$env:TEMPO_NOTIFY_BODY;"
@@ -415,6 +421,24 @@ def _open_url(args: dict) -> dict:
     return {"ok": bool(ok), "url": raw}
 
 
+def _notify_via_tray(title: str, body: str) -> bool:
+    """Raise a notification through the live System Tray icon's balloon.
+
+    This is the reliable Windows path: the balloon rides the already-registered
+    Shell_NotifyIcon, so it is not silently swallowed the way a WinRT toast is
+    when the 'Windows PowerShell' AppUserModelID isn't registered. Returns False
+    (so the caller can fall back) when there is no tray or pystray refuses.
+    """
+    tray = _ACTIVE_TRAY
+    if tray is None:
+        return False
+    try:
+        tray.notify(body or title, title)  # pystray: notify(message, title=None)
+        return True
+    except Exception:
+        return False
+
+
 async def _desktop_notify(args: dict) -> dict:
     title = str(args.get("title") or "").strip()
     body = str(args.get("body") or "").strip()
@@ -429,11 +453,15 @@ async def _desktop_notify(args: dict) -> dict:
         p = await asyncio.create_subprocess_exec("notify-send", title, body)
         ok = (await p.wait()) == 0
     elif sys.platform in ("win32", "cygwin"):
-        ps = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
-        if ps:
-            env = {**os.environ, "TEMPO_NOTIFY_TITLE": title[:200], "TEMPO_NOTIFY_BODY": body[:500]}
-            p = await asyncio.create_subprocess_exec(ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_PS, env=env)
-            ok = (await asyncio.wait_for(p.wait(), timeout=8.0)) == 0
+        # Prefer the tray balloon (reliable); only fall back to a WinRT toast,
+        # which can be dropped silently even though PowerShell still exits 0.
+        ok = _notify_via_tray(title, body)
+        if not ok:
+            ps = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+            if ps:
+                env = {**os.environ, "TEMPO_NOTIFY_TITLE": title[:200], "TEMPO_NOTIFY_BODY": body[:500]}
+                p = await asyncio.create_subprocess_exec(ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_PS, env=env)
+                ok = (await asyncio.wait_for(p.wait(), timeout=8.0)) == 0
     if not ok:
         print(f"[Tempo] {title}: {body}", file=sys.stderr, flush=True)
         return {"ok": True, "fallback_printed": True}
@@ -774,6 +802,8 @@ def _create_tray_icon(on_show, on_quit):
         pystray.MenuItem("Thoát hẳn Tempo Companion", lambda icon, item: on_quit()),
     )
     icon = pystray.Icon("tempo_companion", img, "Tempo Companion — Kết nối Máy tính cá nhân", menu)
+    global _ACTIVE_TRAY
+    _ACTIVE_TRAY = icon
     threading.Thread(target=icon.run, daemon=True).start()
     return icon
 
