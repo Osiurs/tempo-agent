@@ -15,6 +15,7 @@ FRIENDLY_TOOL_LABELS: dict[str, tuple[str, str]] = {
     "read_file":              ("Đọc file dữ liệu", "Tủ ghi chú Tempo (Web)"),
     "write_file":             ("Lưu vào Tủ ghi chú Tempo (trên Web)", "Tủ ghi chú Tempo (Web)"),
     "list_directory":         ("Xem danh sách Tủ tệp Tempo (Web)", "Tủ ghi chú Tempo (Web)"),
+    "search_files":           ("Tìm tệp trong Tủ tệp Tempo (Web)", "Tủ ghi chú Tempo (Web)"),
     "create_office_document": ("Tạo tệp Word / Excel trên Server", "Tài liệu Văn phòng"),
     "http_get":               ("Truy cập trang web / API", "Web & Tin tức"),
     "http_post_json":         ("Gửi dữ liệu Web (POST)", "Web & Tin tức"),

@@ -188,7 +188,7 @@ def write_file(path: str, content: str, append: bool = False) -> dict:
         "required": ["path"],
     },
 )
-def list_directory(path: str = ".", pattern: str | None = None) -> dict:
+def list_directory(path: str = ".", pattern: str | None = None, recursive: bool = False) -> dict:
     raw = "." if (path or "").strip() in ("", ".") else path
     p, err = _resolve_safe_path(raw)
     if err or p is None:
@@ -196,20 +196,81 @@ def list_directory(path: str = ".", pattern: str | None = None) -> dict:
     if not p.exists() or not p.is_dir():
         return {"ok": False, "error": f"Không tìm thấy thư mục: {path}"}
     protected = _protected_db_files()
-    entries = p.glob(pattern) if pattern else p.iterdir()
+    if recursive:
+        entries = p.rglob(pattern) if pattern else p.rglob("*")
+    else:
+        entries = p.glob(pattern) if pattern else p.iterdir()
     result = []
     for e in sorted(entries)[:500]:
         try:
-            if e.resolve() in protected or e.name.startswith(".env"):
+            if _is_protected_secret_file(e.resolve()) or e.name.startswith("."):
+                continue
+            rel = e.resolve().relative_to(p.resolve()).as_posix()
+            if any(seg.startswith(".") for seg in rel.split("/")):
                 continue
             result.append({
                 "name": e.name,
+                # path relative to the listed folder — pass this to read_file so
+                # files inside subfolders (e.g. "news/report.md") are reachable
+                "path": rel,
                 "type": "dir" if e.is_dir() else "file",
                 "size": e.stat().st_size if e.is_file() else None,
             })
-        except OSError:
+        except (OSError, ValueError):
             continue
     return {"ok": True, "path": str(p), "entries": result, "count": len(result)}
+
+
+@tool(
+    name="search_files",
+    description=(
+        "Tìm tệp theo tên (hoặc một phần tên) trong Tủ tệp & Ghi chú Tempo trên Web Server, kể cả "
+        "trong các thư mục con (ví dụ tệp được lưu ở 'news/...'). Dùng tool này khi `read_file` báo "
+        "không tìm thấy, trước khi kết luận là tệp không tồn tại. Trả về đường dẫn đầy đủ để đưa vào "
+        "`read_file`. Đối với tệp trên Máy tính cá nhân của người dùng, hãy dùng `local_search_files`."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Tên hoặc một phần tên tệp (vd: 'tech-2026-12-22' hoặc mẫu '*.md').",
+            },
+        },
+        "required": ["query"],
+    },
+)
+def search_files(query: str) -> dict:
+    q = (query or "").strip()
+    if not q:
+        return {"ok": False, "error": "Thiếu từ khoá tìm kiếm (query)."}
+    root = _storage_root()
+    if not root.exists():
+        return {"ok": True, "query": q, "matches": [], "count": 0}
+    q_low = q.lower()
+    is_glob = any(ch in q for ch in "*?[")
+    matches: list[dict] = []
+    for p in root.rglob("*"):
+        try:
+            if not p.is_file():
+                continue
+            resolved = p.resolve()
+            if _is_protected_secret_file(resolved) or p.name.startswith("."):
+                continue
+            rel = resolved.relative_to(root).as_posix()
+            if any(seg.startswith(".") for seg in rel.split("/")):
+                continue
+            if is_glob:
+                hit = p.match(q)
+            else:
+                hit = q_low in p.name.lower() or q_low in rel.lower()
+            if hit:
+                matches.append({"path": rel, "name": p.name, "size": p.stat().st_size})
+                if len(matches) >= 200:
+                    break
+        except (OSError, ValueError):
+            continue
+    return {"ok": True, "query": q, "matches": matches, "count": len(matches)}
 
 
 def list_storage_files(limit: int = 200) -> list[dict]:

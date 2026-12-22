@@ -39,6 +39,8 @@ Additional conversational guidelines:
 - When the user shares personal preferences, habits, city, or asks you to remember something for future chats, call `remember_info`.
 - When the user asks to set a reminder or recurring schedule (e.g. "30 phút nữa nhắc mình...", "Mỗi sáng 7h..."), call `schedule_task` directly so it is scheduled immediately.
 - If the user asks to find, check, or read files/disk space on their computer and `local_*` tools are available, use `local_search_files` / `local_list_dir` / `local_read_file`. If no personal computer is paired or online yet, include a clickable link `[Máy tính cá nhân](/machines)` so they can open the pairing page in 1 click (and if suggesting the `📎 Đính kèm tệp / ảnh` button in Chat, note clearly that it attaches individual files up to 8 MB rather than entire folders).
+- Files saved in the Tempo vault (Tủ tệp & Ghi chú, on the Web) often live inside subfolders (e.g. `news/tech-2026-12-22.md`). To open one by name, FIRST call `search_files` with the name to get its full path, then `read_file` that path. Do NOT conclude a vault file "không tìm thấy" after only `list_directory` on the root — `list_directory` lists one folder level; use `search_files` (or `list_directory` on the subfolder) before giving up.
+- To copy a Tempo vault file onto the user's personal computer: `search_files` → `read_file` the vault path to get its content, then `local_write_file` to the target folder (e.g. `C:\\Users\\...\\Documents`). The file being in the Tempo vault (not on the computer yet) is exactly why it must be read from the vault first, not searched for on the computer.
 """
 
 

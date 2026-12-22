@@ -146,6 +146,43 @@ def test_server_file_ops_protects_sqlite_db_and_env(sandbox_env):
     assert ".env" not in names
 
 
+def test_server_search_files_finds_nested_vault_file(sandbox_env):
+    # Simulate an automation saving a result under a subfolder (news/...)
+    file_ops.write_file("news/tech-2026-12-22.md", "noi dung tin tuc")
+
+    # Bare-name list of the ROOT does not reveal the nested file by name...
+    root = file_ops.list_directory(".")
+    assert "tech-2026-12-22.md" not in [e["name"] for e in root["entries"]]
+
+    # ...but search_files locates it and returns a path usable by read_file.
+    found = file_ops.search_files("tech-2026-12-22")
+    assert found["ok"] is True
+    paths = [m["path"] for m in found["matches"]]
+    assert "news/tech-2026-12-22.md" in paths
+    assert file_ops.read_file("news/tech-2026-12-22.md")["ok"] is True
+
+
+def test_server_list_directory_recursive_includes_subfolders(sandbox_env):
+    file_ops.write_file("news/a.md", "x")
+    rec = file_ops.list_directory(".", recursive=True)
+    assert rec["ok"] is True
+    rel_paths = [e["path"] for e in rec["entries"]]
+    assert "news/a.md" in rel_paths
+    # entries expose a path usable directly with read_file
+    assert any(e["path"] == "news/a.md" and e["type"] == "file" for e in rec["entries"])
+
+
+def test_server_search_files_excludes_protected_and_hidden(sandbox_env):
+    (sandbox_env / ".env").write_text("LLM_API_KEY=secret", encoding="utf-8")
+    file_ops.write_file("notes/keep.md", "ok")
+    res = file_ops.search_files("")  # empty query rejected
+    assert res["ok"] is False
+    res2 = file_ops.search_files("e")  # broad substring must not surface .env / db
+    names = [m["name"] for m in res2["matches"]]
+    assert ".env" not in names
+    assert "tempo.db" not in names
+
+
 # ---- Notification & URL validation ----
 
 def test_applescript_escaping():
