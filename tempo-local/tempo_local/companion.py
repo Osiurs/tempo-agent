@@ -421,6 +421,48 @@ def _open_url(args: dict) -> dict:
     return {"ok": bool(ok), "url": raw}
 
 
+# Extensions we refuse to "open" because the OS would EXECUTE them rather than
+# just display them. Running a program is shell_run's job (with its own
+# allowlist) — keeping these out of open_file stops a "mở tài liệu" request from
+# turning into code execution if the assistant is ever steered toward one.
+_OPEN_BLOCKED_EXTS = {
+    ".exe", ".bat", ".cmd", ".com", ".msi", ".scr", ".pif", ".cpl", ".lnk",
+    ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
+    ".jar", ".reg", ".sh", ".bash", ".zsh", ".command", ".app", ".pkg", ".run",
+}
+
+
+def _open_file(args: dict, roots: list[Path]) -> dict:
+    """Open a document, image or folder with the machine's default app.
+
+    Strictly limited to the user's allowed folders, and refuses to launch
+    executables/scripts (see _OPEN_BLOCKED_EXTS).
+    """
+    target, err = _resolve_allowed_path(args.get("path", ""), roots)
+    if err or target is None:
+        return {"ok": False, "error": err}
+    if not target.exists():
+        return {"ok": False, "error": "Tệp hoặc thư mục không tồn tại."}
+    if target.is_file() and target.suffix.lower() in _OPEN_BLOCKED_EXTS:
+        return {
+            "ok": False,
+            "error": (
+                f"Vì an toàn, không mở trực tiếp tệp chương trình/kịch bản ({target.suffix}). "
+                "Chỉ mở tài liệu, ảnh hoặc thư mục."
+            ),
+        }
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(target))  # type: ignore[attr-defined]  # noqa: S606 (Windows only)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target)])
+    except Exception as exc:
+        return {"ok": False, "error": f"Không mở được: {exc}"}
+    return {"ok": True, "path": str(target), "kind": "dir" if target.is_dir() else "file"}
+
+
 def _notify_via_tray(title: str, body: str) -> bool:
     """Raise a notification through the live System Tray icon's balloon.
 
@@ -559,6 +601,22 @@ TOOLS_SPEC = [
             "required": ["url"],
         },
     },
+    {
+        "name": "open_file",
+        "description": (
+            "Mở một tệp (tài liệu, ảnh...) hoặc thư mục đã có trên máy tính cá nhân bằng ứng dụng mặc định "
+            "(Word, Excel, trình xem ảnh, File Explorer...). Chỉ mở được tệp/thư mục nằm trong thư mục cho "
+            "phép; không mở tệp chương trình/kịch bản (.exe, .bat, .ps1...). Dùng khi người dùng muốn 'mở', "
+            "'xem' hoặc 'bật' một tệp đã có sẵn trên máy họ."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Đường dẫn tệp hoặc thư mục cần mở trên máy cá nhân"},
+            },
+            "required": ["path"],
+        },
+    },
 ]
 
 
@@ -581,6 +639,8 @@ async def dispatch_tool_call(tname: str, targs: dict, roots: list[Path]) -> dict
         return await asyncio.to_thread(_clipboard_write, targs)
     if tname == "open_url":
         return await asyncio.to_thread(_open_url, targs)
+    if tname == "open_file":
+        return await asyncio.to_thread(_open_file, targs, roots)
     return {"ok": False, "error": f"Tool không hỗ trợ: {tname}"}
 
 

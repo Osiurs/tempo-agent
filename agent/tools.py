@@ -58,6 +58,7 @@ FRIENDLY_TOOL_LABELS: dict[str, tuple[str, str]] = {
     "local_clipboard_read":   ("Đọc văn bản vừa copy (Clipboard)", "Máy cá nhân"),
     "local_clipboard_write":  ("Chép kết quả vào Clipboard máy bạn", "Máy cá nhân"),
     "local_open_url":         ("Mở trang web trên Máy tính của bạn", "Máy cá nhân"),
+    "local_open_file":        ("Mở tệp / thư mục trên Máy tính của bạn", "Máy cá nhân"),
     "local_desktop_notify":   ("Hiện thông báo trên Máy tính của bạn", "Máy cá nhân"),
     "local_notify":           ("Báo thông báo máy cá nhân", "Máy cá nhân"),
 }

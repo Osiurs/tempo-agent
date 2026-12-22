@@ -84,19 +84,19 @@ def test_htmx_request_for_unknown_path_not_given_full_html_page(client):
 # ==================== Version + service worker ====================
 
 def test_app_version_bumped_to_101():
-    assert app.version == "1.0.3"
+    assert app.version == "1.0.4"
 
 
 def test_version_badge_renders_on_sidebar(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert "v1.0.3" in r.text
+    assert "v1.0.4" in r.text
 
 
 def test_service_worker_cache_name_bumped(client):
     sw = client.get("/sw.js")
     assert sw.status_code == 200
-    assert "tempo-v1.0.3" in sw.text
+    assert "tempo-v1.0.4" in sw.text
     # old cache names must be gone so activate() purges them
     assert "tempo-v1.0.2" not in sw.text and "tempo-v0.9.0" not in sw.text
 

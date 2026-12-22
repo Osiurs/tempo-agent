@@ -153,3 +153,9 @@ async def clipboard_write(cfg: Config, args: dict) -> dict:
 async def open_url(cfg: Config, args: dict) -> dict:
     return await asyncio.to_thread(companion._open_url, args)
 
+
+async def open_file(cfg: Config, args: dict) -> dict:
+    # open_file may target a file or a folder; allow both read and write roots.
+    roots = _read_roots(cfg) + _write_roots(cfg)
+    return await asyncio.to_thread(companion._open_file, args, roots)
+

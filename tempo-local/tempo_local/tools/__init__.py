@@ -35,6 +35,7 @@ TOOLS: list[dict[str, Any]] = [
     {**_COMPANION_SPECS["clipboard_read"], "handler": fs.clipboard_read},
     {**_COMPANION_SPECS["clipboard_write"], "handler": fs.clipboard_write},
     {**_COMPANION_SPECS["open_url"], "handler": fs.open_url},
+    {**_COMPANION_SPECS["open_file"], "handler": fs.open_file},
     {**_COMPANION_SPECS["desktop_notify"], "handler": notify.desktop_notify},
 ]
 

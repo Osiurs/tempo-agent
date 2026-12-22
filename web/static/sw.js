@@ -1,5 +1,5 @@
 // Service worker - cache-first for static assets, network-first for HTML pages
-const CACHE_NAME = 'tempo-v1.0.3';
+const CACHE_NAME = 'tempo-v1.0.4';
 const STATIC_ASSETS = [
   '/static/app.tailwind.css',
   '/static/app.css',
