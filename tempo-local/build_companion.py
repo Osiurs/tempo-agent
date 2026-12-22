@@ -16,11 +16,21 @@ automatically displays direct 1-click `.exe` / `.dmg` download buttons!
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# GitHub's Windows runners default stdout/stderr to cp1252, which cannot encode
+# the ✓/✗ status glyphs printed below and would crash the build with a
+# UnicodeEncodeError. Force UTF-8 (best-effort; a no-op where unsupported).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    except Exception:
+        pass
 
 HERE = Path(__file__).resolve().parent
 COMPANION_SRC = HERE / "tempo_local" / "companion.py"
@@ -62,10 +72,15 @@ def build(default_server: str = "") -> int:
             "--hidden-import", "websockets",
         ]
         for opt_mod in ("pystray", "PIL", "PIL.Image", "PIL.ImageDraw"):
+            # Use find_spec, NOT __import__: importing pystray on a headless
+            # Linux CI runner selects its Xorg backend and connects to an X
+            # display, crashing the build (DisplayNameError, no $DISPLAY).
+            # find_spec locates the module without running its import side
+            # effects, so PyInstaller still bundles it for real desktops.
             try:
-                __import__(opt_mod)
-                pyi_args.extend(["--hidden-import", opt_mod])
-            except ImportError:
+                if importlib.util.find_spec(opt_mod) is not None:
+                    pyi_args.extend(["--hidden-import", opt_mod])
+            except (ImportError, ValueError):
                 pass
 
         PyInstaller.__main__.run(pyi_args)

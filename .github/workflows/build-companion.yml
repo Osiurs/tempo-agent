@@ -30,15 +30,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install Linux Tkinter when on Ubuntu
+      - name: Install Linux Tkinter + virtual display when on Ubuntu
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y python3-tk
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
       - name: Install Companion & Build Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install "./tempo-local[build]"
       - name: Build Standalone System Tray Binary
-        run: python tempo-local/build_companion.py
+        shell: bash
+        run: |
+          # pystray selects its Xorg backend at import time; PyInstaller's
+          # analysis may import it, so give Linux runners a virtual X display.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python tempo-local/build_companion.py
+          else
+            python tempo-local/build_companion.py
+          fi
       - name: Upload Desktop App Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -48,7 +56,10 @@ jobs:
       # web UI's download button (→ releases/latest/download/<asset>) serves it
       # directly to non-technical users — no Actions tab, no login, no CLI.
       - name: Attach binary to the published Release
-        if: github.event_name == 'release'
+        # Fires on a published Release (ref is the tag) and on a manual
+        # workflow_dispatch run against a tag — both attach to that tag's
+        # Release so a re-run after a build fix can fill in missing assets.
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset_path }}
